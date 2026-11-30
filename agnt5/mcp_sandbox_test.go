@@ -464,6 +464,12 @@ func TestMCPStdioHelperProcess(t *testing.T) {
 	if os.Getenv("AGNT5_MCP_HELPER") != "1" {
 		return
 	}
+	if os.Getenv("AGNT5_MCP_HELPER_STDERR_EXIT") == "1" {
+		for i := 1; i <= 30; i++ {
+			fmt.Fprintf(os.Stderr, "helper stderr line %02d\n", i)
+		}
+		os.Exit(4)
+	}
 	decoder := json.NewDecoder(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
 	initialized := false

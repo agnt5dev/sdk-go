@@ -122,6 +122,40 @@ func TestTransportErrorsRedactCredentialQuery(t *testing.T) {
 	}
 }
 
+func TestRedactURLErrorRedactsEveryURLErrorInTheChain(t *testing.T) {
+	// Only wrappers that build their message lazily can be redacted after the
+	// fact; fmt.Errorf fixes its text when called, so it is not used here.
+	inner := &url.Error{Op: "Post", URL: "https://inner.test/p?api_key=" + testGoogleKey, Err: errors.New("refused")}
+	outer := &url.Error{Op: "Post", URL: "https://outer.test/p?key=" + testGoogleKey, Err: inner}
+	joinedInner := &url.Error{Op: "Get", URL: "https://joined.test/?access_token=" + testGoogleKey, Err: errors.New("x")}
+	err := redactURLError(&ModelRequestError{Provider: "p", Attempts: 1, Err: errors.Join(outer, joinedInner)})
+	if strings.Contains(err.Error(), testGoogleKey) {
+		t.Fatalf("nested *url.Error leaks the credential: %v", err)
+	}
+	for _, e := range []*url.Error{inner, outer, joinedInner} {
+		if strings.Contains(e.URL, testGoogleKey) {
+			t.Errorf("URL not redacted: %s", e.URL)
+		}
+	}
+}
+
+func TestTransportErrorsRedactURLErrorFromACustomRoundTripper(t *testing.T) {
+	t.Setenv("AGNT5_LM_MAX_RETRIES", "0")
+	// A RoundTripper that returns its own *url.Error, which the client wraps
+	// in another one.
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, &url.Error{Op: "Post", URL: "https://upstream.test/v1?apikey=" + testGoogleKey, Err: errors.New("upstream refused")}
+	})}
+	model := NewOpenAIModel(OpenAIConfig{BaseURL: "https://proxy.test", Model: "m", Path: "/v1/chat/completions?api_key=" + testGoogleKey, HTTPClient: client})
+	_, err := model.Generate(context.Background(), GenerateRequest{Messages: []Message{{Role: MessageRoleUser, Content: "hi"}}})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), testGoogleKey) {
+		t.Fatalf("error leaks the credential: %v", err)
+	}
+}
+
 func TestClientErrorRedactsCredentialQuery(t *testing.T) {
 	err := &ClientError{Method: http.MethodGet, URL: "https://gw.test/v1/runs?key=" + testGoogleKey, StatusCode: 500}
 	if strings.Contains(err.Error(), testGoogleKey) {

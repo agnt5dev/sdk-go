@@ -256,9 +256,14 @@ transport, err := agnt5.NewStdioMCPTransportConfig(ctx, agnt5.ServerConfig{
 })
 ```
 
+If a server exits before it answers, its last 20 stderr lines are written to
+stderr as a `[WARN] agnt5` line, which is usually where a missing variable shows
+up.
+
 Printing a model config, `ServerConfig`, `HTTPSandbox`, `SSEMCPTransport` or
 `Client` with `fmt` shows API keys, header values and `Env` values as
-`<redacted>`; the fields themselves are unchanged.
+`<redacted>`; the fields themselves are unchanged. `json.Marshal` and `slog`'s
+JSON handler still write them in full, so don't log these configs as JSON.
 
 Agents can load selected `SKILL.md` capabilities on demand and materialize their
 bundled resources into a sandbox without placing full skill bodies in the

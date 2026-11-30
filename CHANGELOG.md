@@ -11,8 +11,24 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Send the Google Gemini API key in the `x-goog-api-key` header instead of the request URL, for `Generate`, `CreateCachedContent` and `DeleteCachedContent`. Connection and timeout errors used to print the URL, key included, into error messages, run events, spans and logs. Transport errors from every model provider, MCP SSE servers, `HTTPSandbox` and `Client`, and `ClientError` messages, now also redact credential query parameters (`key`, `api_key`, `apikey`, `api-key`, `access_token`) as `REDACTED`. The errors keep their type, so `errors.As` with `*url.Error` still works.
 - Export telemetry only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Workers without it used to send logs and traces in plaintext to `grpc.agnt5.com:3418`; now they keep them in the process and write one warning to stderr at startup saying export is off. The per-signal `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` variables don't turn export on; once the generic endpoint is set they still pick separate destinations. `OTEL_SDK_DISABLED=true` turns export off. An `https://` endpoint uses TLS, verified against the system roots, and an `http://` endpoint stays plaintext. Workers that AGNT5 runs and `agnt5 dev` set the endpoint and are unchanged. This reverses the 0.12.1 default that sent traces to `grpc.agnt5.com:3418`.
-- **Breaking:** MCP stdio servers no longer inherit the worker's environment. They get only `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` (the Windows equivalents on Windows) plus the variables in their `ServerConfig.Env`, whose values win, matched case-insensitively on Windows. Proxy and certificate settings (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`), `TMPDIR`, `LANG`, `LC_*` and keys a server picked up implicitly, such as `GITHUB_TOKEN`, no longer reach it. Pass what a server needs in `Env`, for example `Env: map[string]string{"GITHUB_TOKEN": os.Getenv("GITHUB_TOKEN")}`; to pass the whole worker environment on purpose, copy `os.Environ()` into `Env`.
-- `fmt` output (`%v`, `%+v`, `%#v`, `%s`, `String`, `GoString`) of `OpenAIConfig`, `AnthropicConfig`, `GoogleConfig`, `AzureOpenAIConfig`, the model types built from them, `ServerConfig`, `HTTPSandbox`, `SSEMCPTransport` and `Client` shows API keys, header values and `Env` values as `<redacted>`; an empty key still prints as empty. Worker bootstrap credentials, workload tokens and the worker's private key are redacted the same way. The fields keep their types and values.
+- **Breaking:** MCP stdio servers no longer inherit the worker's environment. They get only `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` (the Windows equivalents on Windows) plus the variables in their `ServerConfig.Env`, whose values win, matched case-insensitively on Windows. Proxy and certificate settings (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`), `TMPDIR`, `LANG`, `LC_*` and keys a server picked up implicitly, such as `GITHUB_TOKEN`, no longer reach it. Pass what a server needs in `Env`, for example `Env: map[string]string{"GITHUB_TOKEN": os.Getenv("GITHUB_TOKEN")}`. To pass the whole worker environment on purpose, as before, copy it into the map:
+
+  ```go
+  env := map[string]string{}
+  for _, entry := range os.Environ() {
+  	if name, value, ok := strings.Cut(entry, "="); ok {
+  		env[name] = value
+  	}
+  }
+  env["GITHUB_TOKEN"] = token
+  config.Env = env
+  ```
+
+  A server that exits before answering has its last 20 stderr lines written to stderr as a `[WARN] agnt5` line, which is usually where a missing variable shows up. Its stderr used to be discarded.
+- `fmt` output (`%v`, `%+v`, `%#v`, `%s`, `String`, `GoString`) of `OpenAIConfig`, `AnthropicConfig`, `GoogleConfig`, `AzureOpenAIConfig`, the model types built from them, `ServerConfig`, `HTTPSandbox`, `SSEMCPTransport` and `Client` shows API keys, header values and `Env` values as `<redacted>`; an empty key still prints as empty. Worker bootstrap credentials, workload tokens and the worker's private key are redacted the same way. The fields keep their types and values. Three things to know:
+  - A struct of yours that embeds one of these types, such as `type MyConfig struct{ agnt5.OpenAIConfig; Extra string }`, picks up the promoted `Format`, `String` and `GoString`, so `%+v` of it prints only the embedded config and not `Extra`. Give your type its own `Format` or `String`, or hold the config in a named field instead of embedding it.
+  - A pointer to one of these types prints without the leading `&`: `%+v` of `&cfg` shows `{...}`, not `&{...}`.
+  - Only `fmt` is covered. `json.Marshal`, and so `slog`'s JSON handler, still write `APIKey` and header values in full, so don't log these configs as JSON.
 
 ## [0.13.0] - 2026-12-05
 

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -252,6 +253,9 @@ type mcpStreamSession struct {
 	shutdownOnce sync.Once
 	terminalErr  error
 	closeErr     error
+	// answered is set once the server sends any message, so an exit can be
+	// told apart from a server that never came up.
+	answered atomic.Bool
 }
 
 func newMCPStreamSession(reader io.Reader, writer io.Writer, closeFn func() error) *mcpStreamSession {
@@ -389,6 +393,7 @@ func (s *mcpStreamSession) readLoop() {
 			}
 			return
 		}
+		s.answered.Store(true)
 		// Notifications and server-initiated requests do not satisfy a pending
 		// client request. Client capabilities currently advertise neither roots
 		// nor sampling, so server requests are intentionally ignored.
@@ -525,6 +530,7 @@ type StdioMCPTransport struct {
 	session *mcpStreamSession
 
 	processDone chan struct{}
+	closing     atomic.Bool
 	closeOnce   sync.Once
 	closeErr    error
 }
@@ -543,6 +549,11 @@ func NewStdioMCPTransportConfig(ctx context.Context, config ServerConfig) (*Stdi
 	cmd := exec.CommandContext(ctx, config.Command, config.Args...)
 	// Not os.Environ(): the worker's environment holds AGNT5 and provider keys.
 	cmd.Env = mcpStdioChildEnv(config.Env)
+	stderrTail := newMCPStderrTail(mcpStderrTailLines)
+	cmd.Stderr = stderrTail
+	// Wait copies stderr until every holder of the pipe closes it. A
+	// grandchild that keeps it open must not stop Wait from returning.
+	cmd.WaitDelay = 2 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -568,6 +579,12 @@ func NewStdioMCPTransportConfig(ctx context.Context, config ServerConfig) (*Stdi
 	})
 	go func() {
 		processErr := cmd.Wait()
+		// An exit before the server answered anything is usually a startup
+		// failure, explained only on its stderr. Closing the transport or
+		// cancelling its context is not.
+		if !transport.session.answered.Load() && !transport.closing.Load() && ctx.Err() == nil {
+			warnMCPServerExitedEarly(config.Command, stderrTail, processErr)
+		}
 		close(transport.processDone)
 		if processErr != nil {
 			transport.session.shutdown(fmt.Errorf("%w: MCP process exited: %w", ErrMCPTransportClosed, processErr))
@@ -597,6 +614,7 @@ func (t *StdioMCPTransport) Close() error {
 		return nil
 	}
 	t.closeOnce.Do(func() {
+		t.closing.Store(true)
 		var sessionErr error
 		if t.session != nil {
 			sessionErr = t.session.Close()

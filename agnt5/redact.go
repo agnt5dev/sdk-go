@@ -1,7 +1,6 @@
 package agnt5
 
 import (
-	"errors"
 	"net/url"
 	"strings"
 )
@@ -53,13 +52,35 @@ func isCredentialQueryParam(name string) bool {
 	return false
 }
 
-// redactURLError hides credential query values in the URL of a *url.Error
-// that err wraps, and returns err. The error keeps its type and chain, so
-// errors.As and timeout checks still work.
+// redactURLError hides credential query values in the URL of every
+// *url.Error in err's chain, and returns err. A custom RoundTripper can
+// return its own *url.Error, which the client then wraps in another, so
+// stopping at the first would leave the inner URL printed. The error keeps
+// its type and chain, so errors.As and timeout checks still work.
 func redactURLError(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		urlErr.URL = redactURLCredentials(urlErr.URL)
-	}
+	walkErrorChain(err, func(e error) {
+		if urlErr, ok := e.(*url.Error); ok {
+			urlErr.URL = redactURLCredentials(urlErr.URL)
+		}
+	})
 	return err
+}
+
+// walkErrorChain calls visit on err and every error it wraps, following both
+// Unwrap() error and Unwrap() []error, as errors.As does.
+func walkErrorChain(err error, visit func(error)) {
+	for err != nil {
+		visit(err)
+		switch wrapped := err.(type) {
+		case interface{ Unwrap() error }:
+			err = wrapped.Unwrap()
+		case interface{ Unwrap() []error }:
+			for _, inner := range wrapped.Unwrap() {
+				walkErrorChain(inner, visit)
+			}
+			return
+		default:
+			return
+		}
+	}
 }
