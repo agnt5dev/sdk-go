@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security
+
+- Send the Google Gemini API key in the `x-goog-api-key` header instead of the request URL, for `Generate`, `CreateCachedContent` and `DeleteCachedContent`. Connection and timeout errors used to print the URL, key included, into error messages, run events, spans and logs. Transport errors from every model provider, MCP SSE servers, `HTTPSandbox` and `Client`, and `ClientError` messages, now also redact credential query parameters (`key`, `api_key`, `apikey`, `api-key`, `access_token`) as `REDACTED`. The errors keep their type, so `errors.As` with `*url.Error` still works.
+
 ## [0.13.0] - 2026-12-05
 
 ### Added

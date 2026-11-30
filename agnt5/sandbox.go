@@ -179,7 +179,7 @@ func (s *HTTPSandbox) post(ctx context.Context, path string, payload any, target
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return redactURLError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {

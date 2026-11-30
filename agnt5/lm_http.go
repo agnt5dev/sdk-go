@@ -133,7 +133,7 @@ func sendModelRequest(client *http.Client, provider string, req *http.Request) (
 				retryAfter = 0
 				continue
 			}
-			return nil, &ModelRequestError{Provider: provider, Attempts: attempt, Timeout: timeout, Err: err}
+			return nil, &ModelRequestError{Provider: provider, Attempts: attempt, Timeout: timeout, Err: redactURLError(err)}
 		}
 		if !retryableModelStatus(resp.StatusCode) || attempt > policy.maxRetries {
 			return resp, nil

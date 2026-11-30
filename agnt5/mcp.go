@@ -667,7 +667,7 @@ func (t *SSEMCPTransport) Request(ctx context.Context, method string, params any
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, redactURLError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -713,7 +713,7 @@ func (t *SSEMCPTransport) Notify(ctx context.Context, method string, params any)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return redactURLError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
