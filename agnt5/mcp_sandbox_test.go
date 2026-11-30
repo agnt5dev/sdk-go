@@ -493,6 +493,14 @@ func TestMCPStdioHelperProcess(t *testing.T) {
 			}
 		case "notifications/initialized":
 			initialized = true
+		case "env":
+			if err := encoder.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      request.ID,
+				"result":  map[string]any{"env": os.Environ()},
+			}); err != nil {
+				os.Exit(2)
+			}
 		case "tools/list":
 			if !initialized {
 				os.Exit(2)

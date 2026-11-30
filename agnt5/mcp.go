@@ -541,12 +541,8 @@ func NewStdioMCPTransportConfig(ctx context.Context, config ServerConfig) (*Stdi
 		ctx = context.Background()
 	}
 	cmd := exec.CommandContext(ctx, config.Command, config.Args...)
-	cmd.Env = os.Environ()
-	if len(config.Env) > 0 {
-		for key, value := range config.Env {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-	}
+	// Not os.Environ(): the worker's environment holds AGNT5 and provider keys.
+	cmd.Env = mcpStdioChildEnv(config.Env)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

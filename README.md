@@ -235,6 +235,31 @@ JSON-RPC responses through a single reader, discard late canceled responses,
 and propagate connection shutdown to pending calls. HTTP/SSE connections retain
 the negotiated `MCP-Session-Id`.
 
+An MCP stdio server is often a third-party program, so it does not inherit the
+worker's environment, which holds AGNT5 and model provider keys. It gets only
+`HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` (on Windows, `APPDATA`,
+`HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATH`, `PROCESSOR_ARCHITECTURE`,
+`PROGRAMFILES`, `SYSTEMDRIVE`, `SYSTEMROOT`, `TEMP`, `USERNAME` and
+`USERPROFILE`), plus the variables in the server's `ServerConfig.Env`, whose
+values win. This is the list the official MCP SDKs pass on. Everything else no
+longer reaches the server, including proxy and certificate settings
+(`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`,
+`NODE_EXTRA_CA_CERTS`), `TMPDIR`, `LANG`, `LC_*`, and keys a server used to
+pick up implicitly, such as `GITHUB_TOKEN`. Pass what a server needs in `Env`:
+
+```go
+transport, err := agnt5.NewStdioMCPTransportConfig(ctx, agnt5.ServerConfig{
+	Transport: agnt5.TransportTypeStdio,
+	Command:   "npx",
+	Args:      []string{"-y", "@modelcontextprotocol/server-github"},
+	Env:       map[string]string{"GITHUB_TOKEN": os.Getenv("GITHUB_TOKEN")},
+})
+```
+
+Printing a model config, `ServerConfig`, `HTTPSandbox`, `SSEMCPTransport` or
+`Client` with `fmt` shows API keys, header values and `Env` values as
+`<redacted>`; the fields themselves are unchanged.
+
 Agents can load selected `SKILL.md` capabilities on demand and materialize their
 bundled resources into a sandbox without placing full skill bodies in the
 initial prompt:
