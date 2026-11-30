@@ -105,13 +105,22 @@ run ID. Supply the matching ID to share memory across runs, or explicitly choose
 ## Worker logs and traces
 
 Workers export application and lifecycle logs, invocation spans, and nested
-step/model spans through OTLP gRPC. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to your
-collector, or use `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` and
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` for separate destinations. When none is set,
-logs and traces go to AGNT5 at `http://grpc.agnt5.com:3418`, as in the Python and
-TypeScript SDKs, so self-hosted workers report spans without extra setup. Set
-`OTEL_TRACES_EXPORTER=none` to turn traces off. Export is best effort; worker
-shutdown drains both queues within a shared five-second limit.
+step/model spans through OTLP gRPC, but only when `OTEL_EXPORTER_OTLP_ENDPOINT`
+names a collector. With it unset, nothing leaves the worker, and the worker
+writes one warning to stderr at startup saying so. Workers that AGNT5 runs and
+`agnt5 dev` set it for you.
+
+Only the generic `OTEL_EXPORTER_OTLP_ENDPOINT` turns export on. Once it is set,
+`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` can
+send logs and traces to separate destinations, but on their own they don't turn
+export on.
+
+An `https://` endpoint is reached over TLS, verified against the operating
+system's root certificates; an `http://` endpoint is plaintext, for a collector
+on the same host or network. Set `OTEL_SDK_DISABLED=true` to turn export off even
+when an endpoint is set, or `OTEL_TRACES_EXPORTER=none` to turn off traces only.
+Export is best effort; worker shutdown drains both queues within a shared
+five-second limit.
 
 `ctx.Logger()` keeps writing durable journal events and also exports application
 logs. To forward standard `log/slog` records, wrap your handler before starting

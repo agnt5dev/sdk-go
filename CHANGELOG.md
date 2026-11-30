@@ -10,6 +10,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Security
 
 - Send the Google Gemini API key in the `x-goog-api-key` header instead of the request URL, for `Generate`, `CreateCachedContent` and `DeleteCachedContent`. Connection and timeout errors used to print the URL, key included, into error messages, run events, spans and logs. Transport errors from every model provider, MCP SSE servers, `HTTPSandbox` and `Client`, and `ClientError` messages, now also redact credential query parameters (`key`, `api_key`, `apikey`, `api-key`, `access_token`) as `REDACTED`. The errors keep their type, so `errors.As` with `*url.Error` still works.
+- Export telemetry only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Workers without it used to send logs and traces in plaintext to `grpc.agnt5.com:3418`; now they keep them in the process and write one warning to stderr at startup saying export is off. The per-signal `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` variables don't turn export on; once the generic endpoint is set they still pick separate destinations. `OTEL_SDK_DISABLED=true` turns export off. An `https://` endpoint uses TLS, verified against the system roots, and an `http://` endpoint stays plaintext. Workers that AGNT5 runs and `agnt5 dev` set the endpoint and are unchanged. This reverses the 0.12.1 default that sent traces to `grpc.agnt5.com:3418`.
 
 ## [0.13.0] - 2026-12-05
 

@@ -93,10 +93,7 @@ type Worker struct {
 	telemetryMu           sync.Mutex
 	telemetry             *telemetry
 	telemetryInitialized  bool
-	// defaultOTLPEndpoint replaces AGNT5's collector address when no OTLP
-	// endpoint is set, so tests can check that fallback against a local receiver.
-	defaultOTLPEndpoint string
-	coreMetrics         *coreMetrics
+	coreMetrics           *coreMetrics
 }
 
 // NewWorker constructs a Go worker with environment-compatible defaults.
