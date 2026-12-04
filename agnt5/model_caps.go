@@ -109,3 +109,146 @@ func openAIToolsNeedNoReasoning(model string) bool {
 	major, err := strconv.Atoi(match[1])
 	return err == nil && major >= 6
 }
+
+// mediaSupport is whether a model accepts a file of a media type in a user
+// message.
+type mediaSupport int
+
+const (
+	mediaYes mediaSupport = iota
+	mediaNo
+	// mediaUnknown is a model or media type these rules don't know. The
+	// call goes through and the provider decides, so a new model isn't
+	// blocked on an SDK release.
+	mediaUnknown
+)
+
+// documentedMediaTypes are the media types every provider that takes files
+// documents. The rules only vouch for these; any other type on a model that
+// takes files is left to the provider.
+var documentedMediaTypes = map[string]bool{
+	"image/png":       true,
+	"image/jpeg":      true,
+	"image/gif":       true,
+	"image/webp":      true,
+	"application/pdf": true,
+	"audio/wav":       true,
+	"audio/mpeg":      true,
+}
+
+// acceptsMedia mirrors sdk-core's model_caps::accepts_media, held to it by
+// testdata/lm/media_caps.json.
+func acceptsMedia(provider mediaProvider, model, mediaType string) mediaSupport {
+	mediaType = normalizeMediaType(mediaType)
+	kind := mediaKindOf(mediaType)
+	name := bareModelName(model)
+	var support mediaSupport
+	switch provider {
+	case mediaAnthropic:
+		support = claudeAcceptsMedia(name, kind)
+	case mediaGoogle:
+		support = mediaUnknown
+		if strings.HasPrefix(name, "gemini-") {
+			support = mediaYes
+		}
+	case mediaOpenAIResponses, mediaOpenAIChat:
+		support = openAIAcceptsMedia(provider, name, kind, mediaType)
+	default:
+		return mediaNo
+	}
+	if support == mediaYes && !documentedMediaTypes[mediaType] {
+		return mediaUnknown
+	}
+	return support
+}
+
+func claudeAcceptsMedia(name string, kind mediaKind) mediaSupport {
+	// Claude takes no audio, whatever the model.
+	if kind == mediaAudio {
+		return mediaNo
+	}
+	if !strings.HasPrefix(name, "claude-") {
+		return mediaUnknown
+	}
+	if strings.HasPrefix(name, "claude-2") || strings.HasPrefix(name, "claude-instant") {
+		return mediaNo
+	}
+	major, minor, ok := claudeVersion(name)
+	if !ok {
+		return mediaUnknown
+	}
+	// Documents beyond images arrived with Claude 3.5.
+	needMajor, needMinor := 3, 0
+	if kind == mediaPDF || kind == mediaOther {
+		needMajor, needMinor = 3, 5
+	}
+	if major > needMajor || (major == needMajor && minor >= needMinor) {
+		return mediaYes
+	}
+	return mediaNo
+}
+
+// claudeVersion reads the (major, minor) version in a Claude id:
+// claude-3-5-sonnet-20241022 is 3.5, claude-3-opus-20240229 is 3.0,
+// claude-sonnet-4-6 is 4.6.
+func claudeVersion(name string) (int, int, bool) {
+	rest := strings.TrimPrefix(name, "claude-")
+	var numbers []int
+	for _, token := range strings.Split(rest, "-") {
+		if claudeVersionPart.MatchString(token) {
+			number, _ := strconv.Atoi(token)
+			numbers = append(numbers, number)
+			if len(numbers) == 2 {
+				break
+			}
+		} else if len(numbers) > 0 {
+			break
+		}
+	}
+	switch len(numbers) {
+	case 1:
+		return numbers[0], 0, true
+	case 2:
+		return numbers[0], numbers[1], true
+	}
+	return 0, 0, false
+}
+
+func openAIAcceptsMedia(provider mediaProvider, name string, kind mediaKind, mediaType string) mediaSupport {
+	knownFamily := strings.HasPrefix(name, "gpt-") || isOpenAIReasoningModel(name)
+	if kind == mediaAudio {
+		// Chat's input_audio part names its format, and takes only these two.
+		if mediaType != "audio/wav" && mediaType != "audio/mpeg" {
+			return mediaNo
+		}
+		// Audio input goes only to the audio models, on Chat Completions.
+		switch {
+		case provider == mediaOpenAIChat && strings.Contains(name, "-audio"):
+			return mediaYes
+		case knownFamily, provider == mediaOpenAIResponses:
+			return mediaNo
+		}
+		return mediaUnknown
+	}
+	textOnly := strings.HasPrefix(name, "gpt-3.5") ||
+		name == "gpt-4" ||
+		strings.HasPrefix(name, "gpt-4-0") ||
+		strings.HasPrefix(name, "o1-mini") ||
+		strings.HasPrefix(name, "o3-mini") ||
+		strings.Contains(name, "-audio")
+	if textOnly {
+		return mediaNo
+	}
+	vision := strings.HasPrefix(name, "gpt-4o") ||
+		strings.HasPrefix(name, "gpt-4.1") ||
+		strings.HasPrefix(name, "gpt-4-turbo") ||
+		(isOpenAIReasoningModel(name) && strings.HasPrefix(name, "gpt-")) ||
+		name == "o1" ||
+		strings.HasPrefix(name, "o1-2") ||
+		strings.HasPrefix(name, "o3") ||
+		strings.HasPrefix(name, "o4")
+	if vision {
+		return mediaYes
+	}
+	return mediaUnknown
+}

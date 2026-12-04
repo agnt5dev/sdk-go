@@ -179,3 +179,64 @@ func activationErrorCodeFromProto(code pb.ActivationErrorCode) ActivationErrorCo
 		return ActivationErrorInvalidArgument
 	}
 }
+
+// ErrInvalidContent reports a message, or an agent input, that sets both
+// text and parts. Put the text in a TextPart instead.
+var ErrInvalidContent = errors.New("agnt5: a message has both text content and parts; put the text in a TextPart")
+
+// InvalidDataContentError reports a file part whose media type or data
+// can't be read: a missing or malformed media type, data that doesn't
+// decode, or both or neither of Data and URL set.
+type InvalidDataContentError struct {
+	Code    string // "invalid_data_content"
+	Content string // the value that failed
+	Message string
+}
+
+func (e *InvalidDataContentError) Error() string {
+	return "agnt5: invalid data content: " + e.Message
+}
+
+// Retryable is false: the same file fails the same way on every attempt.
+func (e *InvalidDataContentError) Retryable() bool { return false }
+
+// UnsupportedFunctionalityError reports something the provider, model or
+// message role can't take, such as an image on a text-only model. It is
+// returned before any provider call, so nothing is dropped silently. Model
+// is set when the model is the reason, and empty when the provider or the
+// message role is.
+type UnsupportedFunctionalityError struct {
+	Code          string // "unsupported_functionality"
+	Functionality string
+	Provider      string
+	Model         string
+	ToolName      string
+}
+
+func (e *UnsupportedFunctionalityError) Error() string {
+	target := e.Provider
+	if e.Model != "" {
+		target = e.Model + " on " + e.Provider
+	}
+	return "agnt5: unsupported functionality: " + e.Functionality + " is not supported by " + target
+}
+
+// Retryable is false: the same request is refused on every attempt.
+func (e *UnsupportedFunctionalityError) Retryable() bool { return false }
+
+// FileTooLargeError reports a file part, or all the file parts of one
+// call, over AGNT5's limits: MaxFileBytes per file and
+// MaxRequestMediaBytes per call. The AI SDK has no equivalent.
+type FileTooLargeError struct {
+	Code       string // "file_too_large"
+	Limit      string // "per-file" or "per-call"
+	LimitBytes int
+	SizeBytes  int
+}
+
+func (e *FileTooLargeError) Error() string {
+	return fmt.Sprintf("agnt5: file too large: %d bytes is over the %s limit of %d bytes", e.SizeBytes, e.Limit, e.LimitBytes)
+}
+
+// Retryable is false: the file is as large on every attempt.
+func (e *FileTooLargeError) Retryable() bool { return false }

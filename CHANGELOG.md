@@ -7,6 +7,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- File parts in model messages, in the AI SDK's shape. `Message.Parts` holds `TextPart` and `FilePart` values, in order; set `Content` for text only, or `Parts` for mixed content. A `FilePart` carries `Data` or a `URL`, a `MediaType` and an optional `Filename`. OpenAI, Anthropic and Google send images and PDFs, and audio where the model takes it (Gemini, and OpenAI's `-audio` models, wav and mp3 only). Parts marshal to `{"type":"text","text":...}` and `{"type":"file","data":...,"mediaType":...}`, and a `Message` with parts decodes from that JSON, with `data` read as base64, a base64 data URL or an http(s) URL.
+- `Message.Text()` returns a message's text whether it was set in `Content` or in text parts.
+- Errors returned before any provider request, so a file is never dropped silently. None is retryable:
+  - `ErrInvalidContent` when a message sets both `Content` and `Parts`.
+  - `*InvalidDataContentError` for a missing or malformed media type, data that doesn't decode, both or neither of `Data` and `URL`, or a data URL whose media type differs from the part's.
+  - `*UnsupportedFunctionalityError` for a file the provider, model or message role can't take, with `Functionality`, `Provider` and, when the model is the reason, `Model`.
+  - `*FileTooLargeError` above `MaxFileBytes` (20 MiB) per file or `MaxRequestMediaBytes` (50 MiB) per call.
+- Media types are normalized before they are sent: lower case, no parameters, and `image/jpg`, `audio/mp3` and `audio/x-wav` mapped to the names providers accept. A model or media type the rules don't list goes to the provider, which decides.
+- Trace events describe a file by its media type, size and filename, never its bytes.
+
+### Changed
+
+- URL file data is refused with `*UnsupportedFunctionalityError` for now; downloads come in a later release. Files are refused on Azure OpenAI and the OpenAI-compatible providers other than OpenAI itself.
+
 ### Fixed
 
 - Pull workers report their CPU and memory use to the runtime. Capacity reports left both at 0, so the runtime's check that stops adding slots to a worker at its CPU or memory target never fired, and a worker close to its memory limit kept taking more runs, any one of which could get the worker, and every run on it, killed. Each report now carries the container's memory working set (usage less reclaimable page cache) over its memory limit and its CPU time since the last report over its CPU quota, both read from the container's cgroup (v2, then v1). Without a cgroup or a limit, as on macOS or in an unlimited container, they stay 0, which the runtime treats as unknown.
