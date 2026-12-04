@@ -261,9 +261,6 @@ func (m *OpenAIModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 	if model == "" {
 		return GenerateResponse{}, errors.New("agnt5: model is required")
 	}
-	if err := validateMedia(request.Messages, model, openAIMediaProvider(m.config.BaseURL), openAIProviderName(m.config.BaseURL)); err != nil {
-		return GenerateResponse{}, err
-	}
 	payload := map[string]any{
 		"model":    model,
 		"messages": openAIMessages(request.Messages),
@@ -276,6 +273,10 @@ func (m *OpenAIModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 	capabilityModel := model
 	if m.config.UnderlyingModel != "" && model == m.config.Model {
 		capabilityModel = m.config.UnderlyingModel
+	}
+	// An alias is checked as the model it stands for.
+	if err := validateMedia(request.Messages, capabilityModel, openAIMediaProvider(m.config.BaseURL), openAIProviderName(m.config.BaseURL)); err != nil {
+		return GenerateResponse{}, err
 	}
 	reasoning := isOpenAIReasoningModel(capabilityModel)
 	if request.Temperature != nil && !reasoning {
@@ -1034,18 +1035,21 @@ func openAIChatParts(parts []Part) []map[string]any {
 // speaks. Only OpenAI itself takes file parts in this release; the
 // compatible providers each read them differently or not at all.
 func openAIMediaProvider(baseURL string) mediaProvider {
-	if strings.Contains(strings.ToLower(baseURL), "api.openai.com") {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err == nil && strings.EqualFold(parsed.Hostname(), "api.openai.com") {
 		return mediaOpenAIChat
 	}
 	return mediaUnsupported
 }
 
+// openAIProviderName names the provider in errors with the names sdk-core
+// uses, so an error reads the same from every SDK.
 func openAIProviderName(baseURL string) string {
-	if openAIMediaProvider(baseURL) == mediaOpenAIChat {
+	switch {
+	case openAIMediaProvider(baseURL) == mediaOpenAIChat:
 		return "OpenAI"
-	}
-	if provider := openAIProvider(baseURL); provider != "openai" {
-		return provider
+	case openAIProvider(baseURL) == "azure-openai":
+		return "Azure OpenAI"
 	}
 	return "this OpenAI-compatible provider"
 }
@@ -1162,7 +1166,7 @@ func anthropicMessages(messages []Message) []map[string]any {
 				"content": []map[string]any{{
 					"type":        "tool_result",
 					"tool_use_id": message.ToolCallID,
-					"content":     message.Content,
+					"content":     message.Text(),
 				}},
 			})
 			continue
@@ -1316,7 +1320,7 @@ func googleContents(messages []Message) []map[string]any {
 				"parts": []map[string]any{{
 					"functionResponse": map[string]any{
 						"name":     name,
-						"response": googleFunctionResponse(message.Content),
+						"response": googleFunctionResponse(message.Text()),
 						"id":       message.ToolCallID,
 					},
 				}},

@@ -342,3 +342,74 @@ func TestEventMessagesDescribeFilesWithoutBytes(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", raw, want)
 	}
 }
+
+func TestTextPartsInToolResultsReachEveryProvider(t *testing.T) {
+	result := Message{Role: MessageRoleTool, ToolCallID: "call-1", Name: "lookup", Parts: []Part{TextPart{Text: `{"ok":true}`}}}
+	if err := validateMedia([]Message{result}, "claude-sonnet-4-6", mediaAnthropic, "Anthropic"); err != nil {
+		t.Fatal(err)
+	}
+	anthropic := anthropicMessages([]Message{result})[0]["content"].([]map[string]any)[0]["content"]
+	if anthropic != `{"ok":true}` {
+		t.Fatalf("anthropic tool_result content = %v", anthropic)
+	}
+	google := googleContents([]Message{result})[0]["parts"].([]map[string]any)[0]["functionResponse"].(map[string]any)["response"]
+	if !reflect.DeepEqual(google, map[string]any{"ok": true}) {
+		t.Fatalf("google functionResponse = %v", google)
+	}
+}
+
+func TestOpenAIAliasIsCheckedAsItsUnderlyingModel(t *testing.T) {
+	requests := 0
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		return jsonResponse(req, http.StatusOK, `{}`), nil
+	})}
+	model := NewOpenAIModel(OpenAIConfig{APIKey: "k", Model: "house-model", UnderlyingModel: "gpt-3.5-turbo", HTTPClient: client})
+	_, err := model.Generate(context.Background(), GenerateRequest{Messages: []Message{{Role: MessageRoleUser, Parts: []Part{
+		FilePart{Data: []byte{1}, MediaType: "image/png"},
+	}}}})
+	var unsupported *UnsupportedFunctionalityError
+	if !errors.As(err, &unsupported) || unsupported.Model != "gpt-3.5-turbo" || requests != 0 {
+		t.Fatalf("err = %v, requests = %d", err, requests)
+	}
+}
+
+func TestOnlyOpenAIsOwnHostTakesFiles(t *testing.T) {
+	for baseURL, want := range map[string]mediaProvider{
+		"https://api.openai.com":                   mediaOpenAIChat,
+		"https://API.OpenAI.com/":                  mediaOpenAIChat,
+		"https://api.openai.com.example.net":       mediaUnsupported,
+		"https://proxy.example.net/api.openai.com": mediaUnsupported,
+		"https://my.openai.azure.com":              mediaUnsupported,
+	} {
+		if got := openAIMediaProvider(baseURL); got != want {
+			t.Errorf("%s = %s, want %s", baseURL, got, want)
+		}
+	}
+	if got := openAIProviderName("https://x.openai.azure.com"); got != "Azure OpenAI" {
+		t.Errorf("azure name = %q", got)
+	}
+	if got := openAIProviderName("https://api.groq.com/openai"); got != "this OpenAI-compatible provider" {
+		t.Errorf("groq name = %q", got)
+	}
+}
+
+func TestDurableModelKeyCoversFileParts(t *testing.T) {
+	digest := func(data []byte) []byte {
+		request := GenerateRequest{Model: "gpt-4o", Messages: []Message{{Role: MessageRoleUser, Parts: []Part{
+			TextPart{Text: "What is this?"},
+			FilePart{Data: data, MediaType: "image/png"},
+		}}}}
+		value, err := canonicalActivationValue(modelActivationInput{Provider: "openai", Request: request})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	if reflect.DeepEqual(digest([]byte{1}), digest([]byte{2})) {
+		t.Fatal("two different images give the same durable model key, so a replay could return the other image's answer")
+	}
+	if !reflect.DeepEqual(digest([]byte{1}), digest([]byte{1})) {
+		t.Fatal("the same request gives different keys")
+	}
+}

@@ -333,8 +333,11 @@ func validateMedia(messages []Message, model string, provider mediaProvider, pro
 			if err := checkMediaType(file.MediaType); err != nil {
 				return err
 			}
-			if (len(file.Data) > 0) == (file.URL != "") {
-				return invalidData(file.MediaType, "a file part needs exactly one of Data and URL")
+			switch {
+			case len(file.Data) > 0 && file.URL != "":
+				return invalidData(file.MediaType, "a file part sets both Data and URL; set one")
+			case len(file.Data) == 0 && file.URL == "":
+				return invalidData(file.MediaType, "a file part has no Data or URL")
 			}
 			if file.URL != "" {
 				return unsupported("file parts with URL data", "")
@@ -404,6 +407,9 @@ func eventMessages(messages []Message) any {
 	out := make([]map[string]any, 0, len(messages))
 	for _, message := range messages {
 		item := map[string]any{"role": message.Role, "content": message.Content}
+		if message.Name != "" {
+			item["name"] = message.Name
+		}
 		if len(message.Parts) > 0 {
 			parts := make([]map[string]any, 0, len(message.Parts))
 			for _, part := range message.Parts {
