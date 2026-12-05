@@ -3,6 +3,7 @@ package agnt5
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,11 +27,15 @@ const (
 
 // Message is one LLM or agent conversation message.
 type Message struct {
-	Role       MessageRole `json:"role"`
-	Content    string      `json:"content"`
-	Name       string      `json:"name,omitempty"`
-	ToolCallID string      `json:"tool_call_id,omitempty"`
-	ToolCalls  []ToolCall  `json:"tool_calls,omitempty"`
+	Role    MessageRole `json:"role"`
+	Content string      `json:"content"`
+	// Parts holds text and file parts, in order, for mixed content. Set
+	// Content for text only, or Parts; setting both fails with
+	// ErrInvalidContent.
+	Parts      Parts      `json:"parts,omitempty"`
+	Name       string     `json:"name,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 }
 
 // ToolCall is a provider-neutral request to execute a tool.
@@ -188,7 +193,7 @@ func (m StaticModel) Generate(_ context.Context, request GenerateRequest) (Gener
 	}
 	content := m.Content
 	if content == "" && len(request.Messages) > 0 {
-		content = request.Messages[len(request.Messages)-1].Content
+		content = request.Messages[len(request.Messages)-1].Text()
 	}
 	return GenerateResponse{Model: model, Content: content, ToolCalls: cloneToolCalls(m.ToolCalls)}, nil
 }
@@ -234,6 +239,30 @@ type OpenAIModel struct {
 	config OpenAIConfig
 }
 
+// capabilityModel is the model whose rules a request follows. The
+// underlying model stands in for the configured alias only; an explicit
+// request model decides its own capabilities.
+func (m *OpenAIModel) capabilityModel(model string) string {
+	if m.config.UnderlyingModel != "" && model == m.config.Model {
+		return m.config.UnderlyingModel
+	}
+	return model
+}
+
+func (m *OpenAIModel) prepareRequestMedia(request GenerateRequest) ([]Message, error) {
+	// A typed nil model reaches here through Context.Generate; answer as
+	// Generate does instead of panicking on m.config.
+	if m == nil {
+		return nil, errors.New("agnt5: nil model")
+	}
+	model := request.Model
+	if model == "" {
+		model = m.config.Model
+	}
+	// An alias is checked as the model it stands for.
+	return prepareMedia(request.Messages, m.capabilityModel(model), openAIMediaProvider(m.config.BaseURL), openAIProviderID(m.config.BaseURL))
+}
+
 // NewOpenAIModel constructs an OpenAI-compatible model.
 func NewOpenAIModel(config OpenAIConfig) *OpenAIModel {
 	if config.BaseURL == "" {
@@ -256,18 +285,19 @@ func (m *OpenAIModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 	if model == "" {
 		return GenerateResponse{}, errors.New("agnt5: model is required")
 	}
+	capabilityModel := m.capabilityModel(model)
+	// Checked before the payload is built, so a refused request never pays
+	// for encoding its files.
+	messages, err := m.prepareRequestMedia(request)
+	if err != nil {
+		return GenerateResponse{}, err
+	}
 	payload := map[string]any{
 		"model":    model,
-		"messages": openAIMessages(request.Messages),
+		"messages": openAIMessages(messages),
 	}
 	if len(request.Tools) > 0 {
 		payload["tools"] = openAITools(request.Tools)
-	}
-	// The underlying model stands in for the configured alias only; an
-	// explicit request model decides its own capabilities.
-	capabilityModel := model
-	if m.config.UnderlyingModel != "" && model == m.config.Model {
-		capabilityModel = m.config.UnderlyingModel
 	}
 	reasoning := isOpenAIReasoningModel(capabilityModel)
 	if request.Temperature != nil && !reasoning {
@@ -383,6 +413,19 @@ func NewAnthropicModel(config AnthropicConfig) *AnthropicModel {
 	return &AnthropicModel{config: config}
 }
 
+func (m *AnthropicModel) prepareRequestMedia(request GenerateRequest) ([]Message, error) {
+	// A typed nil model reaches here through Context.Generate; answer as
+	// Generate does instead of panicking on m.config.
+	if m == nil {
+		return nil, errors.New("agnt5: nil model")
+	}
+	model := request.Model
+	if model == "" {
+		model = m.config.Model
+	}
+	return prepareMedia(request.Messages, model, mediaAnthropic, "anthropic")
+}
+
 func (m *AnthropicModel) Generate(ctx context.Context, request GenerateRequest) (GenerateResponse, error) {
 	if m == nil {
 		return GenerateResponse{}, errors.New("agnt5: nil model")
@@ -394,12 +437,16 @@ func (m *AnthropicModel) Generate(ctx context.Context, request GenerateRequest) 
 	if model == "" {
 		return GenerateResponse{}, errors.New("agnt5: model is required")
 	}
+	messages, err := m.prepareRequestMedia(request)
+	if err != nil {
+		return GenerateResponse{}, err
+	}
 	payload := map[string]any{
 		"model":      model,
-		"messages":   anthropicMessages(request.Messages),
+		"messages":   anthropicMessages(messages),
 		"max_tokens": claudeDefaultMaxTokens(model),
 	}
-	if system := firstSystemMessage(request.Messages); system != "" {
+	if system := firstSystemMessage(messages); system != "" {
 		payload["system"] = system
 	}
 	cache := request.promptCache()
@@ -488,6 +535,19 @@ func NewGeminiModel(config GoogleConfig) *GoogleModel {
 	return NewGoogleModel(config)
 }
 
+func (m *GoogleModel) prepareRequestMedia(request GenerateRequest) ([]Message, error) {
+	// A typed nil model reaches here through Context.Generate; answer as
+	// Generate does instead of panicking on m.config.
+	if m == nil {
+		return nil, errors.New("agnt5: nil model")
+	}
+	model := request.Model
+	if model == "" {
+		model = m.config.Model
+	}
+	return prepareMedia(request.Messages, normalizeGoogleModel(model), mediaGoogle, "google")
+}
+
 func (m *GoogleModel) Generate(ctx context.Context, request GenerateRequest) (GenerateResponse, error) {
 	if m == nil {
 		return GenerateResponse{}, errors.New("agnt5: nil model")
@@ -500,13 +560,17 @@ func (m *GoogleModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 	if model == "" {
 		return GenerateResponse{}, errors.New("agnt5: model is required")
 	}
+	messages, err := m.prepareRequestMedia(request)
+	if err != nil {
+		return GenerateResponse{}, err
+	}
 	payload := map[string]any{
-		"contents": googleContents(request.Messages),
+		"contents": googleContents(messages),
 	}
 	if tools := googleTools(request.Tools); len(tools) > 0 {
 		payload["tools"] = tools
 	}
-	if system := firstSystemMessage(request.Messages); system != "" {
+	if system := firstSystemMessage(messages); system != "" {
 		payload["systemInstruction"] = googleContent("", system)
 	}
 	if cache := request.promptCache(); cache != nil && strings.TrimSpace(cache.Resource) != "" {
@@ -721,6 +785,12 @@ func NewOllamaModel(config OpenAIConfig) *OpenAIModel {
 	return NewOpenAIModel(config)
 }
 
+// mediaPreparer is a provider model that checks a request's file parts and
+// returns the messages it would send.
+type mediaPreparer interface {
+	prepareRequestMedia(request GenerateRequest) ([]Message, error)
+}
+
 // Generate runs a model. Under a negotiated durable_activation_v1 runtime the
 // MODEL activation record is the lm boundary (the runtime journals
 // lm.started/completed/failed from the activation RPCs) and only stream deltas
@@ -747,11 +817,21 @@ func (c *Context) Generate(model LanguageModel, request GenerateRequest) (resp G
 			map[string]any{
 				"model":      modelName,
 				"provider":   provider,
-				"input_data": map[string]any{"messages": request.Messages, "tools_count": len(request.Tools)},
+				"input_data": map[string]any{"messages": eventMessages(request.Messages), "tools_count": len(request.Tools)},
 			},
 		))
 	}
-	if streamingModel, ok := model.(StreamingLanguageModel); ok && c.IsStreaming() {
+	// File parts are checked before anything is recorded, so a request the
+	// provider can't take never begins a durable activation or holds its
+	// files in a journal record.
+	if preparer, ok := model.(mediaPreparer); ok {
+		_, err = preparer.prepareRequestMedia(request)
+	}
+	streamingModel, streams := model.(StreamingLanguageModel)
+	switch {
+	case err != nil:
+		// A refused request is reported below like any model failure.
+	case streams && c.IsStreaming():
 		if durable {
 			resp, err = c.streamDurableModel(streamingModel, request, modelName, provider, func(chunk ModelStreamChunk, activationID string) error {
 				return c.Emit(modelStreamEvent(chunk, activationID, parentCorrelationID, modelName))
@@ -761,9 +841,9 @@ func (c *Context) Generate(model LanguageModel, request GenerateRequest) (resp G
 				return c.Emit(modelStreamEvent(chunk, lmCorrelationID, parentCorrelationID, modelName))
 			})
 		}
-	} else if durable {
+	case durable:
 		resp, err = c.generateDurableModel(model, request, modelName, provider)
-	} else {
+	default:
 		resp, err = model.Generate(c, request)
 	}
 	if err != nil {
@@ -965,6 +1045,9 @@ func openAIMessages(messages []Message) []map[string]any {
 			"role":    string(message.Role),
 			"content": message.Content,
 		}
+		if len(message.Parts) > 0 {
+			item["content"] = openAIChatParts(message.Parts)
+		}
 		if message.Name != "" {
 			item["name"] = message.Name
 		}
@@ -977,6 +1060,65 @@ func openAIMessages(messages []Message) []map[string]any {
 		out = append(out, item)
 	}
 	return out
+}
+
+// openAIChatParts maps parts to Chat Completions content parts.
+// validateMedia has already refused anything this can't send.
+func openAIChatParts(parts []Part) []map[string]any {
+	out := make([]map[string]any, 0, len(parts))
+	for _, part := range parts {
+		switch p := part.(type) {
+		case TextPart:
+			out = append(out, map[string]any{"type": "text", "text": p.Text})
+		case FilePart:
+			switch mediaKindOf(p.MediaType) {
+			case mediaImage:
+				out = append(out, map[string]any{"type": "image_url", "image_url": map[string]any{"url": p.dataURL()}})
+			case mediaAudio:
+				format := "mp3"
+				if normalizeMediaType(p.MediaType) == "audio/wav" {
+					format = "wav"
+				}
+				out = append(out, map[string]any{"type": "input_audio", "input_audio": map[string]any{
+					"data":   base64.StdEncoding.EncodeToString(p.Data),
+					"format": format,
+				}})
+			default:
+				// PDFs and any other document go as files; the API decides
+				// which types it reads.
+				out = append(out, map[string]any{"type": "file", "file": map[string]any{
+					"filename":  p.defaultFilename(),
+					"file_data": p.dataURL(),
+				}})
+			}
+		}
+	}
+	return out
+}
+
+// openAIMediaProvider is the media format an OpenAI-compatible base URL
+// speaks. Only OpenAI itself takes file parts in this release; the
+// compatible providers each read them differently or not at all.
+func openAIMediaProvider(baseURL string) mediaProvider {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err == nil && strings.EqualFold(parsed.Hostname(), "api.openai.com") {
+		return mediaOpenAIChat
+	}
+	return mediaUnsupported
+}
+
+// openAIProviderID names the provider behind a base URL in errors, with
+// the short ids every AGNT5 SDK uses: "openai" for OpenAI itself, the
+// compatible provider's id such as "groq", or "openai-compatible" for a
+// host we don't know.
+func openAIProviderID(baseURL string) string {
+	if openAIMediaProvider(baseURL) == mediaOpenAIChat {
+		return "openai"
+	}
+	if id := openAIProvider(baseURL); id != "openai" {
+		return id
+	}
+	return "openai-compatible"
 }
 
 func openAITools(tools []Tool) []map[string]any {
@@ -1073,7 +1215,7 @@ func parseOpenAIUsage(value any) TokenUsage {
 func firstSystemMessage(messages []Message) string {
 	for _, message := range messages {
 		if message.Role == MessageRoleSystem {
-			return message.Content
+			return message.Text()
 		}
 	}
 	return ""
@@ -1091,7 +1233,7 @@ func anthropicMessages(messages []Message) []map[string]any {
 				"content": []map[string]any{{
 					"type":        "tool_result",
 					"tool_use_id": message.ToolCallID,
-					"content":     message.Content,
+					"content":     message.Text(),
 				}},
 			})
 			continue
@@ -1100,9 +1242,14 @@ func anthropicMessages(messages []Message) []map[string]any {
 			"role":    string(message.Role),
 			"content": message.Content,
 		}
+		if len(message.Parts) > 0 {
+			item["content"] = anthropicParts(message.Parts)
+		}
 		if len(message.ToolCalls) > 0 {
-			blocks := make([]map[string]any, 0, len(message.ToolCalls)+1)
-			if message.Content != "" {
+			blocks := make([]map[string]any, 0, len(message.ToolCalls)+len(message.Parts)+1)
+			if len(message.Parts) > 0 {
+				blocks = append(blocks, anthropicParts(message.Parts)...)
+			} else if message.Content != "" {
 				blocks = append(blocks, map[string]any{"type": "text", "text": message.Content})
 			}
 			for _, call := range message.ToolCalls {
@@ -1116,6 +1263,33 @@ func anthropicMessages(messages []Message) []map[string]any {
 			item["content"] = blocks
 		}
 		out = append(out, item)
+	}
+	return out
+}
+
+// anthropicParts maps parts to Anthropic content blocks. validateMedia has
+// already refused anything this can't send.
+func anthropicParts(parts []Part) []map[string]any {
+	out := make([]map[string]any, 0, len(parts))
+	for _, part := range parts {
+		switch p := part.(type) {
+		case TextPart:
+			out = append(out, map[string]any{"type": "text", "text": p.Text})
+		case FilePart:
+			source := map[string]any{"type": "url", "url": p.URL}
+			if p.URL == "" {
+				source = map[string]any{
+					"type":       "base64",
+					"media_type": normalizeMediaType(p.MediaType),
+					"data":       base64.StdEncoding.EncodeToString(p.Data),
+				}
+			}
+			blockType := "document"
+			if mediaKindOf(p.MediaType) == mediaImage {
+				blockType = "image"
+			}
+			out = append(out, map[string]any{"type": blockType, "source": source})
+		}
 	}
 	return out
 }
@@ -1213,7 +1387,7 @@ func googleContents(messages []Message) []map[string]any {
 				"parts": []map[string]any{{
 					"functionResponse": map[string]any{
 						"name":     name,
-						"response": googleFunctionResponse(message.Content),
+						"response": googleFunctionResponse(message.Text()),
 						"id":       message.ToolCallID,
 					},
 				}},
@@ -1225,12 +1399,18 @@ func googleContents(messages []Message) []map[string]any {
 			role = "model"
 		}
 		if len(message.ToolCalls) == 0 {
+			if len(message.Parts) > 0 {
+				out = append(out, map[string]any{"role": role, "parts": googleParts(message.Parts)})
+				continue
+			}
 			out = append(out, googleContent(role, message.Content))
 			continue
 		}
 
-		parts := make([]map[string]any, 0, len(message.ToolCalls)+1)
-		if message.Content != "" {
+		parts := make([]map[string]any, 0, len(message.ToolCalls)+len(message.Parts)+1)
+		if len(message.Parts) > 0 {
+			parts = append(parts, googleParts(message.Parts)...)
+		} else if message.Content != "" {
 			parts = append(parts, map[string]any{"text": message.Content})
 		}
 		for _, call := range message.ToolCalls {
@@ -1250,6 +1430,25 @@ func googleContents(messages []Message) []map[string]any {
 			parts = append(parts, part)
 		}
 		out = append(out, map[string]any{"role": role, "parts": parts})
+	}
+	return out
+}
+
+// googleParts maps parts to Gemini parts. Gemini's fileData takes only
+// Google-hosted URIs, so files always go inline; validateMedia has already
+// refused URL data.
+func googleParts(parts []Part) []map[string]any {
+	out := make([]map[string]any, 0, len(parts))
+	for _, part := range parts {
+		switch p := part.(type) {
+		case TextPart:
+			out = append(out, map[string]any{"text": p.Text})
+		case FilePart:
+			out = append(out, map[string]any{"inlineData": map[string]any{
+				"mimeType": normalizeMediaType(p.MediaType),
+				"data":     base64.StdEncoding.EncodeToString(p.Data),
+			}})
+		}
 	}
 	return out
 }

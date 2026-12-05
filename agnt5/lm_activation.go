@@ -201,10 +201,12 @@ func (c *Context) generateDurableModel(
 		LeaseAuthority:             []byte(leaseAuthority),
 		DisplayName:                modelName,
 		DisplayParentCorrelationId: c.displayParentCorrelationID(),
+		// Files show as their media type, size and name, as in trace events;
+		// the input digest already covers their bytes.
 		InputData: activationInputData(map[string]any{
 			"model":       modelName,
 			"provider":    provider,
-			"messages":    request.Messages,
+			"messages":    eventMessages(request.Messages),
 			"tools_count": len(request.Tools),
 			"temperature": request.Temperature,
 			"max_tokens":  request.MaxTokens,
@@ -259,7 +261,9 @@ func (c *Context) generateDurableModel(
 			"message": modelErr.Error(),
 			"type":    fmt.Sprintf("%T", modelErr),
 		})
-		retryable := policy == RecoveryPolicyIdempotentRetry || policy == RecoveryPolicyDurableSteps
+		// An error that fails the same way on every attempt, such as a file
+		// the model can't take, is never retried, whatever the policy.
+		retryable := (policy == RecoveryPolicyIdempotentRetry || policy == RecoveryPolicyDurableSteps) && !permanentError(modelErr)
 		failed, failErr := c.activationWriter.FailActivation(c, &pb.FailActivationRequest{
 			ProjectId:                c.projectID,
 			RunId:                    c.RunID(),
