@@ -250,6 +250,11 @@ func (m *OpenAIModel) capabilityModel(model string) string {
 }
 
 func (m *OpenAIModel) prepareRequestMedia(request GenerateRequest) ([]Message, error) {
+	// A typed nil model reaches here through Context.Generate; answer as
+	// Generate does instead of panicking on m.config.
+	if m == nil {
+		return nil, errors.New("agnt5: nil model")
+	}
 	model := request.Model
 	if model == "" {
 		model = m.config.Model
@@ -409,6 +414,11 @@ func NewAnthropicModel(config AnthropicConfig) *AnthropicModel {
 }
 
 func (m *AnthropicModel) prepareRequestMedia(request GenerateRequest) ([]Message, error) {
+	// A typed nil model reaches here through Context.Generate; answer as
+	// Generate does instead of panicking on m.config.
+	if m == nil {
+		return nil, errors.New("agnt5: nil model")
+	}
 	model := request.Model
 	if model == "" {
 		model = m.config.Model
@@ -526,6 +536,11 @@ func NewGeminiModel(config GoogleConfig) *GoogleModel {
 }
 
 func (m *GoogleModel) prepareRequestMedia(request GenerateRequest) ([]Message, error) {
+	// A typed nil model reaches here through Context.Generate; answer as
+	// Generate does instead of panicking on m.config.
+	if m == nil {
+		return nil, errors.New("agnt5: nil model")
+	}
 	model := request.Model
 	if model == "" {
 		model = m.config.Model

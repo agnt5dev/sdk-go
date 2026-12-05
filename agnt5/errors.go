@@ -204,6 +204,11 @@ const (
 // returns false, that it fails the same way on every attempt. Retrying such
 // an error only spends attempts and provider quota.
 func permanentError(err error) bool {
+	// ErrInvalidContent is a plain sentinel with no Retryable method, but a
+	// message that sets both Content and Parts fails the same way every time.
+	if errors.Is(err, ErrInvalidContent) {
+		return true
+	}
 	var classified interface{ Retryable() bool }
 	return errors.As(err, &classified) && !classified.Retryable()
 }

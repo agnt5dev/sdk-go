@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"reflect"
@@ -770,5 +771,34 @@ func TestFilePartDigestUsesTheSharedCanonicalForm(t *testing.T) {
 	url := FilePart{URL: "https://example.com/a.png", MediaType: "image/png"}
 	if got, want := canonical(url), canonical(map[string]any{"type": "file", "mediaType": "image/png", "url": url.URL}); got != want {
 		t.Fatalf("url = %s\nwant  %s", got, want)
+	}
+}
+
+func TestInvalidContentIsNotRetried(t *testing.T) {
+	if !permanentError(ErrInvalidContent) {
+		t.Fatal("ErrInvalidContent should be permanent")
+	}
+	if !permanentError(fmt.Errorf("model call: %w", ErrInvalidContent)) {
+		t.Fatal("a wrapped ErrInvalidContent should be permanent")
+	}
+	if permanentError(errors.New("provider unavailable")) {
+		t.Fatal("an unclassified error must stay retryable")
+	}
+}
+
+func TestTypedNilModelReturnsAnErrorInsteadOfPanicking(t *testing.T) {
+	request := GenerateRequest{Messages: []Message{{Role: MessageRoleUser, Content: "hello"}}}
+	for name, model := range map[string]LanguageModel{
+		"openai":    (*OpenAIModel)(nil),
+		"anthropic": (*AnthropicModel)(nil),
+		"google":    (*GoogleModel)(nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := newActivationTestContext(&recordingActivationWriter{})
+			_, err := ctx.Generate(model, request)
+			if err == nil || err.Error() != "agnt5: nil model" {
+				t.Fatalf("err = %v", err)
+			}
+		})
 	}
 }
