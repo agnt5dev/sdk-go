@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-05
+
 ### Added
 
 - File parts in model messages, in the AI SDK's shape. `Message.Parts` holds `TextPart` and `FilePart` values (or pointers to them), in order; set `Content` for text only, or `Parts` for mixed content. `Parts` is a named `[]Part`, so a `[]Part{...}` literal assigns to it. A `FilePart` carries `Data` or an http(s) `URL`, a `MediaType` and an optional `Filename`. OpenAI, Anthropic and Google send images and PDFs, and audio where the model takes it (Gemini, and OpenAI's `-audio` models, wav and mp3 only). Parts marshal to `{"type":"text","text":...}` and `{"type":"file","data":...,"mediaType":...}`, and `Parts` decodes from that JSON, with `data` read as base64, a base64 data URL or an http(s) URL. An unknown part type fails to decode.
