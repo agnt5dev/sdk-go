@@ -184,7 +184,8 @@ func runStepWithRetries[T any](ctx *Context, name, stepKey string, plan activati
 			var activationErr *ActivationError
 			var suspension *durableSleepSuspensionError
 			if err == nil || !handlerFailed || int(attempt) >= policy.MaxAttempts || ctx.Err() != nil ||
-				errors.As(err, &activationErr) || errors.As(err, &suspension) || IsWaitingForUserInput(err) {
+				errors.As(err, &activationErr) || errors.As(err, &suspension) || IsWaitingForUserInput(err) ||
+				permanentError(err) {
 				return result, err
 			}
 		}
@@ -516,7 +517,9 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 				return zero, userErr
 			}
 		}
-		retryable := policy != nil && int(begin.GetAttempt()) < policy.MaxAttempts
+		// An error that says it fails the same way every time is not
+		// retried, so a refused file doesn't spend the step's attempts.
+		retryable := policy != nil && int(begin.GetAttempt()) < policy.MaxAttempts && !permanentError(userErr)
 		errorData, _ := json.Marshal(map[string]string{"message": userErr.Error(), "type": fmt.Sprintf("%T", userErr)})
 		failed, failErr := ctx.activationWriter.FailActivation(ctx, &pb.FailActivationRequest{
 			ProjectId:                ctx.projectID,

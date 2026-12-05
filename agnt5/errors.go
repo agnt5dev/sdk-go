@@ -180,15 +180,40 @@ func activationErrorCodeFromProto(code pb.ActivationErrorCode) ActivationErrorCo
 	}
 }
 
-// ErrInvalidContent reports a message, or an agent input, that sets both
-// text and parts. Put the text in a TextPart instead.
+// ErrInvalidContent reports a message that sets both Content and Parts.
+// Put the text in a TextPart instead.
 var ErrInvalidContent = errors.New("agnt5: a message has both text content and parts; put the text in a TextPart")
+
+// The Code values of the file part errors, the same in every AGNT5 SDK.
+const (
+	CodeInvalidDataContent       = "invalid_data_content"
+	CodeUnsupportedFunctionality = "unsupported_functionality"
+	CodeFileTooLarge             = "file_too_large"
+)
+
+// The Limit values of FileTooLargeError.
+const (
+	// FileLimitPerFile is MaxFileBytes, for one file part.
+	FileLimitPerFile = "per-file"
+	// FileLimitPerCall is MaxRequestMediaBytes, for all the file parts of
+	// one model call.
+	FileLimitPerCall = "per-call"
+)
+
+// permanentError reports whether err says, through a Retryable method that
+// returns false, that it fails the same way on every attempt. Retrying such
+// an error only spends attempts and provider quota.
+func permanentError(err error) bool {
+	var classified interface{ Retryable() bool }
+	return errors.As(err, &classified) && !classified.Retryable()
+}
 
 // InvalidDataContentError reports a file part whose media type or data
 // can't be read: a missing or malformed media type, data that doesn't
-// decode, or both or neither of Data and URL set.
+// decode, an empty file, both Data and URL set, a URL that isn't http(s),
+// or a part that is neither a TextPart nor a FilePart.
 type InvalidDataContentError struct {
-	Code    string // "invalid_data_content"
+	Code    string // CodeInvalidDataContent
 	Content string // the value that failed
 	Message string
 }
@@ -204,9 +229,11 @@ func (e *InvalidDataContentError) Retryable() bool { return false }
 // message role can't take, such as an image on a text-only model. It is
 // returned before any provider call, so nothing is dropped silently. Model
 // is set when the model is the reason, and empty when the provider or the
-// message role is.
+// message role is. Provider is a short id, the same in every AGNT5 SDK:
+// "openai", "anthropic", "google", "azure-openai", the OpenAI-compatible
+// provider's id such as "groq", or "openai-compatible".
 type UnsupportedFunctionalityError struct {
-	Code          string // "unsupported_functionality"
+	Code          string // CodeUnsupportedFunctionality
 	Functionality string
 	Provider      string
 	Model         string
@@ -228,8 +255,8 @@ func (e *UnsupportedFunctionalityError) Retryable() bool { return false }
 // call, over AGNT5's limits: MaxFileBytes per file and
 // MaxRequestMediaBytes per call. The AI SDK has no equivalent.
 type FileTooLargeError struct {
-	Code       string // "file_too_large"
-	Limit      string // "per-file" or "per-call"
+	Code       string // CodeFileTooLarge
+	Limit      string // FileLimitPerFile or FileLimitPerCall
 	LimitBytes int
 	SizeBytes  int
 }

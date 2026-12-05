@@ -32,7 +32,7 @@ type Message struct {
 	// Parts holds text and file parts, in order, for mixed content. Set
 	// Content for text only, or Parts; setting both fails with
 	// ErrInvalidContent.
-	Parts      []Part     `json:"parts,omitempty"`
+	Parts      Parts      `json:"parts,omitempty"`
 	Name       string     `json:"name,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
@@ -239,6 +239,25 @@ type OpenAIModel struct {
 	config OpenAIConfig
 }
 
+// capabilityModel is the model whose rules a request follows. The
+// underlying model stands in for the configured alias only; an explicit
+// request model decides its own capabilities.
+func (m *OpenAIModel) capabilityModel(model string) string {
+	if m.config.UnderlyingModel != "" && model == m.config.Model {
+		return m.config.UnderlyingModel
+	}
+	return model
+}
+
+func (m *OpenAIModel) prepareRequestMedia(request GenerateRequest) ([]Message, error) {
+	model := request.Model
+	if model == "" {
+		model = m.config.Model
+	}
+	// An alias is checked as the model it stands for.
+	return prepareMedia(request.Messages, m.capabilityModel(model), openAIMediaProvider(m.config.BaseURL), openAIProviderID(m.config.BaseURL))
+}
+
 // NewOpenAIModel constructs an OpenAI-compatible model.
 func NewOpenAIModel(config OpenAIConfig) *OpenAIModel {
 	if config.BaseURL == "" {
@@ -261,22 +280,19 @@ func (m *OpenAIModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 	if model == "" {
 		return GenerateResponse{}, errors.New("agnt5: model is required")
 	}
+	capabilityModel := m.capabilityModel(model)
+	// Checked before the payload is built, so a refused request never pays
+	// for encoding its files.
+	messages, err := m.prepareRequestMedia(request)
+	if err != nil {
+		return GenerateResponse{}, err
+	}
 	payload := map[string]any{
 		"model":    model,
-		"messages": openAIMessages(request.Messages),
+		"messages": openAIMessages(messages),
 	}
 	if len(request.Tools) > 0 {
 		payload["tools"] = openAITools(request.Tools)
-	}
-	// The underlying model stands in for the configured alias only; an
-	// explicit request model decides its own capabilities.
-	capabilityModel := model
-	if m.config.UnderlyingModel != "" && model == m.config.Model {
-		capabilityModel = m.config.UnderlyingModel
-	}
-	// An alias is checked as the model it stands for.
-	if err := validateMedia(request.Messages, capabilityModel, openAIMediaProvider(m.config.BaseURL), openAIProviderName(m.config.BaseURL)); err != nil {
-		return GenerateResponse{}, err
 	}
 	reasoning := isOpenAIReasoningModel(capabilityModel)
 	if request.Temperature != nil && !reasoning {
@@ -392,6 +408,14 @@ func NewAnthropicModel(config AnthropicConfig) *AnthropicModel {
 	return &AnthropicModel{config: config}
 }
 
+func (m *AnthropicModel) prepareRequestMedia(request GenerateRequest) ([]Message, error) {
+	model := request.Model
+	if model == "" {
+		model = m.config.Model
+	}
+	return prepareMedia(request.Messages, model, mediaAnthropic, "anthropic")
+}
+
 func (m *AnthropicModel) Generate(ctx context.Context, request GenerateRequest) (GenerateResponse, error) {
 	if m == nil {
 		return GenerateResponse{}, errors.New("agnt5: nil model")
@@ -403,15 +427,16 @@ func (m *AnthropicModel) Generate(ctx context.Context, request GenerateRequest) 
 	if model == "" {
 		return GenerateResponse{}, errors.New("agnt5: model is required")
 	}
-	if err := validateMedia(request.Messages, model, mediaAnthropic, "Anthropic"); err != nil {
+	messages, err := m.prepareRequestMedia(request)
+	if err != nil {
 		return GenerateResponse{}, err
 	}
 	payload := map[string]any{
 		"model":      model,
-		"messages":   anthropicMessages(request.Messages),
+		"messages":   anthropicMessages(messages),
 		"max_tokens": claudeDefaultMaxTokens(model),
 	}
-	if system := firstSystemMessage(request.Messages); system != "" {
+	if system := firstSystemMessage(messages); system != "" {
 		payload["system"] = system
 	}
 	cache := request.promptCache()
@@ -500,6 +525,14 @@ func NewGeminiModel(config GoogleConfig) *GoogleModel {
 	return NewGoogleModel(config)
 }
 
+func (m *GoogleModel) prepareRequestMedia(request GenerateRequest) ([]Message, error) {
+	model := request.Model
+	if model == "" {
+		model = m.config.Model
+	}
+	return prepareMedia(request.Messages, normalizeGoogleModel(model), mediaGoogle, "google")
+}
+
 func (m *GoogleModel) Generate(ctx context.Context, request GenerateRequest) (GenerateResponse, error) {
 	if m == nil {
 		return GenerateResponse{}, errors.New("agnt5: nil model")
@@ -512,16 +545,17 @@ func (m *GoogleModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 	if model == "" {
 		return GenerateResponse{}, errors.New("agnt5: model is required")
 	}
-	if err := validateMedia(request.Messages, model, mediaGoogle, "Google"); err != nil {
+	messages, err := m.prepareRequestMedia(request)
+	if err != nil {
 		return GenerateResponse{}, err
 	}
 	payload := map[string]any{
-		"contents": googleContents(request.Messages),
+		"contents": googleContents(messages),
 	}
 	if tools := googleTools(request.Tools); len(tools) > 0 {
 		payload["tools"] = tools
 	}
-	if system := firstSystemMessage(request.Messages); system != "" {
+	if system := firstSystemMessage(messages); system != "" {
 		payload["systemInstruction"] = googleContent("", system)
 	}
 	if cache := request.promptCache(); cache != nil && strings.TrimSpace(cache.Resource) != "" {
@@ -736,6 +770,12 @@ func NewOllamaModel(config OpenAIConfig) *OpenAIModel {
 	return NewOpenAIModel(config)
 }
 
+// mediaPreparer is a provider model that checks a request's file parts and
+// returns the messages it would send.
+type mediaPreparer interface {
+	prepareRequestMedia(request GenerateRequest) ([]Message, error)
+}
+
 // Generate runs a model. Under a negotiated durable_activation_v1 runtime the
 // MODEL activation record is the lm boundary (the runtime journals
 // lm.started/completed/failed from the activation RPCs) and only stream deltas
@@ -766,7 +806,17 @@ func (c *Context) Generate(model LanguageModel, request GenerateRequest) (resp G
 			},
 		))
 	}
-	if streamingModel, ok := model.(StreamingLanguageModel); ok && c.IsStreaming() {
+	// File parts are checked before anything is recorded, so a request the
+	// provider can't take never begins a durable activation or holds its
+	// files in a journal record.
+	if preparer, ok := model.(mediaPreparer); ok {
+		_, err = preparer.prepareRequestMedia(request)
+	}
+	streamingModel, streams := model.(StreamingLanguageModel)
+	switch {
+	case err != nil:
+		// A refused request is reported below like any model failure.
+	case streams && c.IsStreaming():
 		if durable {
 			resp, err = c.streamDurableModel(streamingModel, request, modelName, provider, func(chunk ModelStreamChunk, activationID string) error {
 				return c.Emit(modelStreamEvent(chunk, activationID, parentCorrelationID, modelName))
@@ -776,9 +826,9 @@ func (c *Context) Generate(model LanguageModel, request GenerateRequest) (resp G
 				return c.Emit(modelStreamEvent(chunk, lmCorrelationID, parentCorrelationID, modelName))
 			})
 		}
-	} else if durable {
+	case durable:
 		resp, err = c.generateDurableModel(model, request, modelName, provider)
-	} else {
+	default:
 		resp, err = model.Generate(c, request)
 	}
 	if err != nil {
@@ -1042,16 +1092,18 @@ func openAIMediaProvider(baseURL string) mediaProvider {
 	return mediaUnsupported
 }
 
-// openAIProviderName names the provider in errors with the names sdk-core
-// uses, so an error reads the same from every SDK.
-func openAIProviderName(baseURL string) string {
-	switch {
-	case openAIMediaProvider(baseURL) == mediaOpenAIChat:
-		return "OpenAI"
-	case openAIProvider(baseURL) == "azure-openai":
-		return "Azure OpenAI"
+// openAIProviderID names the provider behind a base URL in errors, with
+// the short ids every AGNT5 SDK uses: "openai" for OpenAI itself, the
+// compatible provider's id such as "groq", or "openai-compatible" for a
+// host we don't know.
+func openAIProviderID(baseURL string) string {
+	if openAIMediaProvider(baseURL) == mediaOpenAIChat {
+		return "openai"
 	}
-	return "this OpenAI-compatible provider"
+	if id := openAIProvider(baseURL); id != "openai" {
+		return id
+	}
+	return "openai-compatible"
 }
 
 func openAITools(tools []Tool) []map[string]any {

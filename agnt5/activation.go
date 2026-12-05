@@ -414,6 +414,11 @@ func appendCanonicalActivationValue(out *bytes.Buffer, value reflect.Value) erro
 		}
 		value = value.Elem()
 	}
+	// File and text parts have a fixed cross-SDK form that never holds a
+	// file's bytes; see canonicalPart.
+	if form, ok := canonicalPart(value); ok {
+		return appendCanonicalActivationValue(out, reflect.ValueOf(form))
+	}
 	if value.Type() == activationTimeType {
 		out.WriteString(`["timestamp_ns","`)
 		out.WriteString(strconv.FormatInt(value.Interface().(time.Time).UnixNano(), 10))
@@ -540,7 +545,10 @@ func appendCanonicalStruct(out *bytes.Buffer, value reflect.Value) error {
 			name = fieldInfo.Name
 		}
 		fieldValue := value.Field(index)
-		if len(parts) > 1 && slicesContain(parts[1:], "omitempty") && fieldValue.IsZero() {
+		// Empty parts are omitted like nil ones, as JSON omits them, so a
+		// message decoded from "parts":[] keys the same as a text message.
+		emptyParts := fieldValue.Type() == partsType && fieldValue.Len() == 0
+		if len(parts) > 1 && slicesContain(parts[1:], "omitempty") && (fieldValue.IsZero() || emptyParts) {
 			continue
 		}
 		fields = append(fields, canonicalStructField{name: name, value: fieldValue})

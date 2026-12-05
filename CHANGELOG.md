@@ -9,19 +9,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- File parts in model messages, in the AI SDK's shape. `Message.Parts` holds `TextPart` and `FilePart` values, in order; set `Content` for text only, or `Parts` for mixed content. A `FilePart` carries `Data` or a `URL`, a `MediaType` and an optional `Filename`. OpenAI, Anthropic and Google send images and PDFs, and audio where the model takes it (Gemini, and OpenAI's `-audio` models, wav and mp3 only). Parts marshal to `{"type":"text","text":...}` and `{"type":"file","data":...,"mediaType":...}`, and a `Message` with parts decodes from that JSON, with `data` read as base64, a base64 data URL or an http(s) URL.
+- File parts in model messages, in the AI SDK's shape. `Message.Parts` holds `TextPart` and `FilePart` values (or pointers to them), in order; set `Content` for text only, or `Parts` for mixed content. `Parts` is a named `[]Part`, so a `[]Part{...}` literal assigns to it. A `FilePart` carries `Data` or an http(s) `URL`, a `MediaType` and an optional `Filename`. OpenAI, Anthropic and Google send images and PDFs, and audio where the model takes it (Gemini, and OpenAI's `-audio` models, wav and mp3 only). Parts marshal to `{"type":"text","text":...}` and `{"type":"file","data":...,"mediaType":...}`, and `Parts` decodes from that JSON, with `data` read as base64, a base64 data URL or an http(s) URL. An unknown part type fails to decode.
+  - URL file data is refused with `*UnsupportedFunctionalityError` for now; downloads come in a later release.
+  - Files are refused on Azure OpenAI and on the OpenAI-compatible providers other than OpenAI itself.
+  - A message whose parts hold only text is sent as plain text, on every provider and in every role, so text parts in tool results and tool-call turns reach the model.
 - `Message.Text()` returns a message's text whether it was set in `Content` or in text parts.
-- Errors returned before any provider request, so a file is never dropped silently. None is retryable:
+- Errors returned before any provider request, and before a durable model call is recorded, so a file is never dropped silently. None is retryable, and a durable model call or a retried step that fails with one is not retried:
   - `ErrInvalidContent` when a message sets both `Content` and `Parts`.
-  - `*InvalidDataContentError` for a missing or malformed media type, data that doesn't decode, both or neither of `Data` and `URL`, or a data URL whose media type differs from the part's.
-  - `*UnsupportedFunctionalityError` for a file the provider, model or message role can't take, with `Functionality`, `Provider` and, when the model is the reason, `Model`.
-  - `*FileTooLargeError` above `MaxFileBytes` (20 MiB) per file or `MaxRequestMediaBytes` (50 MiB) per call.
-- Media types are normalized before they are sent: lower case, no parameters, and `image/jpg`, `audio/mp3` and `audio/x-wav` mapped to the names providers accept. A model or media type the rules don't list goes to the provider, which decides.
-- Trace events describe a file by its media type, size and filename, never its bytes.
+  - `*InvalidDataContentError` (`Code` is `CodeInvalidDataContent`) for a missing or malformed media type, data that doesn't decode, an empty file, both `Data` and `URL`, a URL that isn't http(s), a data URL whose media type differs from the part's, or a part that is neither a `TextPart` nor a `FilePart`. Marshalling a `FilePart` with both `Data` and `URL`, or a non-http(s) URL, fails with it too.
+  - `*UnsupportedFunctionalityError` (`CodeUnsupportedFunctionality`) for a file the provider, model or message role can't take, with `Functionality`, `Provider` and, when the model is the reason, `Model`. `Provider` is a short id shared by every AGNT5 SDK: `openai`, `anthropic`, `google`, `azure-openai`, an OpenAI-compatible provider's id such as `groq`, or `openai-compatible`.
+  - `*FileTooLargeError` (`CodeFileTooLarge`) above `MaxFileBytes` (20 MiB) per file or `MaxRequestMediaBytes` (50 MiB) per call, with `Limit` set to `FileLimitPerFile` or `FileLimitPerCall`.
+- Media types are normalized before they are sent: lower case, no parameters, and `image/jpg`, `audio/mp3` and `audio/x-wav` mapped to the names providers accept. Model ids are matched without regard to case. A model or media type the rules don't list goes to the provider, which decides.
+- Trace events and durable model records describe a file by its media type, size and filename, never its bytes. A durable model call's key covers a file by its SHA-256 and size, in the form every AGNT5 SDK uses; a request without parts keys exactly as before.
 
 ### Changed
 
-- URL file data is refused with `*UnsupportedFunctionalityError` for now; downloads come in a later release. Files are refused on Azure OpenAI and the OpenAI-compatible providers other than OpenAI itself.
+- A step with a retry policy, and a durable model call under `RecoveryPolicyIdempotentRetry` or `RecoveryPolicyDurableSteps`, no longer retries an error that has a `Retryable() bool` method returning false. Such an error fails the same way on every attempt, so retrying it only spent attempts.
 
 ### Fixed
 

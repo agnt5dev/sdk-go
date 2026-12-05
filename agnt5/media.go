@@ -1,9 +1,12 @@
 package agnt5
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 )
 
@@ -18,7 +21,8 @@ const (
 	MaxRequestMediaBytes = 50 * 1024 * 1024
 )
 
-// Part is one item of message content: a TextPart or a FilePart.
+// Part is one item of message content: a TextPart or a FilePart. A pointer
+// to either works too, and is read as the value it points to.
 type Part interface{ isPart() }
 
 // TextPart is text in a message's parts.
@@ -27,7 +31,8 @@ type TextPart struct {
 }
 
 // FilePart is a file in a message's parts. Exactly one of Data and URL is
-// set. Decode a base64 string with encoding/base64 before setting Data.
+// set, and a URL starts with http:// or https://. Decode a base64 string
+// with encoding/base64 before setting Data.
 type FilePart struct {
 	Data      []byte
 	URL       string
@@ -38,13 +43,64 @@ type FilePart struct {
 func (TextPart) isPart() {}
 func (FilePart) isPart() {}
 
+// Parts is a message's content parts, in order. It is a named type only so
+// that JSON can decode it: encoding/json can't decode into an interface, so
+// Parts reads each item's "type" itself. A []Part literal assigns to it.
+type Parts []Part
+
+// UnmarshalJSON reads a list of parts in the AI SDK's form. An unknown part
+// type fails rather than being skipped, so no content is dropped silently.
+func (p *Parts) UnmarshalJSON(raw []byte) error {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return err
+	}
+	// An empty list is no parts, as omitempty writes it, so a message
+	// decoded from "parts":[] is the same as one without parts.
+	if len(items) == 0 {
+		*p = nil
+		return nil
+	}
+	parts := make(Parts, 0, len(items))
+	for _, item := range items {
+		var head struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(item, &head); err != nil {
+			return err
+		}
+		switch head.Type {
+		case "text":
+			parts = append(parts, TextPart{Text: head.Text})
+		case "file":
+			var file FilePart
+			if err := json.Unmarshal(item, &file); err != nil {
+				return err
+			}
+			parts = append(parts, file)
+		default:
+			return invalidData(head.Type, fmt.Sprintf("unknown part type %q", head.Type))
+		}
+	}
+	*p = parts
+	return nil
+}
+
 // MarshalJSON writes the AI SDK's form, {"type":"text","text":...}.
 func (p TextPart) MarshalJSON() ([]byte, error) {
 	return json.Marshal(map[string]any{"type": "text", "text": p.Text})
 }
 
-// MarshalJSON writes the AI SDK's form, with data as base64 or the URL.
+// MarshalJSON writes the AI SDK's form, with data as base64 or the URL. A
+// part with both Data and URL, or a URL that isn't http(s), fails instead
+// of being written: the AI SDK's form has one data field, so writing either
+// value alone would silently change the part, and a decoded copy would then
+// pass checks the original fails.
 func (p FilePart) MarshalJSON() ([]byte, error) {
+	if err := p.checkSource(); err != nil {
+		return nil, err
+	}
 	value := map[string]any{"type": "file", "mediaType": p.MediaType}
 	if p.URL != "" {
 		value["data"] = p.URL
@@ -78,58 +134,43 @@ func (p *FilePart) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// decodeParts reads a JSON list of parts, choosing each part's type by its
-// "type" field, since encoding/json can't decode into an interface.
-func decodeParts(raw []json.RawMessage) ([]Part, error) {
-	if raw == nil {
-		return nil, nil
+// checkSource refuses a part with both Data and URL, or with a URL that
+// isn't http(s). A data: URL belongs in Data, decoded.
+func (p FilePart) checkSource() error {
+	if p.URL == "" {
+		return nil
 	}
-	parts := make([]Part, 0, len(raw))
-	for _, item := range raw {
-		var head struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal(item, &head); err != nil {
-			return nil, err
-		}
-		switch head.Type {
-		case "text":
-			parts = append(parts, TextPart{Text: head.Text})
-		case "file":
-			var file FilePart
-			if err := json.Unmarshal(item, &file); err != nil {
-				return nil, err
-			}
-			parts = append(parts, file)
-		default:
-			return nil, &InvalidDataContentError{
-				Code:    "invalid_data_content",
-				Content: head.Type,
-				Message: fmt.Sprintf("unknown part type %q", head.Type),
-			}
-		}
+	if len(p.Data) > 0 {
+		return invalidData(p.MediaType, "a file part sets both Data and URL; set one")
 	}
-	return parts, nil
+	if !isHTTPURL(p.URL) {
+		return invalidData(p.URL, "a file part's URL must start with http:// or https://; decode other data into Data")
+	}
+	return nil
 }
 
-// UnmarshalJSON decodes a message, including its parts.
-func (m *Message) UnmarshalJSON(raw []byte) error {
-	type plain Message
-	var wire struct {
-		plain
-		Parts []json.RawMessage `json:"parts,omitempty"`
+func isHTTPURL(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+// partValue reads a part as a TextPart or FilePart value, following a
+// pointer. It reports false for a nil part or any other type, which callers
+// refuse: a part no mapping knows would otherwise be dropped silently.
+func partValue(part Part) (Part, bool) {
+	switch p := part.(type) {
+	case TextPart, FilePart:
+		return p, true
+	case *TextPart:
+		if p != nil {
+			return *p, true
+		}
+	case *FilePart:
+		if p != nil {
+			return *p, true
+		}
 	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		return err
-	}
-	parts, err := decodeParts(wire.Parts)
-	if err != nil {
-		return err
-	}
-	*m = Message(wire.plain)
-	m.Parts = parts
-	return nil
+	return nil, false
 }
 
 // Text is the message's text: Content, or its text parts joined by
@@ -141,8 +182,10 @@ func (m Message) Text() string {
 	}
 	texts := make([]string, 0, len(m.Parts))
 	for _, part := range m.Parts {
-		if text, ok := part.(TextPart); ok {
-			texts = append(texts, text.Text)
+		if value, ok := partValue(part); ok {
+			if text, ok := value.(TextPart); ok {
+				texts = append(texts, text.Text)
+			}
 		}
 	}
 	return strings.Join(texts, "\n")
@@ -201,7 +244,7 @@ func decodeBase64(value string) ([]byte, error) {
 }
 
 func invalidData(content, message string) *InvalidDataContentError {
-	return &InvalidDataContentError{Code: "invalid_data_content", Content: content, Message: message}
+	return &InvalidDataContentError{Code: CodeInvalidDataContent, Content: content, Message: message}
 }
 
 // normalizeMediaType lower-cases a media type, drops parameters such as
@@ -275,25 +318,73 @@ const (
 	mediaUnsupported     mediaProvider = "unsupported"
 )
 
-// validateMedia checks a request's parts before any provider call. A
-// request without parts passes untouched, so text-only calls behave
-// exactly as before. providerName names the provider in errors.
-func validateMedia(messages []Message, model string, provider mediaProvider, providerName string) error {
-	hasParts := false
+// prepareMedia checks a request's parts, then returns the messages as the
+// provider mappings expect them. Every part becomes a TextPart or FilePart
+// value, and a message whose parts hold no file has its text parts folded
+// into Content, because tool results and tool-call turns are sent from
+// Content alone. After this only user messages with files keep parts, and,
+// on Anthropic, folded text as one text part. A
+// request without parts is returned as it was, uncopied, so text-only
+// calls behave exactly as before. providerID names the provider in errors.
+func prepareMedia(messages []Message, model string, provider mediaProvider, providerID string) ([]Message, error) {
+	if err := validateMedia(messages, model, provider, providerID); err != nil {
+		return nil, err
+	}
+	if !hasParts(messages) {
+		return messages, nil
+	}
+	out := make([]Message, len(messages))
+	for i, message := range messages {
+		if len(message.Parts) > 0 {
+			parts := make(Parts, 0, len(message.Parts))
+			textOnly := true
+			for _, part := range message.Parts {
+				value, _ := partValue(part)
+				if _, ok := value.(FilePart); ok {
+					textOnly = false
+				}
+				parts = append(parts, value)
+			}
+			message.Parts = parts
+			if textOnly {
+				text := message.Text()
+				if provider == mediaAnthropic {
+					// Anthropic reads text parts everywhere, tool results and
+					// tool-call turns included. Joining them into one block
+					// sends exactly what sdk-core sends.
+					message.Parts = Parts{TextPart{Text: text}}
+				} else {
+					message.Content = text
+					message.Parts = nil
+				}
+			}
+		}
+		out[i] = message
+	}
+	return out, nil
+}
+
+func hasParts(messages []Message) bool {
 	for _, message := range messages {
 		if len(message.Parts) > 0 {
-			hasParts = true
-			break
+			return true
 		}
 	}
-	if !hasParts {
+	return false
+}
+
+// validateMedia checks a request's parts before any provider call. A
+// request without parts passes untouched. providerID names the provider in
+// errors.
+func validateMedia(messages []Message, model string, provider mediaProvider, providerID string) error {
+	if !hasParts(messages) {
 		return nil
 	}
 	unsupported := func(functionality, model string) error {
 		return &UnsupportedFunctionalityError{
-			Code:          "unsupported_functionality",
+			Code:          CodeUnsupportedFunctionality,
 			Functionality: functionality,
-			Provider:      providerName,
+			Provider:      providerID,
 			Model:         model,
 		}
 	}
@@ -306,14 +397,17 @@ func validateMedia(messages []Message, model string, provider mediaProvider, pro
 		if message.Content != "" {
 			return ErrInvalidContent
 		}
-		hasFile := false
+		files := make([]FilePart, 0, len(message.Parts))
 		for _, part := range message.Parts {
-			if _, ok := part.(FilePart); ok {
-				hasFile = true
-				break
+			value, ok := partValue(part)
+			if !ok {
+				return invalidData(fmt.Sprintf("%T", part), fmt.Sprintf("a message part is %T; use a TextPart or a FilePart", part))
+			}
+			if file, ok := value.(FilePart); ok {
+				files = append(files, file)
 			}
 		}
-		if !hasFile {
+		if len(files) == 0 {
 			continue
 		}
 		switch {
@@ -325,30 +419,28 @@ func validateMedia(messages []Message, model string, provider mediaProvider, pro
 			return unsupported("file parts in assistant messages", "")
 		}
 
-		for _, part := range message.Parts {
-			file, ok := part.(FilePart)
-			if !ok {
-				continue
-			}
+		for _, file := range files {
 			if err := checkMediaType(file.MediaType); err != nil {
 				return err
 			}
-			switch {
-			case len(file.Data) > 0 && file.URL != "":
-				return invalidData(file.MediaType, "a file part sets both Data and URL; set one")
-			case len(file.Data) == 0 && file.URL == "":
-				return invalidData(file.MediaType, "a file part has no Data or URL")
+			if err := file.checkSource(); err != nil {
+				return err
 			}
 			if file.URL != "" {
 				return unsupported("file parts with URL data", "")
 			}
 			size := len(file.Data)
+			if size == 0 {
+				// An empty file is a mistake upstream, not something to send
+				// a provider.
+				return invalidData(file.MediaType, "a file part has no data")
+			}
 			if size > MaxFileBytes {
-				return &FileTooLargeError{Code: "file_too_large", Limit: "per-file", LimitBytes: MaxFileBytes, SizeBytes: size}
+				return &FileTooLargeError{Code: CodeFileTooLarge, Limit: FileLimitPerFile, LimitBytes: MaxFileBytes, SizeBytes: size}
 			}
 			total += size
 			if total > MaxRequestMediaBytes {
-				return &FileTooLargeError{Code: "file_too_large", Limit: "per-call", LimitBytes: MaxRequestMediaBytes, SizeBytes: total}
+				return &FileTooLargeError{Code: CodeFileTooLarge, Limit: FileLimitPerCall, LimitBytes: MaxRequestMediaBytes, SizeBytes: total}
 			}
 
 			functionality := normalizeMediaType(file.MediaType) + " input"
@@ -391,17 +483,12 @@ func checkMediaType(mediaType string) error {
 	return nil
 }
 
-// eventMessages is messages as trace events show them: a file is its
-// media type, size and name, never its bytes, which a trace can't hold.
+// eventMessages is messages as trace events and activation records show
+// them: a file is its media type, size and name, never its bytes, which a
+// record can't hold. Messages without parts are returned as they are, so
+// their events don't change.
 func eventMessages(messages []Message) any {
-	hasParts := false
-	for _, message := range messages {
-		if len(message.Parts) > 0 {
-			hasParts = true
-			break
-		}
-	}
-	if !hasParts {
+	if !hasParts(messages) {
 		return messages
 	}
 	out := make([]map[string]any, 0, len(messages))
@@ -413,7 +500,8 @@ func eventMessages(messages []Message) any {
 		if len(message.Parts) > 0 {
 			parts := make([]map[string]any, 0, len(message.Parts))
 			for _, part := range message.Parts {
-				switch p := part.(type) {
+				value, _ := partValue(part)
+				switch p := value.(type) {
 				case TextPart:
 					parts = append(parts, map[string]any{"type": "text", "text": p.Text})
 				case FilePart:
@@ -427,6 +515,8 @@ func eventMessages(messages []Message) any {
 						file["filename"] = p.Filename
 					}
 					parts = append(parts, file)
+				default:
+					parts = append(parts, map[string]any{"type": fmt.Sprintf("%T", part)})
 				}
 			}
 			item["parts"] = parts
@@ -440,4 +530,37 @@ func eventMessages(messages []Message) any {
 		out = append(out, item)
 	}
 	return out
+}
+
+var (
+	textPartType = reflect.TypeOf(TextPart{})
+	filePartType = reflect.TypeOf(FilePart{})
+	partsType    = reflect.TypeOf(Parts(nil))
+)
+
+// canonicalPart is the form a part takes in a durable digest, the same in
+// every SDK: a text part is {"type":"text","text"}; a file is its media
+// type, the SHA-256 and size of its bytes, and its filename when set, or
+// its URL when the provider fetches it. A digest never holds the bytes,
+// so it stays small and the same bytes always key the same way.
+func canonicalPart(value reflect.Value) (map[string]any, bool) {
+	switch value.Type() {
+	case textPartType:
+		return map[string]any{"type": "text", "text": value.Interface().(TextPart).Text}, true
+	case filePartType:
+		file := value.Interface().(FilePart)
+		form := map[string]any{"type": "file", "mediaType": normalizeMediaType(file.MediaType)}
+		if file.URL != "" {
+			form["url"] = file.URL
+		} else {
+			sum := sha256.Sum256(file.Data)
+			form["sha256"] = hex.EncodeToString(sum[:])
+			form["size"] = len(file.Data)
+		}
+		if file.Filename != "" {
+			form["filename"] = file.Filename
+		}
+		return form, true
+	}
+	return nil, false
 }

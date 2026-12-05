@@ -2,6 +2,9 @@ package agnt5
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The fixtures in testdata/lm are copied from sdk-core's test-fixtures/lm,
@@ -38,7 +42,8 @@ func loadMediaRequestCases(t *testing.T) []mediaFixtureCase {
 	return doc.Cases
 }
 
-// providerMessage maps one message the way each provider's Generate does.
+// providerMessage maps one message the way each provider's Generate does,
+// once prepareMedia has prepared it.
 func providerMessage(provider string, message Message) any {
 	switch provider {
 	case "openai_chat":
@@ -79,10 +84,11 @@ func TestFilePartsMatchTheSharedFixture(t *testing.T) {
 			if err := json.Unmarshal(tc.Message, &message); err != nil {
 				t.Fatal(err)
 			}
-			if err := validateMedia([]Message{message}, tc.Model, mediaProvider(tc.Provider), "provider"); err != nil {
-				t.Fatalf("validate: %v", err)
+			prepared, err := prepareMedia([]Message{message}, tc.Model, mediaProvider(tc.Provider), "provider")
+			if err != nil {
+				t.Fatalf("prepare: %v", err)
 			}
-			got := asJSONValue(t, providerMessage(tc.Provider, message))
+			got := asJSONValue(t, providerMessage(tc.Provider, prepared[0]))
 			var want any
 			if err := json.Unmarshal(tc.Expect, &want); err != nil {
 				t.Fatal(err)
@@ -110,7 +116,7 @@ func TestFixtureErrorCasesReturnTheirErrors(t *testing.T) {
 			// caller's JSON is read.
 			err := json.Unmarshal(tc.Message, &message)
 			if err == nil {
-				err = validateMedia([]Message{message}, tc.Model, mediaProvider(tc.Provider), "provider")
+				_, err = prepareMedia([]Message{message}, tc.Model, mediaProvider(tc.Provider), "provider")
 			}
 			if got := mediaErrorCode(err); got != tc.ExpectError {
 				t.Fatalf("error = %v (%s), want %s", err, got, tc.ExpectError)
@@ -386,11 +392,17 @@ func TestOnlyOpenAIsOwnHostTakesFiles(t *testing.T) {
 			t.Errorf("%s = %s, want %s", baseURL, got, want)
 		}
 	}
-	if got := openAIProviderName("https://x.openai.azure.com"); got != "Azure OpenAI" {
-		t.Errorf("azure name = %q", got)
-	}
-	if got := openAIProviderName("https://api.groq.com/openai"); got != "this OpenAI-compatible provider" {
-		t.Errorf("groq name = %q", got)
+	for baseURL, want := range map[string]string{
+		"https://api.openai.com":             "openai",
+		"https://x.openai.azure.com":         "azure-openai",
+		"https://api.groq.com/openai":        "groq",
+		"http://localhost:11434":             "ollama",
+		"https://api.openai.com.example.net": "openai-compatible",
+		"https://llm.internal.example":       "openai-compatible",
+	} {
+		if got := openAIProviderID(baseURL); got != want {
+			t.Errorf("%s id = %q, want %q", baseURL, got, want)
+		}
 	}
 }
 
@@ -411,5 +423,352 @@ func TestDurableModelKeyCoversFileParts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(digest([]byte{1}), digest([]byte{1})) {
 		t.Fatal("the same request gives different keys")
+	}
+}
+
+// bodyRecordingClient records each request body and answers with an empty
+// OpenAI-style reply, which every provider's parser accepts.
+func bodyRecordingClient(bodies *[]map[string]any) *http.Client {
+	return &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		var body map[string]any
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		*bodies = append(*bodies, body)
+		return jsonResponse(req, http.StatusOK, `{"choices":[{"message":{"content":"ok"}}]}`), nil
+	})}
+}
+
+func TestPointerPartsAreSentLikeValues(t *testing.T) {
+	var bodies []map[string]any
+	client := bodyRecordingClient(&bodies)
+	message := Message{Role: MessageRoleUser, Parts: []Part{
+		&TextPart{Text: "describe"},
+		&FilePart{Data: []byte("hi"), MediaType: "image/png"},
+	}}
+	if message.Text() != "describe" {
+		t.Fatalf("Text() = %q", message.Text())
+	}
+	model := NewOpenAIModel(OpenAIConfig{APIKey: "k", Model: "gpt-4o", HTTPClient: client})
+	if _, err := model.Generate(context.Background(), GenerateRequest{Messages: []Message{message}}); err != nil {
+		t.Fatal(err)
+	}
+	content := bodies[0]["messages"].([]any)[0].(map[string]any)["content"].([]any)
+	if len(content) != 2 || content[1].(map[string]any)["type"] != "image_url" {
+		t.Fatalf("content = %v", content)
+	}
+
+	// A provider that takes no files refuses a pointer file too.
+	bodies = nil
+	mistral := NewMistralModel(OpenAIConfig{APIKey: "k", Model: "mistral-large", HTTPClient: client})
+	_, err := mistral.Generate(context.Background(), GenerateRequest{Messages: []Message{message}})
+	var unsupported *UnsupportedFunctionalityError
+	if !errors.As(err, &unsupported) || len(bodies) != 0 {
+		t.Fatalf("err = %v, requests = %d", err, len(bodies))
+	}
+}
+
+func TestUnknownOrNilPartsAreRefused(t *testing.T) {
+	for name, part := range map[string]Part{
+		"nil":              nil,
+		"nil file pointer": (*FilePart)(nil),
+		"nil text pointer": (*TextPart)(nil),
+	} {
+		messages := []Message{{Role: MessageRoleUser, Parts: []Part{TextPart{Text: "hi"}, part}}}
+		if got := mediaErrorCode(validateMedia(messages, "gpt-4o", mediaOpenAIChat, "openai")); got != CodeInvalidDataContent {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+func TestMessageEmbeddedInAStructDecodesItsNeighbors(t *testing.T) {
+	var in struct {
+		Message
+		Extra string `json:"extra"`
+	}
+	raw := `{"role":"user","parts":[{"type":"text","text":"hi"}],"extra":"keep me"}`
+	if err := json.Unmarshal([]byte(raw), &in); err != nil {
+		t.Fatal(err)
+	}
+	if in.Extra != "keep me" || in.Text() != "hi" {
+		t.Fatalf("decoded %#v", in)
+	}
+	// Decoding into a message keeps fields the JSON doesn't set, as
+	// encoding/json does for any struct.
+	message := Message{Name: "ana"}
+	if err := json.Unmarshal([]byte(`{"role":"user","content":"hi"}`), &message); err != nil {
+		t.Fatal(err)
+	}
+	if message.Name != "ana" {
+		t.Fatalf("name = %q", message.Name)
+	}
+}
+
+func TestEmptyPartsListIsNoParts(t *testing.T) {
+	var message Message
+	if err := json.Unmarshal([]byte(`{"role":"user","content":"hi","parts":[]}`), &message); err != nil {
+		t.Fatal(err)
+	}
+	if message.Parts != nil {
+		t.Fatalf("parts = %#v", message.Parts)
+	}
+	if err := validateMedia([]Message{message}, "gpt-4o", mediaOpenAIChat, "openai"); err != nil {
+		t.Fatalf("a text message decoded with an empty list should pass: %v", err)
+	}
+}
+
+func TestFilePartSourcesAreOneAndHTTP(t *testing.T) {
+	dataURL := FilePart{URL: "data:image/png;base64,aGk=", MediaType: "image/png"}
+	both := FilePart{Data: []byte("hi"), URL: "https://example.com/a.png", MediaType: "image/png"}
+	for name, file := range map[string]FilePart{"data URL in URL": dataURL, "both": both} {
+		messages := []Message{{Role: MessageRoleUser, Parts: []Part{file}}}
+		if got := mediaErrorCode(validateMedia(messages, "gpt-4o", mediaOpenAIChat, "openai")); got != CodeInvalidDataContent {
+			t.Errorf("%s: validate = %s", name, got)
+		}
+		// Marshalling fails too, rather than writing one of the two and
+		// handing back a part that passes the checks the original failed.
+		_, err := json.Marshal(Message{Role: MessageRoleUser, Parts: []Part{file}})
+		var invalid *InvalidDataContentError
+		if !errors.As(err, &invalid) {
+			t.Errorf("%s: marshal err = %v", name, err)
+		}
+	}
+}
+
+func TestEveryProviderRefusesFilesBeforeAnyRequest(t *testing.T) {
+	var bodies []map[string]any
+	client := bodyRecordingClient(&bodies)
+	png := FilePart{Data: []byte{1}, MediaType: "image/png"}
+	user := []Message{{Role: MessageRoleUser, Parts: []Part{png}}}
+	// Gemini takes images, so its case is a file in a system message.
+	system := []Message{{Role: MessageRoleSystem, Parts: []Part{png}}}
+	for _, tc := range []struct {
+		name     string
+		model    LanguageModel
+		messages []Message
+		provider string
+	}{
+		{"openai", NewOpenAIModel(OpenAIConfig{APIKey: "k", Model: "gpt-3.5-turbo", HTTPClient: client}), user, "openai"},
+		{"anthropic", NewAnthropicModel(AnthropicConfig{APIKey: "k", Model: "claude-2.1", HTTPClient: client}), user, "anthropic"},
+		{"google", NewGoogleModel(GoogleConfig{APIKey: "k", Model: "gemini-2.5-flash", HTTPClient: client}), system, "google"},
+		{"mistral", NewMistralModel(OpenAIConfig{APIKey: "k", Model: "mistral-large", HTTPClient: client}), user, "mistral"},
+		{"groq", NewGroqModel(OpenAIConfig{APIKey: "k", Model: "llama-3.3-70b", HTTPClient: client}), user, "groq"},
+		{"azure", NewAzureOpenAIModel(AzureOpenAIConfig{Endpoint: "https://x.openai.azure.com", APIKey: "k", Deployment: "d", HTTPClient: client}), user, "azure-openai"},
+		{"compatible", NewOpenAIModel(OpenAIConfig{BaseURL: "https://llm.internal.example", APIKey: "k", Model: "m", HTTPClient: client}), user, "openai-compatible"},
+	} {
+		_, err := tc.model.Generate(context.Background(), GenerateRequest{Messages: tc.messages})
+		var unsupported *UnsupportedFunctionalityError
+		if !errors.As(err, &unsupported) || unsupported.Provider != tc.provider {
+			t.Errorf("%s: err = %v", tc.name, err)
+		}
+	}
+	if len(bodies) != 0 {
+		t.Fatalf("%d provider requests were sent", len(bodies))
+	}
+}
+
+func TestSystemMessageFromTextPartsReachesEveryProvider(t *testing.T) {
+	var bodies []map[string]any
+	client := bodyRecordingClient(&bodies)
+	messages := []Message{
+		{Role: MessageRoleSystem, Parts: []Part{TextPart{Text: "Be brief."}, TextPart{Text: "Use French."}}},
+		{Role: MessageRoleUser, Content: "hi"},
+	}
+	models := []LanguageModel{
+		NewOpenAIModel(OpenAIConfig{APIKey: "k", Model: "gpt-4o", HTTPClient: client}),
+		NewAnthropicModel(AnthropicConfig{APIKey: "k", Model: "claude-sonnet-4-6", HTTPClient: client}),
+		NewGoogleModel(GoogleConfig{APIKey: "k", Model: "gemini-2.5-flash", HTTPClient: client}),
+	}
+	for _, model := range models {
+		_, _ = model.Generate(context.Background(), GenerateRequest{Messages: messages})
+	}
+	if len(bodies) != 3 {
+		t.Fatalf("requests = %d", len(bodies))
+	}
+	want := "Be brief.\nUse French."
+	if got := bodies[0]["messages"].([]any)[0].(map[string]any)["content"]; got != want {
+		t.Errorf("openai system = %v", got)
+	}
+	if got := bodies[1]["system"]; got != want {
+		t.Errorf("anthropic system = %v", got)
+	}
+	instruction := bodies[2]["systemInstruction"].(map[string]any)["parts"].([]any)[0].(map[string]any)["text"]
+	if instruction != want {
+		t.Errorf("google systemInstruction = %v", instruction)
+	}
+}
+
+func TestTextPartsInToolTurnsAreSentToOpenAIAsText(t *testing.T) {
+	var bodies []map[string]any
+	model := NewOpenAIModel(OpenAIConfig{APIKey: "k", Model: "gpt-4o", HTTPClient: bodyRecordingClient(&bodies)})
+	_, err := model.Generate(context.Background(), GenerateRequest{Messages: []Message{
+		{Role: MessageRoleUser, Content: "Weather?"},
+		{Role: MessageRoleAssistant, Parts: []Part{TextPart{Text: "Let me check."}}, ToolCalls: []ToolCall{{ID: "call-1", Name: "weather"}}},
+		{Role: MessageRoleTool, ToolCallID: "call-1", Parts: []Part{TextPart{Text: "sunny"}, TextPart{Text: "20C"}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := bodies[0]["messages"].([]any)
+	if got := sent[1].(map[string]any)["content"]; got != "Let me check." {
+		t.Errorf("assistant content = %v", got)
+	}
+	if got := sent[2].(map[string]any)["content"]; got != "sunny\n20C" {
+		t.Errorf("tool content = %v", got)
+	}
+}
+
+func TestLMStartedEventHoldsNoFileBytes(t *testing.T) {
+	ctx := newContext(context.Background(), Invocation{ID: "run-1", RunID: "run-1", ComponentName: "workflow", ComponentType: ComponentTypeWorkflow}, nil, "")
+	file := []byte("a file whose bytes must stay out of traces")
+	_, err := ctx.Generate(StaticModel{Model: "gpt-4o", Content: "ok"}, GenerateRequest{Messages: []Message{{Role: MessageRoleUser, Parts: []Part{
+		TextPart{Text: "look"},
+		FilePart{Data: file, MediaType: "image/png"},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(requireSingleEvent(t, ctx.Events(), "lm.started").Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), base64.StdEncoding.EncodeToString(file)) || !strings.Contains(string(raw), `"size_bytes":42`) {
+		t.Fatalf("lm.started data = %s", raw)
+	}
+}
+
+func TestDurableModelRefusesFilesBeforeBeginning(t *testing.T) {
+	writer := &recordingActivationWriter{}
+	ctx := newActivationTestContext(writer)
+	var bodies []map[string]any
+	model := NewOpenAIModel(OpenAIConfig{APIKey: "k", Model: "gpt-3.5-turbo", HTTPClient: bodyRecordingClient(&bodies)})
+	_, err := ctx.Generate(model, GenerateRequest{Messages: []Message{{Role: MessageRoleUser, Parts: []Part{
+		FilePart{Data: []byte{1}, MediaType: "image/png"},
+	}}}})
+	var unsupported *UnsupportedFunctionalityError
+	if !errors.As(err, &unsupported) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(writer.beginRequests) != 0 || len(bodies) != 0 {
+		t.Fatalf("begins = %d, requests = %d", len(writer.beginRequests), len(bodies))
+	}
+}
+
+func TestDurableModelInputDataHoldsNoFileBytes(t *testing.T) {
+	writer := &recordingActivationWriter{}
+	ctx := newActivationTestContext(writer)
+	file := []byte("a file whose bytes must stay out of activation records")
+	_, err := ctx.Generate(StaticModel{Model: "gpt-4o", Content: "ok"}, GenerateRequest{Messages: []Message{{Role: MessageRoleUser, Parts: []Part{
+		FilePart{Data: file, MediaType: "image/png", Filename: "a.png"},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := string(writer.beginRequests[0].GetInputData())
+	if strings.Contains(input, base64.StdEncoding.EncodeToString(file)) || !strings.Contains(input, `"filename":"a.png"`) {
+		t.Fatalf("input data = %s", input)
+	}
+}
+
+func TestPermanentModelErrorIsNeverRetryable(t *testing.T) {
+	writer := &recordingActivationWriter{}
+	ctx := newActivationTestContext(writer)
+	model := &activationAwareModel{err: &FileTooLargeError{Code: CodeFileTooLarge, Limit: FileLimitPerFile}}
+	_, err := ctx.Generate(model, GenerateRequest{
+		Model:          "openai/gpt-test",
+		Messages:       []Message{{Role: MessageRoleUser, Content: "hello"}},
+		RecoveryPolicy: RecoveryPolicyIdempotentRetry,
+	})
+	if err == nil || len(writer.failRequests) != 1 || writer.failRequests[0].GetRetryable() {
+		t.Fatalf("err = %v, failures = %v", err, writer.failRequests)
+	}
+}
+
+func TestStepDoesNotRetryAPermanentError(t *testing.T) {
+	refused := &UnsupportedFunctionalityError{Code: CodeUnsupportedFunctionality}
+	t.Run("in process", func(t *testing.T) {
+		ctx := newContext(context.Background(), Invocation{ID: "run-1", RunID: "run-1", ComponentName: "workflow", ComponentType: ComponentTypeWorkflow}, nil, "")
+		calls := 0
+		_, err := runStep(ctx, "describe", "", nil, func(context.Context, string) (int, error) {
+			calls++
+			return 0, refused
+		}, &StepConfig{MaxAttempts: 3, InitialInterval: time.Millisecond})
+		if !errors.Is(err, refused) || calls != 1 {
+			t.Fatalf("calls = %d, err = %v", calls, err)
+		}
+	})
+	t.Run("durable", func(t *testing.T) {
+		j := newDeclaredJournal()
+		work, _ := NewStep("describe", func(*Context, int) (int, error) { return 0, refused }, StepConfig{MaxAttempts: 3})
+		_, err := work.Execute(declaredContext(j, "run-1"), 0, "same")
+		if !errors.Is(err, refused) || len(j.failures) != 1 || j.failures[0].GetRetryable() {
+			t.Fatalf("failures = %v, err = %v", j.failures, err)
+		}
+	})
+}
+
+func TestTextOnlyModelDigestIsUnchanged(t *testing.T) {
+	// Pinned before file parts existed: a request without parts must key
+	// exactly as it did, so runs started on an older SDK still replay.
+	temperature := 0.5
+	request := GenerateRequest{
+		Model: "gpt-4o",
+		Messages: []Message{
+			{Role: MessageRoleSystem, Content: "Be brief."},
+			{Role: MessageRoleUser, Content: "What is the weather?", Name: "ana"},
+			{Role: MessageRoleAssistant, ToolCalls: []ToolCall{{ID: "call-1", Name: "weather", Arguments: map[string]any{"city": "Paris"}}}},
+			{Role: MessageRoleTool, ToolCallID: "call-1", Content: `{"temp":20}`},
+		},
+		Temperature: &temperature,
+	}
+	digest := func(request GenerateRequest) string {
+		value, err := canonicalActivationValue(modelActivationInput{Provider: "openai", Request: request})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(value)
+		return hex.EncodeToString(sum[:])
+	}
+	const pinned = "9e848d2308f5ee13548f0901a112d6eb3a519250593955888728204ad4394669"
+	if got := digest(request); got != pinned {
+		t.Fatalf("digest = %s, want %s", got, pinned)
+	}
+	request.Messages[1].Parts = Parts{}
+	if got := digest(request); got != pinned {
+		t.Fatalf("an empty parts list changed the digest to %s", got)
+	}
+}
+
+func TestFilePartDigestUsesTheSharedCanonicalForm(t *testing.T) {
+	canonical := func(value any) string {
+		out, err := canonicalActivationValue(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	data := []byte("image bytes")
+	sum := sha256.Sum256(data)
+	file := FilePart{Data: data, MediaType: "IMAGE/JPG", Filename: "a.jpg"}
+	want := canonical(map[string]any{
+		"type":      "file",
+		"mediaType": "image/jpeg",
+		"sha256":    hex.EncodeToString(sum[:]),
+		"size":      len(data),
+		"filename":  "a.jpg",
+	})
+	if got := canonical(file); got != want {
+		t.Fatalf("file = %s\nwant   %s", got, want)
+	}
+	if got := canonical(&file); got != want {
+		t.Fatalf("pointer file = %s", got)
+	}
+	if got := canonical(Parts{file}); strings.Contains(got, base64.RawURLEncoding.EncodeToString(data)) {
+		t.Fatalf("digest holds the bytes: %s", got)
+	}
+	if got, want := canonical(TextPart{Text: "hi"}), canonical(map[string]any{"type": "text", "text": "hi"}); got != want {
+		t.Fatalf("text = %s\nwant   %s", got, want)
+	}
+	url := FilePart{URL: "https://example.com/a.png", MediaType: "image/png"}
+	if got, want := canonical(url), canonical(map[string]any{"type": "file", "mediaType": "image/png", "url": url.URL}); got != want {
+		t.Fatalf("url = %s\nwant  %s", got, want)
 	}
 }
