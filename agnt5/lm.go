@@ -597,7 +597,7 @@ func (m *GoogleModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 	}
 	req.Header.Set("Content-Type", "application/json")
 	m.setAPIKey(req)
-	resp, err := sendModelRequest(m.config.HTTPClient, "google", req)
+	resp, err := sendModelRequest(m.httpClient(), "google", req)
 	if err != nil {
 		return GenerateResponse{}, err
 	}
@@ -617,13 +617,21 @@ func (m *GoogleModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 	}, nil
 }
 
+const googleAPIKeyHeader = "x-goog-api-key"
+
 // setAPIKey sends the key in the x-goog-api-key header. The Gemini API also
 // accepts it as a ?key= query parameter, but Go's HTTP errors print the
 // request URL, which would put the key into error messages and run events.
+// Send these requests with httpClient, so a redirect to another origin does
+// not carry the header along.
 func (m *GoogleModel) setAPIKey(req *http.Request) {
 	if m.config.APIKey != "" {
-		req.Header.Set("x-goog-api-key", m.config.APIKey)
+		req.Header.Set(googleAPIKeyHeader, m.config.APIKey)
 	}
+}
+
+func (m *GoogleModel) httpClient() *http.Client {
+	return dropHeaderOnCrossOriginRedirect(m.config.HTTPClient, googleAPIKeyHeader)
 }
 
 func (m *GoogleModel) CreateCachedContent(ctx context.Context, model string, system string, contents []string, ttlSeconds int) (string, error) {
@@ -662,7 +670,7 @@ func (m *GoogleModel) CreateCachedContent(ctx context.Context, model string, sys
 	}
 	req.Header.Set("Content-Type", "application/json")
 	m.setAPIKey(req)
-	resp, err := m.config.HTTPClient.Do(req)
+	resp, err := m.httpClient().Do(req)
 	if err != nil {
 		return "", redactURLError(err)
 	}
@@ -695,7 +703,7 @@ func (m *GoogleModel) DeleteCachedContent(ctx context.Context, name string) erro
 		return err
 	}
 	m.setAPIKey(req)
-	resp, err := m.config.HTTPClient.Do(req)
+	resp, err := m.httpClient().Do(req)
 	if err != nil {
 		return redactURLError(err)
 	}
