@@ -7,8 +7,10 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -52,6 +54,51 @@ func newModelHTTPClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{Timeout: defaultModelConnectTimeout, KeepAlive: 30 * time.Second}).DialContext
 	return &http.Client{Timeout: defaultModelRequestTimeout, Transport: transport}
+}
+
+// dropHeaderOnCrossOriginRedirect returns a copy of client that removes header
+// from any redirect that leaves the scheme, host and port of the first
+// request. Go strips Authorization and Cookie on such redirects but not a
+// custom header such as x-goog-api-key, so without this a provider or proxy
+// answering with an absolute redirect would receive the key at another host.
+// The caller's client is not changed, and its own CheckRedirect still runs.
+func dropHeaderOnCrossOriginRedirect(client *http.Client, header string) *http.Client {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	wrapped := *client
+	next := client.CheckRedirect
+	wrapped.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !sameOrigin(req.URL, via[0].URL) {
+			req.Header.Del(header)
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		// http.Client's default policy.
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &wrapped
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(originHostPort(a), originHostPort(b))
+}
+
+func originHostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
 }
 
 type modelRetryPolicy struct {
@@ -133,7 +180,7 @@ func sendModelRequest(client *http.Client, provider string, req *http.Request) (
 				retryAfter = 0
 				continue
 			}
-			return nil, &ModelRequestError{Provider: provider, Attempts: attempt, Timeout: timeout, Err: err}
+			return nil, &ModelRequestError{Provider: provider, Attempts: attempt, Timeout: timeout, Err: redactURLError(err)}
 		}
 		if !retryableModelStatus(resp.StatusCode) || attempt > policy.maxRetries {
 			return resp, nil

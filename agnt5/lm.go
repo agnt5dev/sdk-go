@@ -590,13 +590,14 @@ func (m *GoogleModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 	if err != nil {
 		return GenerateResponse{}, err
 	}
-	endpoint := strings.TrimRight(m.config.BaseURL, "/") + "/" + strings.Trim(m.config.Version, "/") + "/models/" + url.PathEscape(model) + ":generateContent?key=" + url.QueryEscape(m.config.APIKey)
+	endpoint := strings.TrimRight(m.config.BaseURL, "/") + "/" + strings.Trim(m.config.Version, "/") + "/models/" + url.PathEscape(model) + ":generateContent"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return GenerateResponse{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := sendModelRequest(m.config.HTTPClient, "google", req)
+	m.setAPIKey(req)
+	resp, err := sendModelRequest(m.httpClient(), "google", req)
 	if err != nil {
 		return GenerateResponse{}, err
 	}
@@ -614,6 +615,23 @@ func (m *GoogleModel) Generate(ctx context.Context, request GenerateRequest) (Ge
 		ToolCalls:    toolCalls,
 		Metadata:     decoded,
 	}, nil
+}
+
+const googleAPIKeyHeader = "x-goog-api-key"
+
+// setAPIKey sends the key in the x-goog-api-key header. The Gemini API also
+// accepts it as a ?key= query parameter, but Go's HTTP errors print the
+// request URL, which would put the key into error messages and run events.
+// Send these requests with httpClient, so a redirect to another origin does
+// not carry the header along.
+func (m *GoogleModel) setAPIKey(req *http.Request) {
+	if m.config.APIKey != "" {
+		req.Header.Set(googleAPIKeyHeader, m.config.APIKey)
+	}
+}
+
+func (m *GoogleModel) httpClient() *http.Client {
+	return dropHeaderOnCrossOriginRedirect(m.config.HTTPClient, googleAPIKeyHeader)
 }
 
 func (m *GoogleModel) CreateCachedContent(ctx context.Context, model string, system string, contents []string, ttlSeconds int) (string, error) {
@@ -645,15 +663,16 @@ func (m *GoogleModel) CreateCachedContent(ctx context.Context, model string, sys
 	if err != nil {
 		return "", err
 	}
-	endpoint := strings.TrimRight(m.config.BaseURL, "/") + "/" + strings.Trim(m.config.Version, "/") + "/cachedContents?key=" + url.QueryEscape(m.config.APIKey)
+	endpoint := strings.TrimRight(m.config.BaseURL, "/") + "/" + strings.Trim(m.config.Version, "/") + "/cachedContents"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := m.config.HTTPClient.Do(req)
+	m.setAPIKey(req)
+	resp, err := m.httpClient().Do(req)
 	if err != nil {
-		return "", err
+		return "", redactURLError(err)
 	}
 	defer resp.Body.Close()
 	var decoded map[string]any
@@ -678,14 +697,15 @@ func (m *GoogleModel) DeleteCachedContent(ctx context.Context, name string) erro
 	if name == "" {
 		return errors.New("agnt5: cache name is required")
 	}
-	endpoint := strings.TrimRight(m.config.BaseURL, "/") + "/" + strings.Trim(m.config.Version, "/") + "/" + name + "?key=" + url.QueryEscape(m.config.APIKey)
+	endpoint := strings.TrimRight(m.config.BaseURL, "/") + "/" + strings.Trim(m.config.Version, "/") + "/" + name
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := m.config.HTTPClient.Do(req)
+	m.setAPIKey(req)
+	resp, err := m.httpClient().Do(req)
 	if err != nil {
-		return err
+		return redactURLError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {

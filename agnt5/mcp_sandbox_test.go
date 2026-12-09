@@ -464,6 +464,12 @@ func TestMCPStdioHelperProcess(t *testing.T) {
 	if os.Getenv("AGNT5_MCP_HELPER") != "1" {
 		return
 	}
+	if os.Getenv("AGNT5_MCP_HELPER_STDERR_EXIT") == "1" {
+		for i := 1; i <= 30; i++ {
+			fmt.Fprintf(os.Stderr, "helper stderr line %02d\n", i)
+		}
+		os.Exit(4)
+	}
 	decoder := json.NewDecoder(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
 	initialized := false
@@ -493,6 +499,14 @@ func TestMCPStdioHelperProcess(t *testing.T) {
 			}
 		case "notifications/initialized":
 			initialized = true
+		case "env":
+			if err := encoder.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      request.ID,
+				"result":  map[string]any{"env": os.Environ()},
+			}); err != nil {
+				os.Exit(2)
+			}
 		case "tools/list":
 			if !initialized {
 				os.Exit(2)

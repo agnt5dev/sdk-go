@@ -19,11 +19,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// defaultOTLPEndpoint is AGNT5's OTLP ingest. It is the same plaintext gRPC
-// endpoint the Python and TypeScript SDKs export to, so a worker with no OTLP
-// configuration, such as one self-hosted outside AGNT5, still reaches it.
-const defaultOTLPEndpoint = "grpc.agnt5.com:3418"
-
 // telemetry owns the OTLP log and trace pipelines for a worker. It is intentionally
 // best-effort: journal events remain the durable source of truth.
 type telemetry struct {
@@ -43,18 +38,20 @@ func (w *Worker) initializeTelemetry(ctx context.Context) {
 	}
 	w.telemetryInitialized = true
 
-	defaultEndpoint := w.defaultOTLPEndpoint
-	if defaultEndpoint == "" {
-		defaultEndpoint = defaultOTLPEndpoint
+	switch _, off := otlpExportEndpoint(os.Getenv); off {
+	case otlpExportNoEndpoint:
+		// A warning, so a self-hosted user who expected telemetry sees why
+		// none arrives. Turning export off on purpose needs no notice.
+		fmt.Fprintf(w.warnOutput(), "[WARN] agnt5 %s\n", otlpExportNoEndpointNotice)
+		return
+	case otlpExportDisabled:
+		return
 	}
-	exporterOptions := []otlploggrpc.Option{}
-	if !otlpEndpointConfigured() {
-		exporterOptions = append(exporterOptions,
-			otlploggrpc.WithEndpoint(defaultEndpoint),
-			otlploggrpc.WithInsecure(),
-		)
-	}
-	exporter, err := otlploggrpc.New(ctx, exporterOptions...)
+	// The exporters read OTEL_EXPORTER_OTLP_ENDPOINT, and any per-signal
+	// override, from the environment themselves. An https:// endpoint is
+	// reached over TLS verified against the system roots; http:// stays
+	// plaintext, for a collector on the same host or network.
+	exporter, err := otlploggrpc.New(ctx)
 	if err != nil {
 		return
 	}
@@ -62,17 +59,7 @@ func (w *Worker) initializeTelemetry(ctx context.Context) {
 		w.telemetry = newTelemetry(w, exporter)
 		return
 	}
-	// Traces fall back to the same endpoint as logs. Skipping them when no
-	// endpoint was set left self-hosted workers with logs but no spans, while
-	// the Python and TypeScript SDKs export both by default.
-	traceOptions := []otlptracegrpc.Option{}
-	if !otlpTraceEndpointConfigured() {
-		traceOptions = append(traceOptions,
-			otlptracegrpc.WithEndpoint(defaultEndpoint),
-			otlptracegrpc.WithInsecure(),
-		)
-	}
-	traceExporter, traceErr := otlptracegrpc.New(ctx, traceOptions...)
+	traceExporter, traceErr := otlptracegrpc.New(ctx)
 	if traceErr != nil {
 		w.telemetry = newTelemetry(w, exporter)
 		return
@@ -234,12 +221,32 @@ func toString(value any) string {
 	return fmt.Sprint(value)
 }
 
-func otlpEndpointConfigured() bool {
-	return os.Getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") != "" ||
-		os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
-}
+// otlpExportOff says whether logs and traces are exported, and if not, why.
+type otlpExportOff int
 
-func otlpTraceEndpointConfigured() bool {
-	return os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "" ||
-		os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
+const (
+	otlpExportOn otlpExportOff = iota
+	otlpExportNoEndpoint
+	otlpExportDisabled
+)
+
+const otlpExportNoEndpointNotice = "OTLP export is off: OTEL_EXPORTER_OTLP_ENDPOINT is not set, so logs and traces stay in this process. Set it to your collector's URL to export them."
+
+// otlpExportEndpoint returns the OTLP collector to export to, or why there is none.
+//
+// Telemetry carries prompts, tool arguments and application logs, so it
+// leaves the worker only when OTEL_EXPORTER_OTLP_ENDPOINT names a collector.
+// Workers that AGNT5 runs, and agnt5 dev, always set it. The per-signal
+// variables alone do not turn export on, and the standard
+// OTEL_SDK_DISABLED=true turns it off even when an endpoint is set. This
+// matches sdk-core, so every SDK decides the same way.
+func otlpExportEndpoint(getenv func(string) string) (string, otlpExportOff) {
+	if strings.EqualFold(strings.TrimSpace(getenv("OTEL_SDK_DISABLED")), "true") {
+		return "", otlpExportDisabled
+	}
+	endpoint := strings.TrimSpace(getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
+	if endpoint == "" {
+		return "", otlpExportNoEndpoint
+	}
+	return endpoint, otlpExportOn
 }

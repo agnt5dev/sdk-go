@@ -369,10 +369,11 @@ func (e *ClientError) Error() string {
 	if e == nil {
 		return ""
 	}
+	target := redactURLCredentials(e.URL)
 	if e.Body == "" {
-		return fmt.Sprintf("agnt5: %s %s returned HTTP %d", e.Method, e.URL, e.StatusCode)
+		return fmt.Sprintf("agnt5: %s %s returned HTTP %d", e.Method, target, e.StatusCode)
 	}
-	return fmt.Sprintf("agnt5: %s %s returned HTTP %d: %s", e.Method, e.URL, e.StatusCode, e.Body)
+	return fmt.Sprintf("agnt5: %s %s returned HTTP %d: %s", e.Method, target, e.StatusCode, e.Body)
 }
 
 type runConfig struct {
@@ -825,7 +826,7 @@ func (c *Client) doJSONEndpoint(ctx context.Context, method, endpoint string, bo
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, nil, endpoint, err
+		return 0, nil, endpoint, redactURLError(err)
 	}
 	defer resp.Body.Close()
 	responseBody, err := io.ReadAll(resp.Body)
@@ -870,7 +871,7 @@ func (c *Client) doStream(ctx context.Context, path []string, bodyValue any, hea
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, redactURLError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest || resp.StatusCode == http.StatusAccepted {

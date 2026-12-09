@@ -283,8 +283,8 @@ func TestGoogleModelUsesCachedContentAndParsesUsage(t *testing.T) {
 		if req.URL.Path != "/v1beta/models/gemini-2.5-flash:generateContent" {
 			t.Fatalf("path: %s", req.URL.Path)
 		}
-		if req.URL.Query().Get("key") != "google-key" {
-			t.Fatalf("key: %s", req.URL.RawQuery)
+		if req.Header.Get("x-goog-api-key") != "google-key" || req.URL.RawQuery != "" {
+			t.Fatalf("key header = %q, query = %q", req.Header.Get("x-goog-api-key"), req.URL.RawQuery)
 		}
 		if err := json.NewDecoder(req.Body).Decode(&captured); err != nil {
 			t.Fatal(err)

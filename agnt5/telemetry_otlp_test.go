@@ -134,19 +134,18 @@ func TestTelemetryOTLPDispatchAndShutdown(t *testing.T) {
 	}
 }
 
-func TestTelemetryTraceExporterDefaultsToAGNT5Endpoint(t *testing.T) {
+func TestTelemetryTraceExporterUsesTheGenericEndpoint(t *testing.T) {
 	traces := startLocalTraceCollector(t)
 	clearOTLPEndpointEnv(t)
+	// Only the generic endpoint is set: traces must reach it as well as logs.
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+traces.addr)
 	worker := NewWorker("service", WithWorkerID("worker-1"), WithProjectID("project-1"), WithDeploymentID("deployment-1"))
-	// Stand-in for grpc.agnt5.com:3418: the worker must reach it over
-	// plaintext gRPC with no OTLP environment at all, as sdk-core does.
-	worker.defaultOTLPEndpoint = traces.addr
 	worker.initializeTelemetry(context.Background())
 	if worker.telemetry == nil || worker.telemetry.provider == nil {
 		t.Fatal("log pipeline was disabled")
 	}
 	if worker.telemetry.traceProvider == nil || worker.telemetry.tracer == nil {
-		t.Fatal("trace export disabled when no OTLP endpoint is set")
+		t.Fatal("trace export disabled when only OTEL_EXPORTER_OTLP_ENDPOINT is set")
 	}
 	if err := RegisterFunction(worker, "greet", func(_ *Context, input string) (string, error) { return input, nil }); err != nil {
 		t.Fatal(err)
@@ -160,15 +159,15 @@ func TestTelemetryTraceExporterDefaultsToAGNT5Endpoint(t *testing.T) {
 	worker.shutdownTelemetry()
 	spans := traces.drain()
 	if len(spans) != 1 || spans[0].span.Name != "function.greet" || spans[0].attrs["agnt5.run.id"] != "run-1" {
-		t.Fatalf("spans at default endpoint = %v", spans)
+		t.Fatalf("spans at the generic endpoint = %v", spans)
 	}
 }
 
 func TestTelemetryTraceExporterHonorsTracesExporterNone(t *testing.T) {
 	clearOTLPEndpointEnv(t)
 	t.Setenv("OTEL_TRACES_EXPORTER", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
 	worker := NewWorker("service")
-	worker.defaultOTLPEndpoint = "127.0.0.1:1"
 	worker.initializeTelemetry(context.Background())
 	t.Cleanup(worker.shutdownTelemetry)
 	if worker.telemetry == nil || worker.telemetry.provider == nil {
@@ -181,7 +180,7 @@ func TestTelemetryTraceExporterHonorsTracesExporterNone(t *testing.T) {
 
 // A self-hosted worker bootstraps from a service key and learns its project,
 // deployment, workspace and worker IDs from the control plane. Its spans must
-// reach the default collector carrying those IDs and the run's trace ID, or
+// reach the configured collector carrying those IDs and the run's trace ID, or
 // the run shows no trace.
 func TestSelfHostedWorkerRunExportsAttributedSpans(t *testing.T) {
 	const (
@@ -193,6 +192,7 @@ func TestSelfHostedWorkerRunExportsAttributedSpans(t *testing.T) {
 	)
 	traces := startLocalTraceCollector(t)
 	clearOTLPEndpointEnv(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+traces.addr)
 	clearExternalWorkerEnv(t)
 	t.Setenv(envWorkspaceID, "")
 	t.Setenv(envWorkerID, "")
@@ -230,7 +230,6 @@ func TestSelfHostedWorkerRunExportsAttributedSpans(t *testing.T) {
 	}
 	listener := newTestEngineListener(t, engine)
 	worker := NewWorker("self-hosted", WithMaxConcurrency(1), withGRPCDialOptions(grpc.WithContextDialer(testBufconnDialer(listener))))
-	worker.defaultOTLPEndpoint = traces.addr
 	worker.checkpointWriter = &recordingCheckpointWriter{}
 	if err := RegisterWorkflow(worker, "greet", func(ctx *Context, input string) (string, error) {
 		return Step(ctx, "shout", func(*Context) (string, error) { return input + "!", nil })
