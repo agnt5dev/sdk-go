@@ -253,6 +253,11 @@ func (c *Context) sleepContinuation() ([]byte, error) {
 	if completed := c.completedStepsJSON(); completed != "" {
 		continuation["completed_steps"] = json.RawMessage(completed)
 	}
+	// The runtime drops user_response when the timer fires, so answers given
+	// before the sleep reach the resumed run only through here.
+	if answers := c.userResponsesJSON(); answers != "" {
+		continuation["step_events"] = json.RawMessage(answers)
+	}
 	payload, err := json.Marshal(continuation)
 	if err != nil {
 		return nil, fmt.Errorf("agnt5: encode durable sleep continuation: %w", err)
@@ -260,21 +265,32 @@ func (c *Context) sleepContinuation() ([]byte, error) {
 	return payload, nil
 }
 
-func mergeDurableContinuation(metadata map[string]string) map[string]string {
-	out := cloneStringMap(metadata)
-	encoded := out["continuation_b64"]
+type durableContinuation struct {
+	CompletedSteps        json.RawMessage `json:"completed_steps"`
+	StepEvents            json.RawMessage `json:"step_events"`
+	WorkflowCorrelationID string          `json:"workflow_correlation_id"`
+}
+
+func decodeDurableContinuation(metadata map[string]string) (durableContinuation, bool) {
+	var continuation durableContinuation
+	encoded := metadata["continuation_b64"]
 	if encoded == "" {
-		return out
+		return continuation, false
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return out
-	}
-	var continuation struct {
-		CompletedSteps        json.RawMessage `json:"completed_steps"`
-		WorkflowCorrelationID string          `json:"workflow_correlation_id"`
+		return continuation, false
 	}
 	if err := json.Unmarshal(decoded, &continuation); err != nil {
+		return continuation, false
+	}
+	return continuation, true
+}
+
+func mergeDurableContinuation(metadata map[string]string) map[string]string {
+	out := cloneStringMap(metadata)
+	continuation, ok := decodeDurableContinuation(out)
+	if !ok {
 		return out
 	}
 	if out["completed_steps"] == "" && len(continuation.CompletedSteps) > 0 {

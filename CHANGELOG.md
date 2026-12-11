@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- A workflow that asks with `AskUser`, sleeps with a durable `Sleep`, then asks again no longer asks the first question a second time. The runtime doesn't send an earlier answer when the timer fires, so the sleep now carries the answers given before it, and the resumed run returns each `AskUser` the answer it was given.
+
 ### Security
 
 - Send the Google Gemini API key in the `x-goog-api-key` header instead of the request URL, for `Generate`, `CreateCachedContent` and `DeleteCachedContent`, and drop it when a redirect leaves the scheme, host and port of the request. Go removes `Authorization` on a redirect to another host, but not this header. Connection and timeout errors used to print the URL, key included, into error messages, run events, spans and logs. Transport errors from every model provider, MCP SSE servers, `HTTPSandbox` and `Client`, and `ClientError` messages, now also redact credential query parameters (`key`, `api_key`, `apikey`, `api-key`, `access_token`) as `REDACTED`. The errors keep their type, so `errors.As` with `*url.Error` still works.

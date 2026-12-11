@@ -290,6 +290,12 @@ func (c *Context) loadReplayMetadata(metadata map[string]string) {
 	if len(metadata) == 0 {
 		return
 	}
+	// A sleep's continuation holds the answers given before it, which the
+	// timer's dispatch doesn't otherwise carry. Answers in the metadata are as
+	// new or newer, so they load after it.
+	if continuation, ok := decodeDurableContinuation(metadata); ok && len(continuation.StepEvents) > 0 {
+		c.loadStepEvents(string(continuation.StepEvents))
+	}
 	c.loadStepEvents(metadata["step_events"])
 	c.loadCompletedSteps(metadata["completed_steps"])
 	if raw, ok := metadata["user_response"]; ok {
