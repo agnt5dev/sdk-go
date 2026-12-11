@@ -436,6 +436,7 @@ func TestWorkerNegotiatesDurableActivationCapability(t *testing.T) {
 	if !reflect.DeepEqual(supported, []string{
 		durableActivationV1Capability,
 		durableSuspensionV1Capability,
+		resumeStateByReferenceV1Capability,
 		pullCompletionLifecycleV1Capability,
 		serverSlotScalingV1Capability,
 	}) || len(required) != 0 {
@@ -486,6 +487,7 @@ func TestWorkerNegotiatesDurableActivationCapability(t *testing.T) {
 	if !reflect.DeepEqual(supported, []string{
 		durableActivationV1Capability,
 		durableSuspensionV1Capability,
+		resumeStateByReferenceV1Capability,
 		pullCompletionLifecycleV1Capability,
 		serverSlotScalingV1Capability,
 	}) ||
@@ -589,4 +591,42 @@ func TestNegotiatedWorkerInvocationCarriesDefinitionIdentity(t *testing.T) {
 func sha256Bytes(value []byte) []byte {
 	digest := sha256.Sum256(value)
 	return digest[:]
+}
+
+func TestWorkerNegotiatesResumeStateByReference(t *testing.T) {
+	newNegotiated := func(t *testing.T, runtimeSupported ...string) Invocation {
+		t.Helper()
+		worker := NewWorker("svc", WithDurableActivationArtifact("0lJSBAIElTtKmSY0S/XeONW7020B5x6yW0xopTX5kkg="))
+		if supported, _ := worker.protocolRegistrationCapabilities(); !stringSliceContains(supported, resumeStateByReferenceV1Capability) {
+			t.Fatalf("worker must advertise %s: %v", resumeStateByReferenceV1Capability, supported)
+		}
+		if err := worker.applyProtocolNegotiation(runtimeSupported, nil); err != nil {
+			t.Fatalf("negotiate: %v", err)
+		}
+		// A capability key arriving in run metadata never turns the behavior on.
+		return worker.withActivationMetadata(Invocation{
+			ID:       "inv-1",
+			RunID:    "run-1",
+			Metadata: map[string]string{resumeStateByReferenceV1Capability: "true"},
+		}, Component{})
+	}
+
+	on := newNegotiated(t, durableActivationV1Capability, durableSuspensionV1Capability, resumeStateByReferenceV1Capability)
+	if on.Metadata[resumeStateByReferenceV1Capability] != "true" {
+		t.Fatalf("negotiated invocation metadata = %v", on.Metadata)
+	}
+	for name, runtimeSupported := range map[string][]string{
+		"runtime without the capability": {durableActivationV1Capability, durableSuspensionV1Capability},
+		"runtime without activations":    {resumeStateByReferenceV1Capability},
+	} {
+		off := newNegotiated(t, runtimeSupported...)
+		if _, ok := off.Metadata[resumeStateByReferenceV1Capability]; ok {
+			t.Fatalf("%s: invocation metadata = %v", name, off.Metadata)
+		}
+	}
+
+	disabled := NewWorker("svc", WithDurableActivationMode(DurableActivationDisabled))
+	if supported, _ := disabled.protocolRegistrationCapabilities(); stringSliceContains(supported, resumeStateByReferenceV1Capability) {
+		t.Fatalf("a worker without durable activations must not advertise %s: %v", resumeStateByReferenceV1Capability, supported)
+	}
 }

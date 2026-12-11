@@ -61,7 +61,7 @@ func TestContextSleepReplaySkipsAnEarlierCompletedTimer(t *testing.T) {
 	writer := &recordingActivationWriter{}
 	ctx := newActivationTestContext(writer)
 	ctx.invocation.Metadata[durableSuspensionV1Capability] = "true"
-	ctx.recordCompletedStep("sleep:first", []byte("null"))
+	ctx.recordCompletedStep("sleep:first", []byte("null"), false)
 	ctx.invocation.Metadata["timer_key"] = "sleep:second"
 	ctx.invocation.Metadata["activation_id"] = activationID(
 		"project-1",
@@ -376,5 +376,74 @@ func TestAskUserStillWaitsForAStepWhenADuplicateCallIsToldToWait(t *testing.T) {
 	<-done
 	if err := within(t, 2*time.Second, "AskUser", func() error { return <-asked }); !IsWaitingForUserInput(err) {
 		t.Fatalf("AskUser error = %v", err)
+	}
+}
+
+// sleepContinuationSteps runs a step to completion, replays an earlier timer
+// and resumes a fired one, then suspends on a third sleep and returns the
+// completed steps its continuation carries.
+func sleepContinuationSteps(t *testing.T, byReference bool) map[string]json.RawMessage {
+	t.Helper()
+	writer := &recordingActivationWriter{}
+	writer.beginOverride = func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+		if request.GetStableKey() != "sleep:replayed" {
+			return nil
+		}
+		return &pb.BeginActivationResponse{
+			Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+			ActivationId: activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), request.GetStableKey()),
+		}
+	}
+	ctx := newActivationTestContext(writer)
+	ctx.invocation.Metadata[durableSuspensionV1Capability] = "true"
+	if byReference {
+		ctx.invocation.Metadata[resumeStateByReferenceV1Capability] = "true"
+	}
+	ctx.invocation.Metadata["timer_key"] = "sleep:fired"
+	ctx.invocation.Metadata["activation_id"] = activationID("project-1", "run-1", "", pb.ActivationKind_ACTIVATION_KIND_TIMER, "sleep:fired")
+
+	if _, err := Step(ctx, "load", func(*Context) (string, error) { return "loaded", nil }); err != nil {
+		t.Fatalf("step: %v", err)
+	}
+	if err := ctx.Sleep(time.Second, WithSleepKey("replayed")); err != nil {
+		t.Fatalf("replayed sleep: %v", err)
+	}
+	if err := ctx.Sleep(time.Second, WithSleepKey("fired")); err != nil {
+		t.Fatalf("fired sleep: %v", err)
+	}
+	err := ctx.Sleep(time.Second, WithSleepKey("next"))
+	var suspended *durableSleepSuspensionError
+	if !errors.As(err, &suspended) {
+		t.Fatalf("sleep error = %#v", err)
+	}
+	var continuation struct {
+		CompletedSteps map[string]json.RawMessage `json:"completed_steps"`
+	}
+	if err := json.Unmarshal(suspended.suspension.GetContinuation(), &continuation); err != nil {
+		t.Fatalf("decode continuation: %v", err)
+	}
+	return continuation.CompletedSteps
+}
+
+func TestSleepContinuationByReferenceLeavesOutRuntimeRecordedSteps(t *testing.T) {
+	completed := sleepContinuationSteps(t, true)
+	for _, key := range []string{"step:load:0", "sleep:replayed"} {
+		if _, ok := completed[key]; ok {
+			t.Fatalf("continuation carried %q, which the runtime recorded: %v", key, completed)
+		}
+	}
+	// A fired timer's activation stays suspended in the runtime, so a later
+	// begin would wait on it: the continuation keeps carrying it.
+	if string(completed["sleep:fired"]) != "null" {
+		t.Fatalf("continuation = %v, want the fired timer kept", completed)
+	}
+}
+
+func TestSleepContinuationWithoutByReferenceKeepsEveryCompletedStep(t *testing.T) {
+	completed := sleepContinuationSteps(t, false)
+	for _, key := range []string{"step:load:0", "sleep:replayed", "sleep:fired"} {
+		if _, ok := completed[key]; !ok {
+			t.Fatalf("continuation = %v, want %q", completed, key)
+		}
 	}
 }

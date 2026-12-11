@@ -58,6 +58,9 @@ type contextShared struct {
 	stepMu         sync.Mutex
 	stepCounts     map[string]int
 	completedSteps map[string][]byte
+	// runtimeRecorded holds the completedSteps keys whose result the runtime
+	// recorded as an activation, so a resumed run replays them from there.
+	runtimeRecorded map[string]bool
 
 	activity *activationActivity
 
@@ -82,10 +85,11 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 		Context:    parent,
 		invocation: inv,
 		shared: &contextShared{
-			stepCounts:     make(map[string]int),
-			completedSteps: make(map[string][]byte),
-			userResponses:  make(map[int]*string),
-			activity:       newActivationActivity(),
+			stepCounts:      make(map[string]int),
+			completedSteps:  make(map[string][]byte),
+			runtimeRecorded: make(map[string]bool),
+			userResponses:   make(map[int]*string),
+			activity:        newActivationActivity(),
 		},
 		projectID:        projectID,
 		runCID:           runCorrelationIDFromRunID(inv.RunID),

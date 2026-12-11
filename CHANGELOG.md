@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- A workflow whose earlier steps returned more than about 175 KB in total can pause and resume. On a runtime that offers `resume_state_by_reference_v1`, `AskUser` and a durable `Sleep` no longer send the results of steps and timers the runtime has already recorded; a resumed run replays them from the runtime without running them again. A runtime without the capability gets the same pause as before, and still fails a pause past that size. Answers to earlier pauses still travel with the pause.
+
 ### Security
 
 - Send the Google Gemini API key in the `x-goog-api-key` header instead of the request URL, for `Generate`, `CreateCachedContent` and `DeleteCachedContent`, and drop it when a redirect leaves the scheme, host and port of the request. Go removes `Authorization` on a redirect to another host, but not this header. Connection and timeout errors used to print the URL, key included, into error messages, run events, spans and logs. Transport errors from every model provider, MCP SSE servers, `HTTPSandbox` and `Client`, and `ClientError` messages, now also redact credential query parameters (`key`, `api_key`, `apikey`, `api-key`, `access_token`) as `REDACTED`. The errors keep their type, so `errors.As` with `*url.Error` still works.

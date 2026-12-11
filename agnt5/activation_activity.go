@@ -204,6 +204,6 @@ func (c *Context) completeTimerInProcess(timerKey string, begin *pb.BeginActivat
 	if !completed.GetAccepted() || completed.GetActivationId() != begin.GetActivationId() || completed.GetAttempt() != begin.GetAttempt() {
 		return newActivationError(ActivationErrorUnknownOutcome, "runtime returned an invalid completion receipt", begin.GetActivationId(), begin.GetAttempt(), nil)
 	}
-	c.recordCompletedStep(timerKey, payload)
+	c.recordCompletedStep(timerKey, payload, true)
 	return nil
 }
