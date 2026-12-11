@@ -143,7 +143,9 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 				nil,
 			)
 		}
-		c.recordCompletedStep(timerKey, []byte("null"))
+		// The runtime leaves this timer's activation suspended once it fires,
+		// so a later begin would wait on it. Later pauses keep carrying it.
+		c.recordCompletedStep(timerKey, []byte("null"), false)
 		return nil
 	}
 
@@ -181,7 +183,7 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 	}
 	// A timer that completed in process before a restart replays as finished.
 	if begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY {
-		c.recordCompletedStep(timerKey, []byte("null"))
+		c.recordCompletedStep(timerKey, []byte("null"), true)
 		return nil
 	}
 	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {

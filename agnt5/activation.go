@@ -23,6 +23,7 @@ import (
 const (
 	durableActivationV1Capability       = "durable_activation_v1"
 	durableSuspensionV1Capability       = "durable_suspension_v1"
+	resumeStateByReferenceV1Capability  = "resume_state_by_reference_v1"
 	activationArtifactSHA256Metadata    = "activation_artifact_sha256"
 	activationDefinitionVersionMetadata = "activation_definition_version"
 	activationDefinitionConfigMetadata  = "activation_definition_config"
@@ -141,7 +142,7 @@ func activationPlanForStep(ctx *Context, stableKey string, input any) (activatio
 
 func (w *Worker) protocolRegistrationCapabilities() (supported, required []string) {
 	if w.durableActivationMode != DurableActivationDisabled {
-		supported = []string{durableActivationV1Capability, durableSuspensionV1Capability}
+		supported = []string{durableActivationV1Capability, durableSuspensionV1Capability, resumeStateByReferenceV1Capability}
 		if w.durableActivationMode == DurableActivationRequired {
 			required = []string{durableActivationV1Capability}
 		}
@@ -202,6 +203,11 @@ func (w *Worker) applyProtocolNegotiation(runtimeSupported, runtimeRequired []st
 			reason = "runtime did not advertise durable_activation_v1; legacy checkpoints remain enabled"
 		}
 	}
+	// Leaving step results out of a pause is safe only when resume replays
+	// them through activations, so it needs durable activations too.
+	resumeByReferenceEnabled := enabled &&
+		stringSliceContains(runtimeSupported, resumeStateByReferenceV1Capability) &&
+		stringSliceContains(workerSupported, resumeStateByReferenceV1Capability)
 	pullLifecycleEnabled := stringSliceContains(runtimeSupported, pullCompletionLifecycleV1Capability) &&
 		stringSliceContains(workerSupported, pullCompletionLifecycleV1Capability)
 	serverSlotScalingEnabled := stringSliceContains(runtimeSupported, serverSlotScalingV1Capability) &&
@@ -210,6 +216,7 @@ func (w *Worker) applyProtocolNegotiation(runtimeSupported, runtimeRequired []st
 	previousReason := w.durableActivationWhy
 	w.durableActivationOn = enabled
 	w.durableSuspensionOn = enabled && suspensionEnabled
+	w.resumeByReferenceOn = resumeByReferenceEnabled
 	w.durableActivationWhy = reason
 	w.pullLifecycleOn = pullLifecycleEnabled
 	w.serverSlotScalingOn = serverSlotScalingEnabled
@@ -279,9 +286,16 @@ func (w *Worker) withActivationMetadata(inv Invocation, component Component) Inv
 	}
 	w.protocolMu.RLock()
 	durableSuspensionOn := w.durableSuspensionOn
+	resumeByReferenceOn := w.resumeByReferenceOn
 	w.protocolMu.RUnlock()
 	if durableSuspensionOn {
 		inv.Metadata[durableSuspensionV1Capability] = "true"
+	}
+	// Only this session's negotiation decides it, never a key in run metadata.
+	if resumeByReferenceOn {
+		inv.Metadata[resumeStateByReferenceV1Capability] = "true"
+	} else {
+		delete(inv.Metadata, resumeStateByReferenceV1Capability)
 	}
 	return inv
 }

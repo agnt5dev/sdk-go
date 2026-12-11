@@ -439,6 +439,147 @@ func journalEventName(event journalEvent) string {
 	return ""
 }
 
+// runtimeRecordedStepsContext runs one step that executes, one the runtime
+// replays and one step result that came back in a resumed pause's metadata,
+// as a resumed run on an older pause would hold it.
+func runtimeRecordedStepsContext(t *testing.T, byReference bool) *Context {
+	t.Helper()
+	writer := &recordingActivationWriter{}
+	writer.beginOverride = func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+		if request.GetStableKey() != "step:replayed:0" {
+			return nil
+		}
+		return &pb.BeginActivationResponse{
+			Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+			ActivationId: activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), request.GetStableKey()),
+			Attempt:      1,
+			ReplayResult: inlineActivationPayload([]byte(`"replayed"`)),
+		}
+	}
+	ctx := newActivationTestContext(writer)
+	if byReference {
+		ctx.invocation.Metadata[resumeStateByReferenceV1Capability] = "true"
+	}
+	ctx.loadReplayMetadata(map[string]string{
+		"completed_steps": `{"step:from_pause:9":"carried"}`,
+		"step_events":     `{"0":"yes"}`,
+	})
+	if _, err := Step(ctx, "executed", func(*Context) (string, error) { return "executed", nil }); err != nil {
+		t.Fatalf("executed step: %v", err)
+	}
+	if _, err := Step(ctx, "replayed", func(*Context) (string, error) {
+		t.Fatal("a replayed step must not run")
+		return "", nil
+	}); err != nil {
+		t.Fatalf("replayed step: %v", err)
+	}
+	return ctx
+}
+
+func pausedCompletedSteps(t *testing.T, metadata map[string]string) map[string]json.RawMessage {
+	t.Helper()
+	raw, ok := metadata["completed_steps"]
+	if !ok {
+		return nil
+	}
+	var completed map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &completed); err != nil {
+		t.Fatalf("decode completed_steps %q: %v", raw, err)
+	}
+	return completed
+}
+
+func TestPauseByReferenceLeavesOutRuntimeRecordedSteps(t *testing.T) {
+	ctx := runtimeRecordedStepsContext(t, true)
+	metadata := ctx.pauseMetadata(UserInputRequest{Prompt: "approve?"}, 1, "wait_for_user_1", "step-cid", "parent-cid")
+
+	completed := pausedCompletedSteps(t, metadata)
+	if _, ok := completed["step:executed:0"]; ok {
+		t.Fatalf("pause carried a step the runtime completed: %s", metadata["completed_steps"])
+	}
+	if _, ok := completed["step:replayed:0"]; ok {
+		t.Fatalf("pause carried a step the runtime replayed: %s", metadata["completed_steps"])
+	}
+	// The runtime holds no activation for a result that only rode an
+	// earlier pause, so it keeps riding until a step replays it.
+	if string(completed["step:from_pause:9"]) != `"carried"` {
+		t.Fatalf("completed_steps = %s, want the pause-carried result kept", metadata["completed_steps"])
+	}
+	// Answers still ride the pause in this release.
+	if metadata["step_events"] != `{"0":"yes"}` {
+		t.Fatalf("step_events = %q", metadata["step_events"])
+	}
+}
+
+func TestPauseWithoutByReferenceKeepsEveryCompletedStep(t *testing.T) {
+	ctx := runtimeRecordedStepsContext(t, false)
+	metadata := ctx.pauseMetadata(UserInputRequest{Prompt: "approve?"}, 1, "wait_for_user_1", "step-cid", "parent-cid")
+
+	completed := pausedCompletedSteps(t, metadata)
+	want := map[string]string{
+		"step:executed:0":   `"executed"`,
+		"step:replayed:0":   `"replayed"`,
+		"step:from_pause:9": `"carried"`,
+	}
+	if len(completed) != len(want) {
+		t.Fatalf("completed_steps = %s, want %v", metadata["completed_steps"], want)
+	}
+	for key, value := range want {
+		if string(completed[key]) != value {
+			t.Fatalf("completed_steps[%q] = %s, want %s", key, completed[key], value)
+		}
+	}
+}
+
+func TestPauseByReferenceStaysSmallAfterLargeSteps(t *testing.T) {
+	ctx := newActivationTestContext(&recordingActivationWriter{})
+	ctx.invocation.Metadata[resumeStateByReferenceV1Capability] = "true"
+	large := strings.Repeat("x", 200_000)
+	for i := range 8 {
+		if _, err := Step(ctx, fmt.Sprintf("chunk_%d", i), func(*Context) (string, error) { return large, nil }); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+	}
+	metadata := ctx.pauseMetadata(UserInputRequest{Prompt: "approve?"}, 0, "wait_for_user_0", "step-cid", "parent-cid")
+	size := 0
+	for key, value := range metadata {
+		size += len(key) + len(value)
+	}
+	if size >= 10_000 {
+		t.Fatalf("pause metadata is %d bytes, want under 10 KB", size)
+	}
+}
+
+func TestReplayedStepReturnsEmptyValuesUnchanged(t *testing.T) {
+	for _, recorded := range []string{`null`, `""`, `[]`, `{}`} {
+		t.Run(recorded, func(t *testing.T) {
+			writer := &recordingActivationWriter{}
+			writer.beginOverride = func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+				return &pb.BeginActivationResponse{
+					Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+					ActivationId: activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), request.GetStableKey()),
+					Attempt:      1,
+					ReplayResult: inlineActivationPayload([]byte(recorded)),
+				}
+			}
+			ctx := newActivationTestContext(writer)
+			ctx.invocation.Metadata[resumeStateByReferenceV1Capability] = "true"
+			executions := 0
+			got, err := Step(ctx, "value", func(*Context) (any, error) {
+				executions++
+				return "fresh", nil
+			})
+			if err != nil {
+				t.Fatalf("step: %v", err)
+			}
+			encoded, _ := json.Marshal(got)
+			if executions != 0 || string(encoded) != recorded {
+				t.Fatalf("executions=%d value=%s, want 0 and %s", executions, encoded, recorded)
+			}
+		})
+	}
+}
+
 // An answer must survive a durable sleep that comes after it. The runtime
 // drops user_response from the timer's dispatch, so the run only has the
 // answer if the worker carried it through the sleep.

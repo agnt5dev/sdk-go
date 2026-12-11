@@ -431,21 +431,38 @@ func (c *Context) completedStepPayload(stepKey string) ([]byte, bool) {
 	return append([]byte(nil), payload...), ok
 }
 
-func (c *Context) recordCompletedStep(stepKey string, payload []byte) {
+// recordCompletedStep caches a step result. runtimeRecorded says the runtime
+// holds it as a completed activation: one this worker completed, or one a
+// begin replayed. A resumed run gets those back from the runtime.
+func (c *Context) recordCompletedStep(stepKey string, payload []byte, runtimeRecorded bool) {
 	c.shared.stepMu.Lock()
 	defer c.shared.stepMu.Unlock()
 	c.shared.completedSteps[stepKey] = append([]byte(nil), payload...)
+	if runtimeRecorded {
+		c.shared.runtimeRecorded[stepKey] = true
+	} else {
+		delete(c.shared.runtimeRecorded, stepKey)
+	}
 }
 
+// completedStepsJSON encodes the step results a pause or sleep continuation
+// carries to the resumed run. When this session negotiated
+// resume_state_by_reference_v1 it leaves out results the runtime recorded,
+// which resume replays through BeginActivation, so the pause doesn't grow
+// with earlier work.
 func (c *Context) completedStepsJSON() string {
+	byReference := c.Metadata(resumeStateByReferenceV1Capability) == "true"
 	c.shared.stepMu.Lock()
 	defer c.shared.stepMu.Unlock()
-	if len(c.shared.completedSteps) == 0 {
-		return ""
-	}
 	out := make(map[string]json.RawMessage, len(c.shared.completedSteps))
 	for key, payload := range c.shared.completedSteps {
+		if byReference && c.shared.runtimeRecorded[key] {
+			continue
+		}
 		out[key] = append([]byte(nil), payload...)
+	}
+	if len(out) == 0 {
+		return ""
 	}
 	payload, err := json.Marshal(out)
 	if err != nil {
