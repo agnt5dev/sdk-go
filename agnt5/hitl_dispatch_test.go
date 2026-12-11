@@ -577,3 +577,90 @@ func TestReplayedStepReturnsEmptyValuesUnchanged(t *testing.T) {
 		})
 	}
 }
+
+// A run that resumed by reference gets no step results with its answer: it
+// replays them from the runtime. Its next pause must still carry the answer
+// and still leave those results out.
+func TestResumeByReferenceReplaysThenPausesWithAnswersOnly(t *testing.T) {
+	writer := &recordingActivationWriter{}
+	writer.beginOverride = func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+		if request.GetStableKey() != "step:load:0" {
+			return nil
+		}
+		return &pb.BeginActivationResponse{
+			Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+			ActivationId: activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), request.GetStableKey()),
+			Attempt:      1,
+			ReplayResult: inlineActivationPayload([]byte(`"loaded"`)),
+		}
+	}
+	worker := NewWorker(
+		"svc",
+		WithProjectID("project-1"),
+		WithServiceVersion("v1"),
+		WithDurableActivationArtifact("0lJSBAIElTtKmSY0S/XeONW7020B5x6yW0xopTX5kkg="),
+		withEventWriter(&recordingEventWriter{}),
+	)
+	worker.checkpointWriter = writer
+	if err := worker.applyProtocolNegotiation([]string{
+		durableActivationV1Capability,
+		durableSuspensionV1Capability,
+		resumeStateByReferenceV1Capability,
+	}, nil); err != nil {
+		t.Fatalf("negotiate: %v", err)
+	}
+	ran := map[string]int{}
+	if err := RegisterWorkflow(worker, "replay_then_pause", func(ctx *Context, _ map[string]any) (map[string]any, error) {
+		loaded, err := Step(ctx, "load", func(*Context) (string, error) {
+			ran["load"]++
+			return "loaded again", nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		first, err := ctx.AskUser(UserInputRequest{Prompt: "First?", Type: HITLText})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := Step(ctx, "after", func(*Context) (string, error) {
+			ran["after"]++
+			return loaded + "/" + first, nil
+		}); err != nil {
+			return nil, err
+		}
+		second, err := ctx.AskUser(UserInputRequest{Prompt: "Second?", Type: HITLText})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"second": second}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first pause's answer, resumed by reference: no completed_steps.
+	paused := requireDispatchResponse(t, worker.dispatchServiceMessages(
+		context.Background(),
+		hitlDispatchRequest("replay-then-pause:invoke", "replay_then_pause", map[string]string{
+			"worker_session_id":       "session-1",
+			"pause_reason":            "user_input_required",
+			"pause_index":             "0",
+			"step_name":               "wait_for_user_0",
+			"workflow_correlation_id": "workflow-cid",
+			"input_type":              string(HITLText),
+			"user_response":           "yes",
+		}),
+	))
+	if ran["load"] != 0 || ran["after"] != 1 {
+		t.Fatalf("steps ran %v, want load replayed and after run once", ran)
+	}
+	metadata := paused.GetMetadata()
+	if paused.GetEventType() != "workflow.paused" || metadata["pause_index"] != "1" {
+		t.Fatalf("second pause = %#v", paused)
+	}
+	if metadata["step_events"] != `{"0":"yes"}` {
+		t.Fatalf("step_events = %q, want the first answer", metadata["step_events"])
+	}
+	if raw, ok := metadata["completed_steps"]; ok {
+		t.Fatalf("pause carried step results the runtime recorded: %s", raw)
+	}
+}
