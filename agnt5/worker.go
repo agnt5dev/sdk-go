@@ -78,6 +78,7 @@ type Worker struct {
 	protocolMu            sync.RWMutex
 	durableActivationOn   bool
 	durableSuspensionOn   bool
+	resumeByReferenceOn   bool
 	durableActivationWhy  string
 	pullLifecycleOn       bool
 	serverSlotScalingOn   bool

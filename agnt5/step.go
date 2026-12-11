@@ -285,7 +285,7 @@ func runLegacyStep[T any](ctx *Context, name, stepKey string, fn func(context.Co
 					"parent_correlation_id": parentCorrelationID,
 				},
 			})
-			ctx.recordCompletedStep(stepKey, started.GetCachedOutput())
+			ctx.recordCompletedStep(stepKey, started.GetCachedOutput(), false)
 			return cached, nil
 		}
 	}
@@ -329,7 +329,7 @@ func runLegacyStep[T any](ctx *Context, name, stepKey string, fn func(context.Co
 	if marshalErr != nil {
 		return zero, fmt.Errorf("agnt5: encode step %q output: %w", name, marshalErr)
 	}
-	ctx.recordCompletedStep(stepKey, payload)
+	ctx.recordCompletedStep(stepKey, payload, false)
 	if ctx.checkpointWriter != nil && ctx.projectID != "" {
 		if _, err := ctx.checkpointWriter.Checkpoint(ctx, &pb.CheckpointRequest{
 			ProjectId: ctx.projectID,
@@ -451,7 +451,7 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 		}
 		// A replayed begin appends nothing to the journal; the accepted
 		// record already carries the step boundary.
-		ctx.recordCompletedStep(stepKey, payload)
+		ctx.recordCompletedStep(stepKey, payload, true)
 		return cached, nil
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT:
 		message := "activation is already executing"
@@ -571,6 +571,6 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 	if !completed.GetAccepted() || completed.GetActivationId() != begin.GetActivationId() || completed.GetAttempt() != begin.GetAttempt() {
 		return zero, newActivationError(ActivationErrorUnknownOutcome, "runtime returned an invalid completion receipt", begin.GetActivationId(), begin.GetAttempt(), nil)
 	}
-	ctx.recordCompletedStep(stepKey, payload)
+	ctx.recordCompletedStep(stepKey, payload, true)
 	return out, nil
 }
