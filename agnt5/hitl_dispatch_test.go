@@ -2,11 +2,13 @@ package agnt5
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
 )
@@ -575,5 +577,98 @@ func TestReplayedStepReturnsEmptyValuesUnchanged(t *testing.T) {
 				t.Fatalf("executions=%d value=%s, want 0 and %s", executions, encoded, recorded)
 			}
 		})
+	}
+}
+
+// An answer must survive a durable sleep that comes after it. The runtime
+// drops user_response from the timer's dispatch, so the run only has the
+// answer if the worker carried it through the sleep.
+func TestAnswerSurvivesADurableSleepBetweenPauses(t *testing.T) {
+	events := &recordingEventWriter{}
+	worker := NewWorker(
+		"svc",
+		WithProjectID("project-1"),
+		WithServiceVersion("v1"),
+		WithDurableActivationArtifact("0lJSBAIElTtKmSY0S/XeONW7020B5x6yW0xopTX5kkg="),
+		withEventWriter(events),
+	)
+	worker.checkpointWriter = &recordingActivationWriter{}
+	if err := worker.applyProtocolNegotiation([]string{
+		durableActivationV1Capability,
+		durableSuspensionV1Capability,
+	}, nil); err != nil {
+		t.Fatalf("negotiate: %v", err)
+	}
+	if err := RegisterWorkflow(worker, "ask_sleep_ask", func(ctx *Context, _ map[string]any) (map[string]any, error) {
+		first, err := ctx.AskUser(UserInputRequest{Prompt: "First?", Type: HITLText})
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Sleep(time.Second, WithSleepKey("nap")); err != nil {
+			return nil, err
+		}
+		second, err := ctx.AskUser(UserInputRequest{Prompt: "Second?", Type: HITLText})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"first": first, "second": second}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dispatch := func(metadata map[string]string) *pb.DispatchComponentResponse {
+		t.Helper()
+		metadata = cloneStringMap(metadata)
+		metadata["worker_session_id"] = "session-1"
+		return requireDispatchResponse(t, worker.dispatchServiceMessages(
+			context.Background(),
+			hitlDispatchRequest("ask-sleep-ask:invoke", "ask_sleep_ask", metadata),
+		))
+	}
+	answer := func(paused *pb.DispatchComponentResponse, response string) map[string]string {
+		metadata := cloneStringMap(paused.GetMetadata())
+		metadata["user_response"] = response
+		return metadata
+	}
+
+	pauseZero := dispatch(nil)
+	if pauseZero.GetMetadata()["pause_index"] != "0" {
+		t.Fatalf("first pause = %#v", pauseZero)
+	}
+	sleeping := dispatch(answer(pauseZero, "one"))
+	suspension := sleeping.GetWorkerSuspension()
+	if suspension == nil || suspension.GetTimerKey() != "sleep:nap" {
+		t.Fatalf("sleep response = %#v", sleeping)
+	}
+
+	// The timer's dispatch carries the run's metadata with the answer and the
+	// lease stripped, plus the sleep's continuation and the fired timer.
+	fired := cloneStringMap(sleeping.GetMetadata())
+	delete(fired, "user_response")
+	delete(fired, "worker_session_id")
+	fired["continuation_b64"] = base64.RawURLEncoding.EncodeToString(suspension.GetContinuation())
+	fired["timer_key"] = suspension.GetTimerKey()
+	fired["activation_id"] = suspension.GetActivationId()
+	pauseOne := dispatch(fired)
+	if pauseOne.GetEventType() != "workflow.paused" || pauseOne.GetMetadata()["pause_index"] != "1" {
+		t.Fatalf("after the timer fired, pause_index = %q, want 1: the first answer was lost",
+			pauseOne.GetMetadata()["pause_index"])
+	}
+
+	// The second answer's dispatch still holds the sleep's stale continuation.
+	completed := dispatch(answer(pauseOne, "two"))
+	if !completed.GetSuccess() || completed.GetEventType() != "run.completed" {
+		t.Fatalf("final response = %#v", completed)
+	}
+	var output map[string]string
+	if err := json.Unmarshal(completed.GetOutputData(), &output); err != nil {
+		t.Fatalf("decode output %q: %v", completed.GetOutputData(), err)
+	}
+	if output["first"] != "one" || output["second"] != "two" {
+		t.Fatalf("output = %v, want first=one second=two", output)
+	}
+	for _, step := range []string{"wait_for_user_0", "wait_for_user_1"} {
+		if got := countJournalEvents(events.Events(), "workflow.step.completed", step); got != 1 {
+			t.Fatalf("%s completed %d times, want once: %v", step, got, journalEventSummary(events.Events()))
+		}
 	}
 }

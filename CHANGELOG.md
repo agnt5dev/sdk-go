@@ -10,6 +10,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Fixed
 
 - A workflow whose earlier steps returned more than about 175 KB in total can pause and resume. On a runtime that offers `resume_state_by_reference_v1`, `AskUser` and a durable `Sleep` no longer send the results of steps and timers the runtime has already recorded; a resumed run replays them from the runtime without running them again. A runtime without the capability gets the same pause as before, and still fails a pause past that size. Answers to earlier pauses still travel with the pause.
+- A workflow that asks with `AskUser`, sleeps with a durable `Sleep`, then asks again no longer asks the first question a second time. The runtime doesn't send an earlier answer when the timer fires, so the sleep now carries the answers given before it, and the resumed run returns each `AskUser` the answer it was given.
 
 ### Security
 
