@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- `TraceScorer` fails an empty or nil trace with "No trace provided for glassbox scoring". Limits such as `MaxTokens`, `MaxLMCalls`, `DurationUnder` and `NoErrors` hold when there are no events, so a scorer that received none passed whatever the agent did. A scorer that passed only for that reason now fails.
+
 ## [0.13.1] - 2026-12-12
 
 ### Fixed
