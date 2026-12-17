@@ -13,6 +13,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- A workflow that pauses after one of its agent's tools returned a struct or an integer above 2^53 can resume. The resumed run gave the model the tool's result in a different form, with struct fields reordered or the integer rounded, so the next model call no longer matched the recorded one and the run failed with `NON_DETERMINISTIC_REPLAY`. The model now gets the recorded JSON both times. Runs that paused on an earlier version can resume too, unless the tool returned a type whose JSON is a string but isn't `string` itself, such as `time.Time`: the model now gets that text without quotes.
+- A workflow that pauses after one of its agent's tools failed can resume. The resumed run gave the model "unknown outcome" in place of the tool's own error, with the same result. The tool's error is now replayed, as in the Python SDK. An agent's failed tool call is therefore final, also with `RecoveryPolicyIdempotentRetry` or `RecoveryPolicyDurableSteps`: a resumed run no longer runs it again, because the model has already acted on the error.
 - A tool that calls `ctx.AskUser` or `ctx.RequestApproval` on a deployed worker no longer hands the model an internal error and lets the run finish without asking. A tool call is durable by default and cannot pause, so the run now fails with a `ToolCannotPauseError` (match it with `errors.Is(err, agnt5.ErrToolCannotPause)`) that says how to fix it: add `WithoutDurableToolActivation()` to the tool, or use one of the new tools. An agent reached by a handoff cannot pause either and fails the same way.
 - An agent tool that pauses the run is no longer recorded as a failed tool call.
 
