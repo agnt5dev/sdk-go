@@ -48,7 +48,10 @@ func WithToolRecoveryPolicy(policy RecoveryPolicy) ToolOption {
 	return func(t *Tool) { t.RecoveryPolicy = policy }
 }
 
-// WithoutDurableToolActivation preserves suspension-native or legacy tool behavior.
+// WithoutDurableToolActivation runs the tool without recording its result. A
+// tool that calls AskUser or RequestApproval needs it, because a durable tool
+// call cannot pause. The tool then runs again each time the run resumes, so its
+// result must depend only on its input and the user's answers.
 func WithoutDurableToolActivation() ToolOption {
 	return func(t *Tool) { t.DisableDurableActivation = true }
 }
@@ -275,6 +278,9 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			nil,
 		)
 	}
+	if begin.GetUnknownOutcome().GetErrorCode() == toolCannotPauseCode {
+		return nil, durableToolCannotPause(tool.Name)
+	}
 	if begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY {
 		payload, payloadErr := inlineActivationBytes(begin.GetReplayResult())
 		if payloadErr != nil {
@@ -304,26 +310,36 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 		IdempotencyKey: "agnt5:" + begin.GetActivationId(),
 	}
 	startedAt := time.Now()
-	output, userErr := tool.Handler(ctx.withActivationExecution(execution), cloneAnyMap(input))
+	handlerCtx := ctx.withActivationExecution(execution)
+	handlerCtx.cannotPause = durableToolCannotPause(tool.Name)
+	output, userErr := tool.Handler(handlerCtx, cloneAnyMap(input))
 	if userErr != nil {
+		errorCode := "TOOL_FAILED"
+		cannotPause := errors.Is(userErr, ErrToolCannotPause)
+		if cannotPause {
+			errorCode = toolCannotPauseCode
+		}
 		errorData, _ := json.Marshal(map[string]string{
 			"message": userErr.Error(),
 			"type":    fmt.Sprintf("%T", userErr),
 		})
-		retryable := policy == RecoveryPolicyIdempotentRetry || policy == RecoveryPolicyDurableSteps
+		retryable := !cannotPause && (policy == RecoveryPolicyIdempotentRetry || policy == RecoveryPolicyDurableSteps)
 		failed, failErr := ctx.activationWriter.FailActivation(ctx, &pb.FailActivationRequest{
 			ProjectId:                ctx.projectID,
 			RunId:                    ctx.RunID(),
 			ActivationId:             begin.GetActivationId(),
 			Attempt:                  begin.GetAttempt(),
 			FenceToken:               cloneBytes(begin.GetFenceToken()),
-			ErrorCode:                "TOOL_FAILED",
+			ErrorCode:                errorCode,
 			ErrorData:                inlineActivationPayload(errorData),
 			Retryable:                retryable,
 			ExternalOutcomeCertainty: pb.ActivationExternalOutcomeCertainty_ACTIVATION_EXTERNAL_OUTCOME_CERTAINTY_UNKNOWN,
 			LatencyMs:                time.Since(startedAt).Milliseconds(),
 		})
 		if failErr != nil {
+			if cannotPause {
+				return nil, fmt.Errorf("%w (recording the failure: %v)", userErr, failErr)
+			}
 			return nil, fmt.Errorf("agnt5: record failure for tool %q: %w (tool error: %v)", tool.Name, failErr, userErr)
 		}
 		if !failed.GetAccepted() || failed.GetActivationId() != begin.GetActivationId() || failed.GetAttempt() != begin.GetAttempt() {

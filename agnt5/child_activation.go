@@ -154,6 +154,7 @@ func runDelegatedChild(
 	// child's iteration events parent to the activation ID.
 	childCtx := ctx.withActivationExecution(execution)
 	childCtx.managedAgent = target.Name
+	childCtx.cannotPause = delegatedAgentCannotPause(target.Name)
 	startedAt := time.Now()
 	result, childErr := target.Run(childCtx, input)
 	if childErr != nil {

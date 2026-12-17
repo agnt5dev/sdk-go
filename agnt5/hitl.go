@@ -57,7 +57,12 @@ func IsWaitingForUserInput(err error) bool {
 
 // AskUser returns a replayed response on workflow resume, otherwise emits
 // approval.requested and workflow.paused before returning WaitingForUserInputError.
+// Inside a durable tool call or a delegated agent, where a run cannot pause, it
+// returns a ToolCannotPauseError and asks nothing.
 func (c *Context) AskUser(request UserInputRequest) (string, error) {
+	if c.cannotPause != nil {
+		return "", c.cannotPause
+	}
 	if request.ID == "" {
 		request.ID = c.RunID() + ":user-input"
 	}

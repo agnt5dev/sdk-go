@@ -41,6 +41,10 @@ type Context struct {
 	// They cannot settle until the current code returns, so a wait for other
 	// steps to finish must not count them.
 	enclosingActivations []string
+	// cannotPause is the error AskUser returns on this context, set inside a
+	// durable tool call or delegated agent. Pausing there would leave that
+	// activation open, and the resumed run would wait on it.
+	cannotPause *ToolCannotPauseError
 }
 
 type contextShared struct {
@@ -306,6 +310,7 @@ func (c *Context) withParentCorrelationID(correlationID string) *Context {
 		activationWriter: c.activationWriter,
 
 		enclosingActivations: c.enclosingActivations,
+		cannotPause:          c.cannotPause,
 	}
 	child.logger = &Logger{ctx: child}
 	return child
