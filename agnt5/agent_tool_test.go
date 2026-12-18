@@ -1,6 +1,7 @@
 package agnt5
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -174,4 +175,123 @@ func TestHandoffFailureStaysRetryable(t *testing.T) {
 	if last.GetErrorCode() != childFailedCode || !last.GetRetryable() {
 		t.Fatalf("handoff failure = %v", last)
 	}
+}
+
+// runJournal answers a second run from what the first one recorded, as the
+// runtime does, and notes every activation that had to run.
+type runJournal struct {
+	recordingActivationWriter
+	inputs  map[string][]byte
+	outputs map[string]*pb.ActivationPayload
+	ran     []string
+}
+
+func newRunJournal() *runJournal {
+	j := &runJournal{inputs: map[string][]byte{}, outputs: map[string]*pb.ActivationPayload{}}
+	j.beginOverride = func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+		id := activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), request.GetStableKey())
+		if input, seen := j.inputs[id]; seen && !bytes.Equal(input, request.GetInputDigest()) {
+			return &pb.BeginActivationResponse{Outcome: pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT, ActivationId: id, Attempt: 1}
+		}
+		if output, done := j.outputs[id]; done {
+			return &pb.BeginActivationResponse{Outcome: pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY, ActivationId: id, Attempt: 1, ReplayResult: output}
+		}
+		j.inputs[id] = request.GetInputDigest()
+		j.ran = append(j.ran, request.GetStableKey())
+		return nil
+	}
+	return j
+}
+
+func (j *runJournal) CompleteActivation(ctx context.Context, request *pb.CompleteActivationRequest) (*pb.CompleteActivationResponse, error) {
+	j.outputs[request.GetActivationId()] = request.GetOutput()
+	return j.recordingActivationWriter.CompleteActivation(ctx, request)
+}
+
+// replayRun runs work twice against one journal and requires the second run to
+// return the same result without running anything again.
+func replayRun(t *testing.T, work func(*Context) (string, error)) string {
+	t.Helper()
+	journal := newRunJournal()
+	run := func() (string, error) {
+		return work(newContext(context.Background(), newActivationTestContext(&recordingActivationWriter{}).invocation, journal, "project-1"))
+	}
+	first, err := run()
+	if err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	journal.ran = nil
+	again, err := run()
+	if err != nil || again != first {
+		t.Fatalf("replay = %q, %v, want %q", again, err, first)
+	}
+	if len(journal.ran) != 0 {
+		t.Fatalf("the replay ran %v again", journal.ran)
+	}
+	return first
+}
+
+// plannedModel calls the tools it is given in order, one per turn.
+type plannedModel struct{ tools []string }
+
+func (m plannedModel) Generate(_ context.Context, request GenerateRequest) (GenerateResponse, error) {
+	var results []string
+	for _, message := range request.Messages {
+		if message.Role == MessageRoleTool {
+			results = append(results, message.Content)
+		}
+	}
+	if len(results) == len(m.tools) {
+		return GenerateResponse{Content: strings.Join(results, ",")}, nil
+	}
+	id := intString(len(results))
+	return GenerateResponse{ToolCalls: []ToolCall{{ID: "call-" + id, Name: m.tools[len(results)], Arguments: map[string]any{"message": "question " + id}}}}, nil
+}
+
+func TestAgentAsToolReplaysAFinishedRunWithoutRunningAnything(t *testing.T) {
+	specialist, err := NewAgent("geo", WithAgentModel(&specialistModel{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordinator, err := NewAgent("coordinator",
+		WithAgentModel(plannedModel{tools: []string{"ask_geo", "ask_geo", "ask_geo"}}),
+		WithAgentTools(specialist.AsTool()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := replayRun(t, func(ctx *Context) (string, error) {
+		result, err := coordinator.Run(ctx, AgentInput{Message: "go"})
+		return result.Response, err
+	})
+	if got != "Tokyo,Tokyo,Tokyo" {
+		t.Fatalf("response = %q", got)
+	}
+}
+
+func TestWorkAfterAReplayedStepKeepsItsKeys(t *testing.T) {
+	model := &specialistModel{}
+	ask := func(ctx *Context, question string) (string, error) {
+		response, err := ctx.Generate(model, GenerateRequest{Messages: []Message{{Role: MessageRoleUser, Content: question}}})
+		return response.Content, err
+	}
+	replayRun(t, func(ctx *Context) (string, error) {
+		if _, err := Step(ctx, "outer", func(inner *Context) (string, error) {
+			if _, err := Step(inner, "fetch", func(*Context) (string, error) { return "inner", nil }); err != nil {
+				return "", err
+			}
+			return ask(inner, "one")
+		}); err != nil {
+			return "", err
+		}
+		if _, err := Step(ctx, "fetch", func(*Context) (string, error) { return "first", nil }); err != nil {
+			return "", err
+		}
+		if _, err := Step(ctx, "fetch", func(*Context) (string, error) { return "second", nil }); err != nil {
+			return "", err
+		}
+		if _, err := ask(ctx, "two"); err != nil {
+			return "", err
+		}
+		return ask(ctx, "three")
+	})
 }
