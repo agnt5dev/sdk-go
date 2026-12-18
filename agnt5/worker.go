@@ -43,6 +43,7 @@ const (
 	envJournalBatchSize        = "AGNT5_JOURNAL_BATCH_SIZE"
 	envJournalFlushIntervalMS  = "AGNT5_JOURNAL_FLUSH_INTERVAL_MS"
 	envDurableActivationMode   = "AGNT5_DURABLE_ACTIVATION_MODE"
+	envDevSourceSHA256         = "AGNT5_DEV_SOURCE_SHA256"
 )
 
 const envActivationArtifactSHA256 = "AGNT5_ACTIVATION_ARTIFACT_SHA256"
@@ -59,6 +60,7 @@ type Worker struct {
 	projectID             string
 	deploymentID          string
 	workspaceID           string
+	devSourceSHA256       string
 	workerMode            WorkerMode
 	maxConcurrency        uint32
 	metadata              map[string]string
@@ -109,6 +111,7 @@ func NewWorker(serviceName string, opts ...WorkerOption) *Worker {
 		projectID:             os.Getenv(envProjectID),
 		deploymentID:          os.Getenv(envDeploymentID),
 		workspaceID:           os.Getenv(envWorkspaceID),
+		devSourceSHA256:       os.Getenv(envDevSourceSHA256),
 		workerMode:            workerModeFromEnv(),
 		maxConcurrency:        uint32FromEnv(envMaxConcurrency),
 		metadata:              make(map[string]string),
