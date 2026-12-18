@@ -508,6 +508,11 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 				toolCallID: call.ID,
 				iteration:  iteration,
 			})
+			// A pause isn't a failed call: the run stops here, and the tool
+			// is called again for its answer when the run resumes.
+			if IsWaitingForUserInput(err) {
+				return AgentResult{}, err
+			}
 			if err != nil {
 				record.Error = err.Error()
 				toolCalls = append(toolCalls, record)
@@ -529,7 +534,19 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 						},
 					))
 				}
-				if IsWaitingForUserInput(err) {
+				if errors.Is(err, ErrToolCannotPause) {
+					a.emitLifecycle(ctx, lifecycleEvent(
+						"agent.failed",
+						a.Name,
+						"agent",
+						agentCorrelationID,
+						agentParentCorrelationID,
+						map[string]any{
+							"agent_name": a.Name,
+							"iterations": iteration - 1,
+							"error":      err.Error(),
+						},
+					))
 					return AgentResult{}, err
 				}
 				messages = append(messages, Message{
