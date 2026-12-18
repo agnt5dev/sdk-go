@@ -10,11 +10,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 
 - `AskUserTool()` and `RequestApprovalTool()` give an agent a tool that pauses the run for a person, as in the Python and TypeScript SDKs. The model gets the user's text, or `"approve"` or `"reject"`, as the tool's result. Run the agent from a workflow handler, between steps.
+- `(*Agent).AsTool()` lets an agent consult another agent and carry on, as in the Python and TypeScript SDKs: `WithAgentTools(specialist.AsTool())`. The tool is named `ask_<agent>`, as in Python, and takes a required `message`. The specialist is recorded as a child agent in the caller's run, so a resumed run replays its response instead of running it again. Its description is the specialist's instructions; `WithToolDescription` sets another.
 
 ### Fixed
 
 - A tool that calls `ctx.AskUser` or `ctx.RequestApproval` on a deployed worker no longer hands the model an internal error and lets the run finish without asking. A tool call is durable by default and cannot pause, so the run now fails with a `ToolCannotPauseError` (match it with `errors.Is(err, agnt5.ErrToolCannotPause)`) that says how to fix it: add `WithoutDurableToolActivation()` to the tool, or use one of the new tools. An agent reached by a handoff cannot pause either and fails the same way.
 - An agent tool that pauses the run is no longer recorded as a failed tool call.
+- A resumed run no longer fails with `NON_DETERMINISTIC_REPLAY`, or calls a model again, because a finished step, tool or child agent made model calls or ran steps of its own. Model calls, steps and child agents were numbered across the whole run, and a replayed parent skips the ones inside it, so later ones got another number. They are now numbered within their parent, as in the Python SDK.
 
 ## [0.13.2] - 2026-12-18
 
