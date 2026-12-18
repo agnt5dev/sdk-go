@@ -31,13 +31,22 @@ const (
 	defaultRetireEmptyPolls       = 2
 	defaultSlotRampThrottle       = time.Second
 	serverSlotScalingV1Capability = "server_slot_scaling_v1"
+	leaseRevocationsV1Capability  = "lease_revocations_v1"
 )
+
+var errPullLeaseRevoked = errors.New("agnt5: runtime revoked the pull lease")
+
+type pullLease struct {
+	runID   string
+	leaseID string
+}
 
 type pullSlotConfig struct {
 	minSlots       uint32
 	maxSlots       uint32
 	claimTimeoutMS int64
 	rampThrottle   time.Duration
+	activeLeases   *sync.Map // pullLease -> cancellation callback, scoped to one worker session
 }
 
 type serverSlotScalingHint struct {
@@ -114,6 +123,9 @@ func (w *Worker) runPullWorker(ctx context.Context, client pb.EngineServiceClien
 		session.GetRequiredProtocolCapabilities(),
 	); err != nil {
 		return err
+	}
+	if stringSliceContains(session.GetSupportedProtocolCapabilities(), leaseRevocationsV1Capability) {
+		config.activeLeases = new(sync.Map)
 	}
 	w.printConnected()
 	if w.externalSession != nil {
@@ -379,6 +391,26 @@ func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient,
 		pollBackoff = defaultPollErrorBackoff
 		slotScaling := negotiatedServerSlotScalingHint(w.serverSlotScalingEnabled(), pollResp.GetSlotScaling())
 		job := pollResp.GetJob()
+		if config.activeLeases != nil && len(pollResp.GetRevokedRuns()) != 0 {
+			assignmentRevoked := false
+			for _, revoked := range pollResp.GetRevokedRuns() {
+				lease := pullLease{runID: revoked.GetRunId(), leaseID: revoked.GetLeaseId()}
+				if lease.runID == "" || lease.leaseID == "" {
+					continue
+				}
+				if cancel, held := config.activeLeases.LoadAndDelete(lease); held {
+					cancel.(func())()
+				}
+				if job != nil && lease.runID == job.GetRunId() && lease.leaseID == job.GetLeaseId() {
+					assignmentRevoked = true
+				}
+			}
+			// A poll delivering control messages is not an empty queue.
+			if job == nil || assignmentRevoked {
+				consecutiveEmptyPolls = 0
+				continue
+			}
+		}
 		if job == nil {
 			if slotScaling != nil {
 				consecutiveEmptyPolls = 0
@@ -405,7 +437,7 @@ func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient,
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-			return w.executePolledJob(executionCtx, client, sessionID, config.claimTimeoutMS, job, sessionFailures)
+			return w.executePolledJob(executionCtx, client, sessionID, config.claimTimeoutMS, job, sessionFailures, config.activeLeases)
 		}()
 		activeSlots.Add(^uint32(0))
 		if isDefinitiveCompletionRejection(err) {
@@ -417,19 +449,27 @@ func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient,
 	}
 }
 
-func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceClient, sessionID string, claimTimeoutMS int64, job *pb.JobAssignment, sessionFailures chan<- error) error {
+func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceClient, sessionID string, claimTimeoutMS int64, job *pb.JobAssignment, sessionFailures chan<- error, activeLeases *sync.Map) error {
 	if err := validatePolledJobAssignment(job); err != nil {
 		return err
 	}
 	req := dispatchRequestFromJob(job, w.serviceName)
 	req.Metadata["worker_id"] = w.workerID
 	req.Metadata["worker_session_id"] = sessionID
-	jobCtx, cancelJob := context.WithCancel(ctx)
-	defer cancelJob()
+	jobCtx, cancelJob := context.WithCancelCause(ctx)
+	defer cancelJob(nil)
 	var authorityLost atomic.Bool
+	if activeLeases != nil {
+		lease := pullLease{runID: job.GetRunId(), leaseID: job.GetLeaseId()}
+		activeLeases.Store(lease, func() {
+			authorityLost.Store(true)
+			cancelJob(errPullLeaseRevoked)
+		})
+		defer activeLeases.Delete(lease)
+	}
 	stopRenewal := w.startLeaseRenewal(jobCtx, client, sessionID, job, claimTimeoutMS, func(outcome pb.LeaseRenewalOutcome) {
 		authorityLost.Store(true)
-		cancelJob()
+		cancelJob(nil)
 		if outcome == pb.LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE {
 			signalSessionFailure(sessionFailures, "renew pull lease", fmt.Errorf("worker session is not active"))
 		}
@@ -481,7 +521,11 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		if err := w.writeEventsDirect(ctx, held); err != nil {
 			return err
 		}
-		return w.suspendPolledJob(ctx, client, job, suspension)
+		err := w.suspendPolledJob(jobCtx, client, job, suspension)
+		if authorityLost.Load() {
+			return nil
+		}
+		return err
 	}
 	if terminal == nil {
 		terminal = dispatchResponseFromResult(req, InvocationResult{LeaseID: job.GetLeaseId()}, fmt.Errorf("agnt5: pull job produced no terminal response"))
@@ -491,7 +535,11 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		_ = w.flushStreamEvents(flushCtx)
 		cancel()
 	}
-	return w.completePolledJob(ctx, client, sessionID, job, terminal, held)
+	err := w.completePolledJob(jobCtx, client, sessionID, job, terminal, held)
+	if authorityLost.Load() {
+		return nil
+	}
+	return err
 }
 
 func (w *Worker) suspendPolledJob(ctx context.Context, client pb.EngineServiceClient, job *pb.JobAssignment, suspension *pb.WorkerSuspension) error {
