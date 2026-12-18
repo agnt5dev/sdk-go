@@ -467,8 +467,13 @@ func EventCount(eventType string, min int) TraceAssertion {
 	}}
 }
 
-// TraceScorer applies multiple assertions and returns their aggregate score.
+// TraceScorer applies multiple assertions and returns their aggregate score. A
+// trace with no events fails: it is no evidence, and every limit would pass on
+// it.
 func TraceScorer(trace []TraceEvent, assertions []TraceAssertion) ScorerResult {
+	if len(trace) == 0 {
+		return ScorerResult{Score: 0, Passed: false, Label: "error", Explanation: "No trace provided for glassbox scoring"}
+	}
 	if len(assertions) == 0 {
 		return ScorerResult{Score: 1, Passed: true, Label: "pass", Explanation: "No assertions to check"}
 	}

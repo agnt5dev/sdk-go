@@ -46,6 +46,10 @@ func (w *Worker) dispatchServiceMessages(ctx context.Context, req *pb.DispatchCo
 	}
 
 	result, invokeErr := w.invoke(ctx, invocation, componentCorrelationID, runCorrelationID)
+	if errors.Is(context.Cause(ctx), errPullLeaseRevoked) {
+		w.logLifecycle(ctx, invocation, "INFO", "run cancelled")
+		return nil
+	}
 	durationMS := time.Since(startedAt).Milliseconds()
 	eventsToFlush := result.Events
 	if IsWaitingForUserInput(invokeErr) && metadata["dispatch_mode"] == "pull" {
