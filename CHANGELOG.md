@@ -9,6 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Report the local source fingerprint at run start when provided by `agnt5 dev`.
+
 - `AskUserTool()` and `RequestApprovalTool()` give an agent a tool that pauses the run for a person, as in the Python and TypeScript SDKs. The model gets the user's text, or `"approve"` or `"reject"`, as the tool's result. Run the agent from a workflow handler, between steps.
 
 ### Fixed

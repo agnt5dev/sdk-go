@@ -34,7 +34,7 @@ func (w *Worker) dispatchServiceMessages(ctx context.Context, req *pb.DispatchCo
 		// acknowledged batch for streaming or legacy runs, and one held pair
 		// for a run whose lifecycle rides in CompleteJob.
 		started := []journalEvent{
-			runStartedEvent(invocation, metadata, runCorrelationID, startedAtNS),
+			w.runStartedEvent(invocation, metadata, runCorrelationID, startedAtNS),
 			componentStartedEvent(invocation, metadata, componentCorrelationID, runCorrelationID, startedAtNS),
 		}
 		if err := w.writeEvents(ctx, started); err != nil {
@@ -294,7 +294,15 @@ func mergeInvocationEventMetadata(baseMetadata, eventMetadata map[string]string)
 	return metadata
 }
 
-func runStartedEvent(inv Invocation, metadata map[string]string, correlationID string, timestampNS int64) journalEvent {
+func (w *Worker) runStartedEvent(inv Invocation, metadata map[string]string, correlationID string, timestampNS int64) journalEvent {
+	// Invocation metadata may have come from a caller or a previous attempt.
+	if _, supplied := metadata["dev_source_sha256"]; supplied || w.devSourceSHA256 != "" {
+		metadata = cloneStringMap(metadata)
+		delete(metadata, "dev_source_sha256")
+		if w.devSourceSHA256 != "" {
+			metadata["dev_source_sha256"] = w.devSourceSHA256
+		}
+	}
 	eventType := "run.started"
 	return journalEvent{
 		RunID:               inv.RunID,
