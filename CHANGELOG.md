@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-18
+
 ### Added
 
 - Report the local source fingerprint at run start when provided by `agnt5 dev`.
