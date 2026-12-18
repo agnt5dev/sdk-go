@@ -340,3 +340,23 @@ func TestWorkerModeDefaultAndExplicitModes(t *testing.T) {
 		})
 	}
 }
+
+func TestDevSourceFingerprintBelongsToTheWorkerThatStartedTheRun(t *testing.T) {
+	t.Setenv(envDevSourceSHA256, "worker-source")
+	worker := NewWorker("test")
+	metadata := map[string]string{"dev_source_sha256": "caller-source"}
+	event := worker.runStartedEvent(Invocation{}, metadata, "run", 1)
+	if got := event.Metadata["dev_source_sha256"]; got != "worker-source" {
+		t.Fatalf("run start source = %q, want worker source", got)
+	}
+	if metadata["dev_source_sha256"] != "caller-source" {
+		t.Fatal("run start changed the shared invocation metadata")
+	}
+
+	t.Setenv(envDevSourceSHA256, "")
+	worker = NewWorker("test")
+	event = worker.runStartedEvent(Invocation{}, metadata, "run", 1)
+	if _, exists := event.Metadata["dev_source_sha256"]; exists {
+		t.Fatal("a worker without a fingerprint reported caller metadata as its source")
+	}
+}
