@@ -29,6 +29,7 @@ type testEngine struct {
 	job               *pb.JobAssignment
 	jobs              []*pb.JobAssignment
 	pollResponses     []*pb.PollJobResponse
+	pollUpdates       <-chan *pb.PollJobResponse
 	jobPolled         bool
 	pollErrs          []error
 	renewErrs         []error
@@ -121,8 +122,12 @@ func (s *testEngine) PollJob(ctx context.Context, req *pb.PollJobRequest) (*pb.P
 			break
 		}
 	}
-	<-ctx.Done()
-	return nil, ctx.Err()
+	select {
+	case response := <-s.pollUpdates:
+		return response, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (s *testEngine) Append(_ context.Context, req *pb.AppendRequest) (*pb.AppendResponse, error) {
@@ -276,6 +281,121 @@ func TestWorkerRunPullSuppressesCompletionAfterDefiniteLeaseLoss(t *testing.T) {
 	case completion := <-server.completed:
 		t.Fatalf("stale completion was forwarded after authority loss: %#v", completion)
 	case <-time.After(100 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("worker run: %v", err)
+	}
+}
+
+func TestWorkerRunPullCancelsTheRevokedLeaseFromAParkedPoll(t *testing.T) {
+	t.Setenv(envClaimTimeoutMS, "30000")
+	t.Setenv(envMinSlots, "2")
+	t.Setenv(envMaxSlots, "2")
+	pollUpdates := make(chan *pb.PollJobResponse, 1)
+	server := &testEngine{
+		job: &pb.JobAssignment{
+			JobId:            "run-1",
+			RunId:            "run-1",
+			ComponentType:    pb.ComponentType_COMPONENT_TYPE_FUNCTION,
+			ComponentName:    "block",
+			InputData:        []byte(`{}`),
+			LeaseId:          "current-lease",
+			LeaseExpiresAtMs: time.Now().Add(30 * time.Second).UnixMilli(),
+		},
+		pollUpdates:       pollUpdates,
+		polled:            make(chan *pb.PollJobRequest, 8),
+		registered:        make(chan *pb.RegisterWorkerSessionRequest, 1),
+		completed:         make(chan *pb.CompleteJobRequest, 1),
+		renewed:           make(chan *pb.RenewJobLeaseRequest, 1),
+		capacity:          make(chan *pb.ReportWorkerCapacityRequest, 8),
+		protocolCaps:      []string{leaseRevocationsV1Capability},
+		effectiveMinSlots: 2,
+	}
+	listener := newTestEngineListener(t, server)
+	worker := NewWorker("svc",
+		WithWorkerID("worker-pull"),
+		WithProjectID("proj-1"),
+		WithDeploymentID("dep-1"),
+		WithWorkerMode(WorkerModePull),
+		WithCoordinatorEndpoint("http://bufnet"),
+		WithMaxConcurrency(2),
+		withGRPCDialOptions(grpc.WithContextDialer(testBufconnDialer(listener))),
+	)
+	started := make(chan struct{})
+	cancelled := make(chan error, 1)
+	if err := RegisterFunction(worker, "block", func(ctx *Context, _ map[string]string) (map[string]string, error) {
+		close(started)
+		<-ctx.Done()
+		cancelled <- context.Cause(ctx)
+		return nil, ctx.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(ctx) }()
+
+	select {
+	case registration := <-server.registered:
+		if !stringSliceContains(registration.GetSupportedProtocolCapabilities(), leaseRevocationsV1Capability) {
+			t.Fatal("worker did not advertise lease revocations")
+		}
+	case <-ctx.Done():
+		t.Fatal("worker did not register")
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("handler did not start")
+	}
+	for range 2 {
+		select {
+		case <-server.polled:
+		case <-ctx.Done():
+			t.Fatal("second pull slot did not park")
+		}
+	}
+
+	pollUpdates <- &pb.PollJobResponse{RevokedRuns: []*pb.RevokedRun{{RunId: "run-1", LeaseId: "old-lease"}}}
+	select {
+	case err := <-cancelled:
+		t.Fatalf("stale lease notice cancelled the current handler: %v", err)
+	case <-server.polled:
+	case <-ctx.Done():
+		t.Fatal("second slot did not repoll after the stale notice")
+	}
+	select {
+	case err := <-cancelled:
+		t.Fatalf("stale lease notice cancelled the current handler: %v", err)
+	default:
+	}
+	pollUpdates <- &pb.PollJobResponse{RevokedRuns: []*pb.RevokedRun{{RunId: "run-1", LeaseId: "current-lease"}}}
+	select {
+	case err := <-cancelled:
+		if !errors.Is(err, errPullLeaseRevoked) {
+			t.Fatalf("handler cancellation cause: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("matching lease notice did not cancel the handler")
+	}
+
+	// Both slots return to polling once the revoked handler has unwound.
+	for range 2 {
+		select {
+		case <-server.polled:
+		case <-ctx.Done():
+			t.Fatal("revoked slot did not return to polling")
+		}
+	}
+	select {
+	case completion := <-server.completed:
+		t.Fatalf("revoked lease was completed: %v", completion)
+	case <-server.renewed:
+		t.Fatal("handler cancellation waited until lease renewal")
+	default:
 	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
@@ -1387,6 +1507,7 @@ func TestExecutePolledJobRejectsForgedMetadataLeaseBeforeHandler(t *testing.T) {
 			InputData:     []byte(`{}`),
 			Metadata:      map[string]string{"lease_id": "forged-lease"},
 		},
+		nil,
 		nil,
 	)
 	if err == nil || !strings.Contains(err.Error(), "no typed lease_id") {

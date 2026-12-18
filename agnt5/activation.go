@@ -150,7 +150,7 @@ func (w *Worker) protocolRegistrationCapabilities() (supported, required []strin
 	if pullCompletionLifecycleAdvertised() {
 		supported = append(supported, pullCompletionLifecycleV1Capability)
 	}
-	supported = append(supported, serverSlotScalingV1Capability)
+	supported = append(supported, serverSlotScalingV1Capability, leaseRevocationsV1Capability)
 	return supported, required
 }
 

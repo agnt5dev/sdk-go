@@ -10011,10 +10011,12 @@ func (x *SlotScalingHint) GetSuggestedDelta() uint32 {
 
 type PollJobResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Job   *JobAssignment         `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"` // absent means timeout
-	// Present only when server_slot_scaling_v1 was negotiated. Older workers
-	// ignore this additive field and retain their local slot policy.
-	SlotScaling   *SlotScalingHint `protobuf:"bytes,2,opt,name=slot_scaling,json=slotScaling,proto3" json:"slot_scaling,omitempty"`
+	// Job is absent when the poll times out or only carries revocations.
+	Job *JobAssignment `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	// Present only when server_slot_scaling_v1 was negotiated.
+	SlotScaling *SlotScalingHint `protobuf:"bytes,2,opt,name=slot_scaling,json=slotScaling,proto3" json:"slot_scaling,omitempty"`
+	// Sent only to worker sessions that negotiated lease_revocations_v1.
+	RevokedRuns   []*RevokedRun `protobuf:"bytes,3,rep,name=revoked_runs,json=revokedRuns,proto3" json:"revoked_runs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10059,6 +10061,13 @@ func (x *PollJobResponse) GetJob() *JobAssignment {
 func (x *PollJobResponse) GetSlotScaling() *SlotScalingHint {
 	if x != nil {
 		return x.SlotScaling
+	}
+	return nil
+}
+
+func (x *PollJobResponse) GetRevokedRuns() []*RevokedRun {
+	if x != nil {
+		return x.RevokedRuns
 	}
 	return nil
 }
@@ -10723,6 +10732,59 @@ func (x *CompleteJobResponse) GetLifecycleWrittenCount() uint32 {
 		return x.LifecycleWrittenCount
 	}
 	return 0
+}
+
+// RevokedRun names the exact run and lease whose authority ended.
+type RevokedRun struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	LeaseId       string                 `protobuf:"bytes,2,opt,name=lease_id,json=leaseId,proto3" json:"lease_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokedRun) Reset() {
+	*x = RevokedRun{}
+	mi := &file_api_v1_engine_proto_msgTypes[129]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokedRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokedRun) ProtoMessage() {}
+
+func (x *RevokedRun) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[129]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokedRun.ProtoReflect.Descriptor instead.
+func (*RevokedRun) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{129}
+}
+
+func (x *RevokedRun) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *RevokedRun) GetLeaseId() string {
+	if x != nil {
+		return x.LeaseId
+	}
+	return ""
 }
 
 var File_api_v1_engine_proto protoreflect.FileDescriptor
@@ -11644,10 +11706,11 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\x10claim_timeout_ms\x18\x04 \x01(\x03R\x0eclaimTimeoutMs\"s\n" +
 	"\x0fSlotScalingHint\x127\n" +
 	"\bdecision\x18\x01 \x01(\x0e2\x1b.api.v1.SlotScalingDecisionR\bdecision\x12'\n" +
-	"\x0fsuggested_delta\x18\x02 \x01(\rR\x0esuggestedDelta\"v\n" +
+	"\x0fsuggested_delta\x18\x02 \x01(\rR\x0esuggestedDelta\"\xad\x01\n" +
 	"\x0fPollJobResponse\x12'\n" +
 	"\x03job\x18\x01 \x01(\v2\x15.api.v1.JobAssignmentR\x03job\x12:\n" +
-	"\fslot_scaling\x18\x02 \x01(\v2\x17.api.v1.SlotScalingHintR\vslotScaling\"\x80\x04\n" +
+	"\fslot_scaling\x18\x02 \x01(\v2\x17.api.v1.SlotScalingHintR\vslotScaling\x125\n" +
+	"\frevoked_runs\x18\x03 \x03(\v2\x12.api.v1.RevokedRunR\vrevokedRuns\"\x80\x04\n" +
 	"\rJobAssignment\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12!\n" +
@@ -11721,7 +11784,11 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\b_attempt\"q\n" +
 	"\x13CompleteJobResponse\x12\"\n" +
 	"\facknowledged\x18\x01 \x01(\bR\facknowledged\x126\n" +
-	"\x17lifecycle_written_count\x18\x02 \x01(\rR\x15lifecycleWrittenCount*\xbc\x01\n" +
+	"\x17lifecycle_written_count\x18\x02 \x01(\rR\x15lifecycleWrittenCount\":\n" +
+	"\n" +
+	"RevokedRun\x12\x13\n" +
+	"\x06run_id\x18\x01(\tR\x05runId\x12\x17\n" +
+	"\blease_id\x18\x02(\tR\aleaseId*\xbc\x01\n" +
 	"\x0eCheckpointType\x12\x1f\n" +
 	"\x1bCHECKPOINT_TYPE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cCHECKPOINT_TYPE_STEP_STARTED\x10\x01\x12\"\n" +
@@ -11869,7 +11936,7 @@ func file_api_v1_engine_proto_rawDescGZIP() []byte {
 }
 
 var file_api_v1_engine_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_api_v1_engine_proto_msgTypes = make([]protoimpl.MessageInfo, 136)
+var file_api_v1_engine_proto_msgTypes = make([]protoimpl.MessageInfo, 137)
 var file_api_v1_engine_proto_goTypes = []any{
 	(CheckpointType)(0),                       // 0: api.v1.CheckpointType
 	(ActivationKind)(0),                       // 1: api.v1.ActivationKind
@@ -12010,36 +12077,37 @@ var file_api_v1_engine_proto_goTypes = []any{
 	(*ReportWorkerCapacityResponse)(nil),      // 136: api.v1.ReportWorkerCapacityResponse
 	(*CompleteJobRequest)(nil),                // 137: api.v1.CompleteJobRequest
 	(*CompleteJobResponse)(nil),               // 138: api.v1.CompleteJobResponse
-	nil,                                       // 139: api.v1.Record.MetadataEntry
-	nil,                                       // 140: api.v1.Run.MetadataEntry
-	nil,                                       // 141: api.v1.Job.MetadataEntry
-	nil,                                       // 142: api.v1.GetRunStatsResponse.CountByStatusEntry
-	nil,                                       // 143: api.v1.GetRunStatsResponse.CountByComponentTypeEntry
-	nil,                                       // 144: api.v1.JobAssignment.MetadataEntry
-	nil,                                       // 145: api.v1.CompleteJobRequest.MetadataEntry
-	(*WorkerInfo)(nil),                        // 146: api.v1.WorkerInfo
-	(*timestamppb.Timestamp)(nil),             // 147: google.protobuf.Timestamp
-	(Priority)(0),                             // 148: api.v1.Priority
-	(*WorkerCapability)(nil),                  // 149: api.v1.WorkerCapability
-	(*ComponentInfo)(nil),                     // 150: api.v1.ComponentInfo
-	(ComponentType)(0),                        // 151: api.v1.ComponentType
-	(WorkerMode)(0),                           // 152: api.v1.WorkerMode
+	(*RevokedRun)(nil),                        // 139: api.v1.RevokedRun
+	nil,                                       // 140: api.v1.Record.MetadataEntry
+	nil,                                       // 141: api.v1.Run.MetadataEntry
+	nil,                                       // 142: api.v1.Job.MetadataEntry
+	nil,                                       // 143: api.v1.GetRunStatsResponse.CountByStatusEntry
+	nil,                                       // 144: api.v1.GetRunStatsResponse.CountByComponentTypeEntry
+	nil,                                       // 145: api.v1.JobAssignment.MetadataEntry
+	nil,                                       // 146: api.v1.CompleteJobRequest.MetadataEntry
+	(*WorkerInfo)(nil),                        // 147: api.v1.WorkerInfo
+	(*timestamppb.Timestamp)(nil),             // 148: google.protobuf.Timestamp
+	(Priority)(0),                             // 149: api.v1.Priority
+	(*WorkerCapability)(nil),                  // 150: api.v1.WorkerCapability
+	(*ComponentInfo)(nil),                     // 151: api.v1.ComponentInfo
+	(ComponentType)(0),                        // 152: api.v1.ComponentType
+	(WorkerMode)(0),                           // 153: api.v1.WorkerMode
 }
 var file_api_v1_engine_proto_depIdxs = []int32{
-	139, // 0: api.v1.Record.metadata:type_name -> api.v1.Record.MetadataEntry
+	140, // 0: api.v1.Record.metadata:type_name -> api.v1.Record.MetadataEntry
 	10,  // 1: api.v1.AppendRequest.record:type_name -> api.v1.Record
 	10,  // 2: api.v1.AppendBatchRequest.records:type_name -> api.v1.Record
 	10,  // 3: api.v1.ReadByRunIDResponse.records:type_name -> api.v1.Record
 	10,  // 4: api.v1.FindByStepKeyResponse.record:type_name -> api.v1.Record
 	23,  // 5: api.v1.GetRunResponse.run:type_name -> api.v1.Run
-	146, // 6: api.v1.ListRoutingWorkersResponse.workers:type_name -> api.v1.WorkerInfo
-	147, // 7: api.v1.Run.submitted_at:type_name -> google.protobuf.Timestamp
-	147, // 8: api.v1.Run.started_at:type_name -> google.protobuf.Timestamp
-	147, // 9: api.v1.Run.completed_at:type_name -> google.protobuf.Timestamp
-	147, // 10: api.v1.Run.gateway_received_at:type_name -> google.protobuf.Timestamp
-	147, // 11: api.v1.Run.assigned_at:type_name -> google.protobuf.Timestamp
-	140, // 12: api.v1.Run.metadata:type_name -> api.v1.Run.MetadataEntry
-	148, // 13: api.v1.Run.priority:type_name -> api.v1.Priority
+	147, // 6: api.v1.ListRoutingWorkersResponse.workers:type_name -> api.v1.WorkerInfo
+	148, // 7: api.v1.Run.submitted_at:type_name -> google.protobuf.Timestamp
+	148, // 8: api.v1.Run.started_at:type_name -> google.protobuf.Timestamp
+	148, // 9: api.v1.Run.completed_at:type_name -> google.protobuf.Timestamp
+	148, // 10: api.v1.Run.gateway_received_at:type_name -> google.protobuf.Timestamp
+	148, // 11: api.v1.Run.assigned_at:type_name -> google.protobuf.Timestamp
+	141, // 12: api.v1.Run.metadata:type_name -> api.v1.Run.MetadataEntry
+	149, // 13: api.v1.Run.priority:type_name -> api.v1.Priority
 	24,  // 14: api.v1.Run.model_usage:type_name -> api.v1.ModelUsage
 	10,  // 15: api.v1.TailResponse.record:type_name -> api.v1.Record
 	10,  // 16: api.v1.StoreRequest.records:type_name -> api.v1.Record
@@ -12047,50 +12115,50 @@ var file_api_v1_engine_proto_depIdxs = []int32{
 	37,  // 18: api.v1.HeartbeatRequest.partition_statuses:type_name -> api.v1.PartitionStatus
 	37,  // 19: api.v1.HeartbeatResponse.partition_statuses:type_name -> api.v1.PartitionStatus
 	10,  // 20: api.v1.ForwardAppendRequest.records:type_name -> api.v1.Record
-	147, // 21: api.v1.Approval.requested_at:type_name -> google.protobuf.Timestamp
-	147, // 22: api.v1.Approval.expires_at:type_name -> google.protobuf.Timestamp
-	147, // 23: api.v1.Approval.decided_at:type_name -> google.protobuf.Timestamp
+	148, // 21: api.v1.Approval.requested_at:type_name -> google.protobuf.Timestamp
+	148, // 22: api.v1.Approval.expires_at:type_name -> google.protobuf.Timestamp
+	148, // 23: api.v1.Approval.decided_at:type_name -> google.protobuf.Timestamp
 	54,  // 24: api.v1.GetApprovalResponse.approval:type_name -> api.v1.Approval
 	54,  // 25: api.v1.EngineListApprovalsResponse.approvals:type_name -> api.v1.Approval
-	147, // 26: api.v1.Signal.received_at:type_name -> google.protobuf.Timestamp
-	147, // 27: api.v1.Signal.acknowledged_at:type_name -> google.protobuf.Timestamp
-	147, // 28: api.v1.Signal.expires_at:type_name -> google.protobuf.Timestamp
+	148, // 26: api.v1.Signal.received_at:type_name -> google.protobuf.Timestamp
+	148, // 27: api.v1.Signal.acknowledged_at:type_name -> google.protobuf.Timestamp
+	148, // 28: api.v1.Signal.expires_at:type_name -> google.protobuf.Timestamp
 	59,  // 29: api.v1.GetSignalResponse.signal:type_name -> api.v1.Signal
 	59,  // 30: api.v1.LookupSignalResponse.signal:type_name -> api.v1.Signal
 	59,  // 31: api.v1.ListSignalsResponse.signals:type_name -> api.v1.Signal
-	147, // 32: api.v1.Timer.fire_at:type_name -> google.protobuf.Timestamp
-	147, // 33: api.v1.Timer.fired_at:type_name -> google.protobuf.Timestamp
-	147, // 34: api.v1.Timer.canceled_at:type_name -> google.protobuf.Timestamp
-	147, // 35: api.v1.Timer.expired_at:type_name -> google.protobuf.Timestamp
+	148, // 32: api.v1.Timer.fire_at:type_name -> google.protobuf.Timestamp
+	148, // 33: api.v1.Timer.fired_at:type_name -> google.protobuf.Timestamp
+	148, // 34: api.v1.Timer.canceled_at:type_name -> google.protobuf.Timestamp
+	148, // 35: api.v1.Timer.expired_at:type_name -> google.protobuf.Timestamp
 	66,  // 36: api.v1.GetTimerResponse.timer:type_name -> api.v1.Timer
 	66,  // 37: api.v1.ListTimersResponse.timers:type_name -> api.v1.Timer
 	66,  // 38: api.v1.ListDueTimersResponse.timers:type_name -> api.v1.Timer
-	141, // 39: api.v1.Job.metadata:type_name -> api.v1.Job.MetadataEntry
-	147, // 40: api.v1.Job.created_at:type_name -> google.protobuf.Timestamp
-	147, // 41: api.v1.Job.claimed_at:type_name -> google.protobuf.Timestamp
-	147, // 42: api.v1.Job.completed_at:type_name -> google.protobuf.Timestamp
+	142, // 39: api.v1.Job.metadata:type_name -> api.v1.Job.MetadataEntry
+	148, // 40: api.v1.Job.created_at:type_name -> google.protobuf.Timestamp
+	148, // 41: api.v1.Job.claimed_at:type_name -> google.protobuf.Timestamp
+	148, // 42: api.v1.Job.completed_at:type_name -> google.protobuf.Timestamp
 	73,  // 43: api.v1.GetJobResponse.job:type_name -> api.v1.Job
 	73,  // 44: api.v1.ListJobsByRunResponse.jobs:type_name -> api.v1.Job
 	73,  // 45: api.v1.ListJobsByBatchResponse.jobs:type_name -> api.v1.Job
-	147, // 46: api.v1.Batch.submitted_at:type_name -> google.protobuf.Timestamp
-	147, // 47: api.v1.Batch.started_at:type_name -> google.protobuf.Timestamp
-	147, // 48: api.v1.Batch.completed_at:type_name -> google.protobuf.Timestamp
+	148, // 46: api.v1.Batch.submitted_at:type_name -> google.protobuf.Timestamp
+	148, // 47: api.v1.Batch.started_at:type_name -> google.protobuf.Timestamp
+	148, // 48: api.v1.Batch.completed_at:type_name -> google.protobuf.Timestamp
 	80,  // 49: api.v1.GetBatchResponse.batch:type_name -> api.v1.Batch
-	147, // 50: api.v1.Session.created_at:type_name -> google.protobuf.Timestamp
-	147, // 51: api.v1.Session.updated_at:type_name -> google.protobuf.Timestamp
-	147, // 52: api.v1.Session.last_used_at:type_name -> google.protobuf.Timestamp
-	147, // 53: api.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
+	148, // 50: api.v1.Session.created_at:type_name -> google.protobuf.Timestamp
+	148, // 51: api.v1.Session.updated_at:type_name -> google.protobuf.Timestamp
+	148, // 52: api.v1.Session.last_used_at:type_name -> google.protobuf.Timestamp
+	148, // 53: api.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
 	83,  // 54: api.v1.GetSessionResponse.session:type_name -> api.v1.Session
 	83,  // 55: api.v1.ListSessionsResponse.sessions:type_name -> api.v1.Session
-	147, // 56: api.v1.ChatMessage.scheduled_at:type_name -> google.protobuf.Timestamp
-	147, // 57: api.v1.ChatMessage.delivered_at:type_name -> google.protobuf.Timestamp
-	147, // 58: api.v1.ChatMessage.created_at:type_name -> google.protobuf.Timestamp
+	148, // 56: api.v1.ChatMessage.scheduled_at:type_name -> google.protobuf.Timestamp
+	148, // 57: api.v1.ChatMessage.delivered_at:type_name -> google.protobuf.Timestamp
+	148, // 58: api.v1.ChatMessage.created_at:type_name -> google.protobuf.Timestamp
 	88,  // 59: api.v1.GetMessageResponse.message:type_name -> api.v1.ChatMessage
 	88,  // 60: api.v1.ListMessagesByCorrelationResponse.messages:type_name -> api.v1.ChatMessage
 	23,  // 61: api.v1.ListRunsResponse.items:type_name -> api.v1.Run
 	96,  // 62: api.v1.ListEventsResponse.items:type_name -> api.v1.EventSummary
-	142, // 63: api.v1.GetRunStatsResponse.count_by_status:type_name -> api.v1.GetRunStatsResponse.CountByStatusEntry
-	143, // 64: api.v1.GetRunStatsResponse.count_by_component_type:type_name -> api.v1.GetRunStatsResponse.CountByComponentTypeEntry
+	143, // 63: api.v1.GetRunStatsResponse.count_by_status:type_name -> api.v1.GetRunStatsResponse.CountByStatusEntry
+	144, // 64: api.v1.GetRunStatsResponse.count_by_component_type:type_name -> api.v1.GetRunStatsResponse.CountByComponentTypeEntry
 	0,   // 65: api.v1.DurableStepCheckpoint.type:type_name -> api.v1.CheckpointType
 	100, // 66: api.v1.CheckpointRequest.checkpoint:type_name -> api.v1.DurableStepCheckpoint
 	7,   // 67: api.v1.ActivationErrorDetail.code:type_name -> api.v1.ActivationErrorCode
@@ -12119,127 +12187,128 @@ var file_api_v1_engine_proto_depIdxs = []int32{
 	6,   // 90: api.v1.FailActivationResponse.status:type_name -> api.v1.ActivationStatus
 	132, // 91: api.v1.PollJobsResponse.jobs:type_name -> api.v1.JobAssignment
 	126, // 92: api.v1.RegisterWorkerSessionRequest.slot_policy:type_name -> api.v1.WorkerSlotPolicy
-	149, // 93: api.v1.RegisterWorkerSessionRequest.capabilities:type_name -> api.v1.WorkerCapability
-	150, // 94: api.v1.RegisterWorkerSessionRequest.components:type_name -> api.v1.ComponentInfo
+	150, // 93: api.v1.RegisterWorkerSessionRequest.capabilities:type_name -> api.v1.WorkerCapability
+	151, // 94: api.v1.RegisterWorkerSessionRequest.components:type_name -> api.v1.ComponentInfo
 	126, // 95: api.v1.RegisterWorkerSessionResponse.effective_slot_policy:type_name -> api.v1.WorkerSlotPolicy
 	8,   // 96: api.v1.SlotScalingHint.decision:type_name -> api.v1.SlotScalingDecision
 	132, // 97: api.v1.PollJobResponse.job:type_name -> api.v1.JobAssignment
 	130, // 98: api.v1.PollJobResponse.slot_scaling:type_name -> api.v1.SlotScalingHint
-	151, // 99: api.v1.JobAssignment.component_type:type_name -> api.v1.ComponentType
-	144, // 100: api.v1.JobAssignment.metadata:type_name -> api.v1.JobAssignment.MetadataEntry
-	152, // 101: api.v1.RenewJobLeaseRequest.mode:type_name -> api.v1.WorkerMode
-	9,   // 102: api.v1.RenewJobLeaseResponse.outcome:type_name -> api.v1.LeaseRenewalOutcome
-	145, // 103: api.v1.CompleteJobRequest.metadata:type_name -> api.v1.CompleteJobRequest.MetadataEntry
-	10,  // 104: api.v1.CompleteJobRequest.lifecycle_records:type_name -> api.v1.Record
-	11,  // 105: api.v1.EngineService.Append:input_type -> api.v1.AppendRequest
-	13,  // 106: api.v1.EngineService.AppendBatch:input_type -> api.v1.AppendBatchRequest
-	101, // 107: api.v1.EngineService.Checkpoint:input_type -> api.v1.CheckpointRequest
-	111, // 108: api.v1.EngineService.BeginActivation:input_type -> api.v1.BeginActivationRequest
-	116, // 109: api.v1.EngineService.CompleteActivation:input_type -> api.v1.CompleteActivationRequest
-	118, // 110: api.v1.EngineService.FailActivation:input_type -> api.v1.FailActivationRequest
-	120, // 111: api.v1.EngineService.SuspendActivation:input_type -> api.v1.SuspendActivationRequest
-	122, // 112: api.v1.EngineService.EventStream:input_type -> api.v1.EventStreamMessage
-	124, // 113: api.v1.EngineService.PollJobs:input_type -> api.v1.PollJobsRequest
-	127, // 114: api.v1.EngineService.RegisterWorkerSession:input_type -> api.v1.RegisterWorkerSessionRequest
-	129, // 115: api.v1.EngineService.PollJob:input_type -> api.v1.PollJobRequest
-	133, // 116: api.v1.EngineService.RenewJobLease:input_type -> api.v1.RenewJobLeaseRequest
-	135, // 117: api.v1.EngineService.ReportWorkerCapacity:input_type -> api.v1.ReportWorkerCapacityRequest
-	137, // 118: api.v1.EngineService.CompleteJob:input_type -> api.v1.CompleteJobRequest
-	15,  // 119: api.v1.EngineService.ReadByRunID:input_type -> api.v1.ReadByRunIDRequest
-	17,  // 120: api.v1.EngineService.FindByStepKey:input_type -> api.v1.FindByStepKeyRequest
-	19,  // 121: api.v1.EngineService.GetRun:input_type -> api.v1.GetRunRequest
-	21,  // 122: api.v1.EngineService.ListRoutingWorkers:input_type -> api.v1.ListRoutingWorkersRequest
-	25,  // 123: api.v1.EngineService.Tail:input_type -> api.v1.TailRequest
-	50,  // 124: api.v1.EngineService.GetEntityState:input_type -> api.v1.GetEntityStateRequest
-	52,  // 125: api.v1.EngineService.PutEntityState:input_type -> api.v1.PutEntityStateRequest
-	55,  // 126: api.v1.EngineService.GetApproval:input_type -> api.v1.GetApprovalRequest
-	57,  // 127: api.v1.EngineService.ListApprovals:input_type -> api.v1.EngineListApprovalsRequest
-	60,  // 128: api.v1.EngineService.GetSignal:input_type -> api.v1.GetSignalRequest
-	62,  // 129: api.v1.EngineService.LookupSignal:input_type -> api.v1.LookupSignalRequest
-	64,  // 130: api.v1.EngineService.ListSignals:input_type -> api.v1.ListSignalsRequest
-	67,  // 131: api.v1.EngineService.GetTimer:input_type -> api.v1.GetTimerRequest
-	69,  // 132: api.v1.EngineService.ListTimers:input_type -> api.v1.ListTimersRequest
-	71,  // 133: api.v1.EngineService.ListDueTimers:input_type -> api.v1.ListDueTimersRequest
-	74,  // 134: api.v1.EngineService.GetJob:input_type -> api.v1.GetJobRequest
-	76,  // 135: api.v1.EngineService.ListJobsByRun:input_type -> api.v1.ListJobsByRunRequest
-	78,  // 136: api.v1.EngineService.ListJobsByBatch:input_type -> api.v1.ListJobsByBatchRequest
-	81,  // 137: api.v1.EngineService.GetBatch:input_type -> api.v1.GetBatchRequest
-	84,  // 138: api.v1.EngineService.GetSession:input_type -> api.v1.GetSessionRequest
-	86,  // 139: api.v1.EngineService.ListSessions:input_type -> api.v1.ListSessionsRequest
-	89,  // 140: api.v1.EngineService.GetMessage:input_type -> api.v1.GetMessageRequest
-	91,  // 141: api.v1.EngineService.ListMessagesByCorrelation:input_type -> api.v1.ListMessagesByCorrelationRequest
-	93,  // 142: api.v1.EngineService.ListRuns:input_type -> api.v1.ListRunsRequest
-	98,  // 143: api.v1.EngineService.GetRunStats:input_type -> api.v1.GetRunStatsRequest
-	95,  // 144: api.v1.EngineService.ListEvents:input_type -> api.v1.ListEventsRequest
-	27,  // 145: api.v1.EngineService.GetStatus:input_type -> api.v1.GetStatusRequest
-	29,  // 146: api.v1.ReplicationService.Store:input_type -> api.v1.StoreRequest
-	31,  // 147: api.v1.ReplicationService.GetRecords:input_type -> api.v1.GetRecordsRequest
-	33,  // 148: api.v1.ReplicationService.Seal:input_type -> api.v1.SealRequest
-	35,  // 149: api.v1.ReplicationService.Heartbeat:input_type -> api.v1.HeartbeatRequest
-	38,  // 150: api.v1.ReplicationService.RequestVote:input_type -> api.v1.VoteRequest
-	40,  // 151: api.v1.ReplicationService.AnnounceLeader:input_type -> api.v1.AnnounceLeaderRequest
-	42,  // 152: api.v1.ReplicationService.ForwardAppend:input_type -> api.v1.ForwardAppendRequest
-	42,  // 153: api.v1.ReplicationService.ForwardAppendV2:input_type -> api.v1.ForwardAppendRequest
-	44,  // 154: api.v1.ReplicationService.AddMember:input_type -> api.v1.AddMemberRequest
-	46,  // 155: api.v1.ReplicationService.RemoveMember:input_type -> api.v1.RemoveMemberRequest
-	48,  // 156: api.v1.ReplicationService.TransferLeadership:input_type -> api.v1.TransferLeadershipRequest
-	12,  // 157: api.v1.EngineService.Append:output_type -> api.v1.AppendResponse
-	14,  // 158: api.v1.EngineService.AppendBatch:output_type -> api.v1.AppendBatchResponse
-	102, // 159: api.v1.EngineService.Checkpoint:output_type -> api.v1.CheckpointResponse
-	115, // 160: api.v1.EngineService.BeginActivation:output_type -> api.v1.BeginActivationResponse
-	117, // 161: api.v1.EngineService.CompleteActivation:output_type -> api.v1.CompleteActivationResponse
-	119, // 162: api.v1.EngineService.FailActivation:output_type -> api.v1.FailActivationResponse
-	121, // 163: api.v1.EngineService.SuspendActivation:output_type -> api.v1.SuspendActivationResponse
-	123, // 164: api.v1.EngineService.EventStream:output_type -> api.v1.EventStreamAck
-	125, // 165: api.v1.EngineService.PollJobs:output_type -> api.v1.PollJobsResponse
-	128, // 166: api.v1.EngineService.RegisterWorkerSession:output_type -> api.v1.RegisterWorkerSessionResponse
-	131, // 167: api.v1.EngineService.PollJob:output_type -> api.v1.PollJobResponse
-	134, // 168: api.v1.EngineService.RenewJobLease:output_type -> api.v1.RenewJobLeaseResponse
-	136, // 169: api.v1.EngineService.ReportWorkerCapacity:output_type -> api.v1.ReportWorkerCapacityResponse
-	138, // 170: api.v1.EngineService.CompleteJob:output_type -> api.v1.CompleteJobResponse
-	16,  // 171: api.v1.EngineService.ReadByRunID:output_type -> api.v1.ReadByRunIDResponse
-	18,  // 172: api.v1.EngineService.FindByStepKey:output_type -> api.v1.FindByStepKeyResponse
-	20,  // 173: api.v1.EngineService.GetRun:output_type -> api.v1.GetRunResponse
-	22,  // 174: api.v1.EngineService.ListRoutingWorkers:output_type -> api.v1.ListRoutingWorkersResponse
-	26,  // 175: api.v1.EngineService.Tail:output_type -> api.v1.TailResponse
-	51,  // 176: api.v1.EngineService.GetEntityState:output_type -> api.v1.GetEntityStateResponse
-	53,  // 177: api.v1.EngineService.PutEntityState:output_type -> api.v1.PutEntityStateResponse
-	56,  // 178: api.v1.EngineService.GetApproval:output_type -> api.v1.GetApprovalResponse
-	58,  // 179: api.v1.EngineService.ListApprovals:output_type -> api.v1.EngineListApprovalsResponse
-	61,  // 180: api.v1.EngineService.GetSignal:output_type -> api.v1.GetSignalResponse
-	63,  // 181: api.v1.EngineService.LookupSignal:output_type -> api.v1.LookupSignalResponse
-	65,  // 182: api.v1.EngineService.ListSignals:output_type -> api.v1.ListSignalsResponse
-	68,  // 183: api.v1.EngineService.GetTimer:output_type -> api.v1.GetTimerResponse
-	70,  // 184: api.v1.EngineService.ListTimers:output_type -> api.v1.ListTimersResponse
-	72,  // 185: api.v1.EngineService.ListDueTimers:output_type -> api.v1.ListDueTimersResponse
-	75,  // 186: api.v1.EngineService.GetJob:output_type -> api.v1.GetJobResponse
-	77,  // 187: api.v1.EngineService.ListJobsByRun:output_type -> api.v1.ListJobsByRunResponse
-	79,  // 188: api.v1.EngineService.ListJobsByBatch:output_type -> api.v1.ListJobsByBatchResponse
-	82,  // 189: api.v1.EngineService.GetBatch:output_type -> api.v1.GetBatchResponse
-	85,  // 190: api.v1.EngineService.GetSession:output_type -> api.v1.GetSessionResponse
-	87,  // 191: api.v1.EngineService.ListSessions:output_type -> api.v1.ListSessionsResponse
-	90,  // 192: api.v1.EngineService.GetMessage:output_type -> api.v1.GetMessageResponse
-	92,  // 193: api.v1.EngineService.ListMessagesByCorrelation:output_type -> api.v1.ListMessagesByCorrelationResponse
-	94,  // 194: api.v1.EngineService.ListRuns:output_type -> api.v1.ListRunsResponse
-	99,  // 195: api.v1.EngineService.GetRunStats:output_type -> api.v1.GetRunStatsResponse
-	97,  // 196: api.v1.EngineService.ListEvents:output_type -> api.v1.ListEventsResponse
-	28,  // 197: api.v1.EngineService.GetStatus:output_type -> api.v1.GetStatusResponse
-	30,  // 198: api.v1.ReplicationService.Store:output_type -> api.v1.StoreResponse
-	32,  // 199: api.v1.ReplicationService.GetRecords:output_type -> api.v1.GetRecordsResponse
-	34,  // 200: api.v1.ReplicationService.Seal:output_type -> api.v1.SealResponse
-	36,  // 201: api.v1.ReplicationService.Heartbeat:output_type -> api.v1.HeartbeatResponse
-	39,  // 202: api.v1.ReplicationService.RequestVote:output_type -> api.v1.VoteResponse
-	41,  // 203: api.v1.ReplicationService.AnnounceLeader:output_type -> api.v1.AnnounceLeaderResponse
-	43,  // 204: api.v1.ReplicationService.ForwardAppend:output_type -> api.v1.ForwardAppendResponse
-	43,  // 205: api.v1.ReplicationService.ForwardAppendV2:output_type -> api.v1.ForwardAppendResponse
-	45,  // 206: api.v1.ReplicationService.AddMember:output_type -> api.v1.AddMemberResponse
-	47,  // 207: api.v1.ReplicationService.RemoveMember:output_type -> api.v1.RemoveMemberResponse
-	49,  // 208: api.v1.ReplicationService.TransferLeadership:output_type -> api.v1.TransferLeadershipResponse
-	157, // [157:209] is the sub-list for method output_type
-	105, // [105:157] is the sub-list for method input_type
-	105, // [105:105] is the sub-list for extension type_name
-	105, // [105:105] is the sub-list for extension extendee
-	0,   // [0:105] is the sub-list for field type_name
+	139, // 99: api.v1.PollJobResponse.revoked_runs:type_name -> api.v1.RevokedRun
+	152, // 100: api.v1.JobAssignment.component_type:type_name -> api.v1.ComponentType
+	145, // 101: api.v1.JobAssignment.metadata:type_name -> api.v1.JobAssignment.MetadataEntry
+	153, // 102: api.v1.RenewJobLeaseRequest.mode:type_name -> api.v1.WorkerMode
+	9,   // 103: api.v1.RenewJobLeaseResponse.outcome:type_name -> api.v1.LeaseRenewalOutcome
+	146, // 104: api.v1.CompleteJobRequest.metadata:type_name -> api.v1.CompleteJobRequest.MetadataEntry
+	10,  // 105: api.v1.CompleteJobRequest.lifecycle_records:type_name -> api.v1.Record
+	11,  // 106: api.v1.EngineService.Append:input_type -> api.v1.AppendRequest
+	13,  // 107: api.v1.EngineService.AppendBatch:input_type -> api.v1.AppendBatchRequest
+	101, // 108: api.v1.EngineService.Checkpoint:input_type -> api.v1.CheckpointRequest
+	111, // 109: api.v1.EngineService.BeginActivation:input_type -> api.v1.BeginActivationRequest
+	116, // 110: api.v1.EngineService.CompleteActivation:input_type -> api.v1.CompleteActivationRequest
+	118, // 111: api.v1.EngineService.FailActivation:input_type -> api.v1.FailActivationRequest
+	120, // 112: api.v1.EngineService.SuspendActivation:input_type -> api.v1.SuspendActivationRequest
+	122, // 113: api.v1.EngineService.EventStream:input_type -> api.v1.EventStreamMessage
+	124, // 114: api.v1.EngineService.PollJobs:input_type -> api.v1.PollJobsRequest
+	127, // 115: api.v1.EngineService.RegisterWorkerSession:input_type -> api.v1.RegisterWorkerSessionRequest
+	129, // 116: api.v1.EngineService.PollJob:input_type -> api.v1.PollJobRequest
+	133, // 117: api.v1.EngineService.RenewJobLease:input_type -> api.v1.RenewJobLeaseRequest
+	135, // 118: api.v1.EngineService.ReportWorkerCapacity:input_type -> api.v1.ReportWorkerCapacityRequest
+	137, // 119: api.v1.EngineService.CompleteJob:input_type -> api.v1.CompleteJobRequest
+	15,  // 120: api.v1.EngineService.ReadByRunID:input_type -> api.v1.ReadByRunIDRequest
+	17,  // 121: api.v1.EngineService.FindByStepKey:input_type -> api.v1.FindByStepKeyRequest
+	19,  // 122: api.v1.EngineService.GetRun:input_type -> api.v1.GetRunRequest
+	21,  // 123: api.v1.EngineService.ListRoutingWorkers:input_type -> api.v1.ListRoutingWorkersRequest
+	25,  // 124: api.v1.EngineService.Tail:input_type -> api.v1.TailRequest
+	50,  // 125: api.v1.EngineService.GetEntityState:input_type -> api.v1.GetEntityStateRequest
+	52,  // 126: api.v1.EngineService.PutEntityState:input_type -> api.v1.PutEntityStateRequest
+	55,  // 127: api.v1.EngineService.GetApproval:input_type -> api.v1.GetApprovalRequest
+	57,  // 128: api.v1.EngineService.ListApprovals:input_type -> api.v1.EngineListApprovalsRequest
+	60,  // 129: api.v1.EngineService.GetSignal:input_type -> api.v1.GetSignalRequest
+	62,  // 130: api.v1.EngineService.LookupSignal:input_type -> api.v1.LookupSignalRequest
+	64,  // 131: api.v1.EngineService.ListSignals:input_type -> api.v1.ListSignalsRequest
+	67,  // 132: api.v1.EngineService.GetTimer:input_type -> api.v1.GetTimerRequest
+	69,  // 133: api.v1.EngineService.ListTimers:input_type -> api.v1.ListTimersRequest
+	71,  // 134: api.v1.EngineService.ListDueTimers:input_type -> api.v1.ListDueTimersRequest
+	74,  // 135: api.v1.EngineService.GetJob:input_type -> api.v1.GetJobRequest
+	76,  // 136: api.v1.EngineService.ListJobsByRun:input_type -> api.v1.ListJobsByRunRequest
+	78,  // 137: api.v1.EngineService.ListJobsByBatch:input_type -> api.v1.ListJobsByBatchRequest
+	81,  // 138: api.v1.EngineService.GetBatch:input_type -> api.v1.GetBatchRequest
+	84,  // 139: api.v1.EngineService.GetSession:input_type -> api.v1.GetSessionRequest
+	86,  // 140: api.v1.EngineService.ListSessions:input_type -> api.v1.ListSessionsRequest
+	89,  // 141: api.v1.EngineService.GetMessage:input_type -> api.v1.GetMessageRequest
+	91,  // 142: api.v1.EngineService.ListMessagesByCorrelation:input_type -> api.v1.ListMessagesByCorrelationRequest
+	93,  // 143: api.v1.EngineService.ListRuns:input_type -> api.v1.ListRunsRequest
+	98,  // 144: api.v1.EngineService.GetRunStats:input_type -> api.v1.GetRunStatsRequest
+	95,  // 145: api.v1.EngineService.ListEvents:input_type -> api.v1.ListEventsRequest
+	27,  // 146: api.v1.EngineService.GetStatus:input_type -> api.v1.GetStatusRequest
+	29,  // 147: api.v1.ReplicationService.Store:input_type -> api.v1.StoreRequest
+	31,  // 148: api.v1.ReplicationService.GetRecords:input_type -> api.v1.GetRecordsRequest
+	33,  // 149: api.v1.ReplicationService.Seal:input_type -> api.v1.SealRequest
+	35,  // 150: api.v1.ReplicationService.Heartbeat:input_type -> api.v1.HeartbeatRequest
+	38,  // 151: api.v1.ReplicationService.RequestVote:input_type -> api.v1.VoteRequest
+	40,  // 152: api.v1.ReplicationService.AnnounceLeader:input_type -> api.v1.AnnounceLeaderRequest
+	42,  // 153: api.v1.ReplicationService.ForwardAppend:input_type -> api.v1.ForwardAppendRequest
+	42,  // 154: api.v1.ReplicationService.ForwardAppendV2:input_type -> api.v1.ForwardAppendRequest
+	44,  // 155: api.v1.ReplicationService.AddMember:input_type -> api.v1.AddMemberRequest
+	46,  // 156: api.v1.ReplicationService.RemoveMember:input_type -> api.v1.RemoveMemberRequest
+	48,  // 157: api.v1.ReplicationService.TransferLeadership:input_type -> api.v1.TransferLeadershipRequest
+	12,  // 158: api.v1.EngineService.Append:output_type -> api.v1.AppendResponse
+	14,  // 159: api.v1.EngineService.AppendBatch:output_type -> api.v1.AppendBatchResponse
+	102, // 160: api.v1.EngineService.Checkpoint:output_type -> api.v1.CheckpointResponse
+	115, // 161: api.v1.EngineService.BeginActivation:output_type -> api.v1.BeginActivationResponse
+	117, // 162: api.v1.EngineService.CompleteActivation:output_type -> api.v1.CompleteActivationResponse
+	119, // 163: api.v1.EngineService.FailActivation:output_type -> api.v1.FailActivationResponse
+	121, // 164: api.v1.EngineService.SuspendActivation:output_type -> api.v1.SuspendActivationResponse
+	123, // 165: api.v1.EngineService.EventStream:output_type -> api.v1.EventStreamAck
+	125, // 166: api.v1.EngineService.PollJobs:output_type -> api.v1.PollJobsResponse
+	128, // 167: api.v1.EngineService.RegisterWorkerSession:output_type -> api.v1.RegisterWorkerSessionResponse
+	131, // 168: api.v1.EngineService.PollJob:output_type -> api.v1.PollJobResponse
+	134, // 169: api.v1.EngineService.RenewJobLease:output_type -> api.v1.RenewJobLeaseResponse
+	136, // 170: api.v1.EngineService.ReportWorkerCapacity:output_type -> api.v1.ReportWorkerCapacityResponse
+	138, // 171: api.v1.EngineService.CompleteJob:output_type -> api.v1.CompleteJobResponse
+	16,  // 172: api.v1.EngineService.ReadByRunID:output_type -> api.v1.ReadByRunIDResponse
+	18,  // 173: api.v1.EngineService.FindByStepKey:output_type -> api.v1.FindByStepKeyResponse
+	20,  // 174: api.v1.EngineService.GetRun:output_type -> api.v1.GetRunResponse
+	22,  // 175: api.v1.EngineService.ListRoutingWorkers:output_type -> api.v1.ListRoutingWorkersResponse
+	26,  // 176: api.v1.EngineService.Tail:output_type -> api.v1.TailResponse
+	51,  // 177: api.v1.EngineService.GetEntityState:output_type -> api.v1.GetEntityStateResponse
+	53,  // 178: api.v1.EngineService.PutEntityState:output_type -> api.v1.PutEntityStateResponse
+	56,  // 179: api.v1.EngineService.GetApproval:output_type -> api.v1.GetApprovalResponse
+	58,  // 180: api.v1.EngineService.ListApprovals:output_type -> api.v1.EngineListApprovalsResponse
+	61,  // 181: api.v1.EngineService.GetSignal:output_type -> api.v1.GetSignalResponse
+	63,  // 182: api.v1.EngineService.LookupSignal:output_type -> api.v1.LookupSignalResponse
+	65,  // 183: api.v1.EngineService.ListSignals:output_type -> api.v1.ListSignalsResponse
+	68,  // 184: api.v1.EngineService.GetTimer:output_type -> api.v1.GetTimerResponse
+	70,  // 185: api.v1.EngineService.ListTimers:output_type -> api.v1.ListTimersResponse
+	72,  // 186: api.v1.EngineService.ListDueTimers:output_type -> api.v1.ListDueTimersResponse
+	75,  // 187: api.v1.EngineService.GetJob:output_type -> api.v1.GetJobResponse
+	77,  // 188: api.v1.EngineService.ListJobsByRun:output_type -> api.v1.ListJobsByRunResponse
+	79,  // 189: api.v1.EngineService.ListJobsByBatch:output_type -> api.v1.ListJobsByBatchResponse
+	82,  // 190: api.v1.EngineService.GetBatch:output_type -> api.v1.GetBatchResponse
+	85,  // 191: api.v1.EngineService.GetSession:output_type -> api.v1.GetSessionResponse
+	87,  // 192: api.v1.EngineService.ListSessions:output_type -> api.v1.ListSessionsResponse
+	90,  // 193: api.v1.EngineService.GetMessage:output_type -> api.v1.GetMessageResponse
+	92,  // 194: api.v1.EngineService.ListMessagesByCorrelation:output_type -> api.v1.ListMessagesByCorrelationResponse
+	94,  // 195: api.v1.EngineService.ListRuns:output_type -> api.v1.ListRunsResponse
+	99,  // 196: api.v1.EngineService.GetRunStats:output_type -> api.v1.GetRunStatsResponse
+	97,  // 197: api.v1.EngineService.ListEvents:output_type -> api.v1.ListEventsResponse
+	28,  // 198: api.v1.EngineService.GetStatus:output_type -> api.v1.GetStatusResponse
+	30,  // 199: api.v1.ReplicationService.Store:output_type -> api.v1.StoreResponse
+	32,  // 200: api.v1.ReplicationService.GetRecords:output_type -> api.v1.GetRecordsResponse
+	34,  // 201: api.v1.ReplicationService.Seal:output_type -> api.v1.SealResponse
+	36,  // 202: api.v1.ReplicationService.Heartbeat:output_type -> api.v1.HeartbeatResponse
+	39,  // 203: api.v1.ReplicationService.RequestVote:output_type -> api.v1.VoteResponse
+	41,  // 204: api.v1.ReplicationService.AnnounceLeader:output_type -> api.v1.AnnounceLeaderResponse
+	43,  // 205: api.v1.ReplicationService.ForwardAppend:output_type -> api.v1.ForwardAppendResponse
+	43,  // 206: api.v1.ReplicationService.ForwardAppendV2:output_type -> api.v1.ForwardAppendResponse
+	45,  // 207: api.v1.ReplicationService.AddMember:output_type -> api.v1.AddMemberResponse
+	47,  // 208: api.v1.ReplicationService.RemoveMember:output_type -> api.v1.RemoveMemberResponse
+	49,  // 209: api.v1.ReplicationService.TransferLeadership:output_type -> api.v1.TransferLeadershipResponse
+	158, // [158:210] is the sub-list for method output_type
+	106, // [106:158] is the sub-list for method input_type
+	106, // [106:106] is the sub-list for extension type_name
+	106, // [106:106] is the sub-list for extension extendee
+	0,   // [0:106] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_engine_proto_init() }
@@ -12267,7 +12336,7 @@ func file_api_v1_engine_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1_engine_proto_rawDesc), len(file_api_v1_engine_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   136,
+			NumMessages:   137,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
