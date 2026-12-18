@@ -3,6 +3,7 @@ package agnt5
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +16,46 @@ func runDelegatedChild(
 	target *Agent,
 	input AgentInput,
 	joinPolicy ChildJoinPolicy,
+) (AgentResult, error) {
+	return runChildAgent(ctx, target, input, joinPolicy, false)
+}
+
+const childFailedCode = "CHILD_FAILED"
+
+// recordedChildFailure returns the error a child agent ended with on an
+// earlier attempt, or nil when the record isn't the child's own failure.
+func recordedChildFailure(begin *pb.BeginActivationResponse, targetName string) error {
+	receipt := begin.GetUnknownOutcome()
+	if receipt.GetErrorCode() == toolCannotPauseCode {
+		return delegatedAgentCannotPause(targetName)
+	}
+	if receipt.GetErrorCode() != childFailedCode {
+		return nil
+	}
+	payload, err := inlineActivationBytes(receipt.GetErrorData())
+	if err != nil {
+		return nil
+	}
+	var recorded struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(payload, &recorded) != nil || recorded.Message == "" {
+		return nil
+	}
+	return errors.New(recorded.Message)
+}
+
+// runChildAgent runs target as one durable child of the current run.
+// failureIsResult is for a caller that handles the child's error and carries
+// on, as an agent does when it hands the error to its model. The failure is
+// then final: a resumed run gets the same error instead of running the child
+// again, and a required child that failed doesn't hold the run open.
+func runChildAgent(
+	ctx *Context,
+	target *Agent,
+	input AgentInput,
+	joinPolicy ChildJoinPolicy,
+	failureIsResult bool,
 ) (AgentResult, error) {
 	if ctx.Metadata(durableActivationV1Capability) != "true" {
 		return target.Run(ctx, input)
@@ -133,6 +174,11 @@ func runDelegatedChild(
 		return replayed, nil
 	}
 	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+		if failureIsResult {
+			if recorded := recordedChildFailure(begin, target.Name); recorded != nil {
+				return AgentResult{}, recorded
+			}
+		}
 		return AgentResult{}, activationBeginDecisionError(begin, "child")
 	}
 	if begin.GetAttempt() == 0 || len(begin.GetFenceToken()) == 0 {
@@ -158,6 +204,10 @@ func runDelegatedChild(
 	startedAt := time.Now()
 	result, childErr := target.Run(childCtx, input)
 	if childErr != nil {
+		errorCode := childFailedCode
+		if failureIsResult && errors.Is(childErr, ErrToolCannotPause) {
+			errorCode = toolCannotPauseCode
+		}
 		errorData, _ := json.Marshal(map[string]string{
 			"message": childErr.Error(),
 			"type":    fmt.Sprintf("%T", childErr),
@@ -168,9 +218,9 @@ func runDelegatedChild(
 			ActivationId:             begin.GetActivationId(),
 			Attempt:                  begin.GetAttempt(),
 			FenceToken:               cloneBytes(begin.GetFenceToken()),
-			ErrorCode:                "CHILD_FAILED",
+			ErrorCode:                errorCode,
 			ErrorData:                inlineActivationPayload(errorData),
-			Retryable:                true,
+			Retryable:                !failureIsResult,
 			ExternalOutcomeCertainty: pb.ActivationExternalOutcomeCertainty_ACTIVATION_EXTERNAL_OUTCOME_CERTAINTY_UNKNOWN,
 			LatencyMs:                time.Since(startedAt).Milliseconds(),
 		})

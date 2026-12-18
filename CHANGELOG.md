@@ -10,6 +10,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 
 - `AskUserTool()` and `RequestApprovalTool()` give an agent a tool that pauses the run for a person, as in the Python and TypeScript SDKs. The model gets the user's text, or `"approve"` or `"reject"`, as the tool's result. Run the agent from a workflow handler, between steps.
+- `(*Agent).AsTool()` lets an agent consult another agent and carry on, as in the Python and TypeScript SDKs: `WithAgentTools(specialist.AsTool())`. The tool is named `ask_<agent>`, as in Python, and takes a required `message`. The specialist is recorded as a child agent in the caller's run, so a resumed run replays its response instead of running it again. Its description is the specialist's instructions; `WithToolDescription` sets another.
 
 ### Fixed
 
