@@ -399,7 +399,7 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 
 	parentActivationID := parentActivationID(ctx)
 	expectedActivationID := activationID(ctx.projectID, ctx.RunID(), parentActivationID, pb.ActivationKind_ACTIVATION_KIND_STEP, plan.stableKey)
-	begin, err := ctx.activationWriter.BeginActivation(ctx, &pb.BeginActivationRequest{
+	beginRequest := &pb.BeginActivationRequest{
 		ProjectId:                  ctx.projectID,
 		RunId:                      ctx.RunID(),
 		ParentActivationId:         parentActivationID,
@@ -418,7 +418,28 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 			"step_key":  stepKey,
 			"input":     plan.input,
 		}),
-	})
+	}
+	if recorder := ctx.stepWriteRecorder(); recorder != nil {
+		return runWrittenStep(ctx, name, stepKey, policy, fn, beginRequest, expectedActivationID, recorder)
+	}
+	return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, expectedActivationID, nil)
+}
+
+// stepBodyResult is what one run of a step's body produced.
+type stepBodyResult[T any] struct {
+	out       T
+	err       error
+	startedAt time.Time
+}
+
+// beginAndRunStep records a step with the classic calls: BeginActivation,
+// then the body, then CompleteActivation or FailActivation. A body that
+// already ran, before a step write turned out not to apply, is passed in ran
+// and is recorded under the attempt the runtime admits instead of running
+// again.
+func beginAndRunStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, fn func(context.Context, string) (T, error), beginRequest *pb.BeginActivationRequest, expectedActivationID string, ran *stepBodyResult[T]) (T, error) {
+	var zero T
+	begin, err := ctx.activationWriter.BeginActivation(ctx, beginRequest)
 	if err != nil {
 		return zero, err
 	}
@@ -429,8 +450,24 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 			return zero, err
 		}
 	}
+	if cached, done, err := admitStepDecision[T](ctx, name, stepKey, begin, expectedActivationID); done {
+		return cached, err
+	}
+	var result stepBodyResult[T]
+	if ran != nil {
+		result = *ran
+	} else {
+		result = runStepBody(ctx, policy, fn, begin.GetActivationId(), begin.GetAttempt())
+	}
+	return settleStep(ctx, name, stepKey, policy, begin, result)
+}
+
+// admitStepDecision handles a begin decision. done is false only for EXECUTE,
+// when the step runs under the returned fence.
+func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.BeginActivationResponse, expectedActivationID string) (T, bool, error) {
+	var zero T
 	if begin.GetActivationId() != expectedActivationID {
-		return zero, newActivationError(
+		return zero, true, newActivationError(
 			ActivationErrorUnknownOutcome,
 			fmt.Sprintf("runtime returned activation ID %q, want %q", begin.GetActivationId(), expectedActivationID),
 			begin.GetActivationId(),
@@ -443,51 +480,55 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY:
 		payload, payloadErr := inlineActivationBytes(begin.GetReplayResult())
 		if payloadErr != nil {
-			return zero, payloadErr
+			return zero, true, payloadErr
 		}
 		var cached T
 		if err := json.Unmarshal(payload, &cached); err != nil {
-			return zero, fmt.Errorf("agnt5: decode replayed activation step %q: %w", name, err)
+			return zero, true, fmt.Errorf("agnt5: decode replayed activation step %q: %w", name, err)
 		}
 		// A replayed begin appends nothing to the journal; the accepted
 		// record already carries the step boundary.
 		ctx.recordCompletedStep(stepKey, payload, true)
-		return cached, nil
+		return cached, true, nil
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT:
 		message := "activation is already executing"
 		if wait := begin.GetWait(); wait != nil {
 			message = fmt.Sprintf("activation is already executing in attempt %d", wait.GetAttempt())
 		}
-		return zero, newActivationError(ActivationErrorContended, message, begin.GetActivationId(), begin.GetAttempt(), nil)
+		return zero, true, newActivationError(ActivationErrorContended, message, begin.GetActivationId(), begin.GetAttempt(), nil)
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT:
 		message := "stable step key was reused with different input or definition"
 		if conflict := begin.GetConflict(); conflict != nil && conflict.GetMessage() != "" {
 			message = conflict.GetMessage()
 		}
-		return zero, newActivationError(ActivationErrorNondeterministicReplay, message, begin.GetActivationId(), begin.GetAttempt(), nil)
+		return zero, true, newActivationError(ActivationErrorNondeterministicReplay, message, begin.GetActivationId(), begin.GetAttempt(), nil)
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED:
-		return zero, newActivationError(ActivationErrorCancelled, "activation was cancelled", begin.GetActivationId(), begin.GetAttempt(), nil)
+		return zero, true, newActivationError(ActivationErrorCancelled, "activation was cancelled", begin.GetActivationId(), begin.GetAttempt(), nil)
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME:
 		message := "activation has an unknown external outcome"
 		if unknown := begin.GetUnknownOutcome(); unknown != nil && unknown.GetErrorCode() != "" {
 			message += ": " + unknown.GetErrorCode()
 		}
-		return zero, newActivationError(ActivationErrorUnknownOutcome, message, begin.GetActivationId(), begin.GetAttempt(), nil)
+		return zero, true, newActivationError(ActivationErrorUnknownOutcome, message, begin.GetActivationId(), begin.GetAttempt(), nil)
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE:
 		if begin.GetAttempt() == 0 || len(begin.GetFenceToken()) == 0 {
-			return zero, newActivationError(ActivationErrorUnknownOutcome, "EXECUTE receipt is missing fenced authority", begin.GetActivationId(), begin.GetAttempt(), nil)
+			return zero, true, newActivationError(ActivationErrorUnknownOutcome, "EXECUTE receipt is missing fenced authority", begin.GetActivationId(), begin.GetAttempt(), nil)
 		}
+		return zero, false, nil
 	default:
-		return zero, newActivationError(ActivationErrorUnknownOutcome, "runtime returned an unspecified activation decision", begin.GetActivationId(), begin.GetAttempt(), nil)
+		return zero, true, newActivationError(ActivationErrorUnknownOutcome, "runtime returned an unspecified activation decision", begin.GetActivationId(), begin.GetAttempt(), nil)
 	}
+}
 
+// runStepBody runs the step's body once, as the given attempt.
+func runStepBody[T any](ctx *Context, policy *StepConfig, fn func(context.Context, string) (T, error), activationID string, attempt uint32) stepBodyResult[T] {
 	// The activation record is the step boundary: its ID is the correlation
 	// ID nested events parent to, and the runtime journals started/completed/
 	// failed from the activation RPCs themselves.
 	execution := ActivationExecution{
-		ActivationID:   begin.GetActivationId(),
-		Attempt:        begin.GetAttempt(),
-		IdempotencyKey: "agnt5:" + begin.GetActivationId(),
+		ActivationID:   activationID,
+		Attempt:        attempt,
+		IdempotencyKey: "agnt5:" + activationID,
 	}
 	startedAt := time.Now()
 	out, userErr := func() (result T, err error) {
@@ -495,44 +536,77 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 		defer func() { timer.finish(ctx, err) }()
 		scope := ctx.withActivationExecution(execution)
 		if policy != nil {
-			attempt := int(begin.GetAttempt()) - 1
+			attempt := int(attempt) - 1
 			scope.stepAttempt = &attempt
 		}
-		result, err = fn(scope, begin.GetActivationId())
+		result, err = fn(scope, activationID)
 		if err == nil {
 			timer.outcome = "success"
 		}
 		return result, err
 	}()
+	return stepBodyResult[T]{out: out, err: userErr, startedAt: startedAt}
+}
+
+// bodyErrorEndsStep reports a body error that ends the step without
+// recording it: a nested activation error, a durable sleep or a pause for
+// user input, which the enclosing activation handles.
+func bodyErrorEndsStep(policy *StepConfig, err error) bool {
+	if policy == nil {
+		return false
+	}
+	var activationErr *ActivationError
+	var suspension *durableSleepSuspensionError
+	return errors.As(err, &activationErr) || errors.As(err, &suspension) || IsWaitingForUserInput(err)
+}
+
+// stepRetryable reports whether a failed attempt should be retried. An error
+// that says it fails the same way every time is not retried, so a refused
+// file doesn't spend the step's attempts.
+func stepRetryable(policy *StepConfig, attempt uint32, err error) bool {
+	return policy != nil && int(attempt) < policy.MaxAttempts && !permanentError(err)
+}
+
+func stepFailureRequest(err error, retryable bool, startedAt time.Time) *pb.FailActivationRequest {
+	errorData, _ := json.Marshal(map[string]string{"message": err.Error(), "type": fmt.Sprintf("%T", err)})
+	return &pb.FailActivationRequest{
+		ErrorCode:                "STEP_FAILED",
+		ErrorData:                inlineActivationPayload(errorData),
+		Retryable:                retryable,
+		ExternalOutcomeCertainty: pb.ActivationExternalOutcomeCertainty_ACTIVATION_EXTERNAL_OUTCOME_CERTAINTY_UNKNOWN,
+		LatencyMs:                time.Since(startedAt).Milliseconds(),
+	}
+}
+
+func stepCompletionRequest(payload []byte, startedAt time.Time) *pb.CompleteActivationRequest {
+	outputDigest := sha256.Sum256(payload)
+	return &pb.CompleteActivationRequest{
+		Output:       inlineActivationPayload(payload),
+		OutputDigest: outputDigest[:],
+		Usage:        &pb.ActivationUsage{LatencyMs: time.Since(startedAt).Milliseconds()},
+	}
+}
+
+// settleStep records the body's outcome under an admitted begin.
+func settleStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, begin *pb.BeginActivationResponse, result stepBodyResult[T]) (T, error) {
+	var zero T
 	if policy != nil {
 		if err := ctx.Err(); err != nil {
 			return zero, err
 		}
 	}
-	if userErr != nil {
-		if policy != nil {
-			var activationErr *ActivationError
-			var suspension *durableSleepSuspensionError
-			if errors.As(userErr, &activationErr) || errors.As(userErr, &suspension) || IsWaitingForUserInput(userErr) {
-				return zero, userErr
-			}
+	if userErr := result.err; userErr != nil {
+		if bodyErrorEndsStep(policy, userErr) {
+			return zero, userErr
 		}
-		// An error that says it fails the same way every time is not
-		// retried, so a refused file doesn't spend the step's attempts.
-		retryable := policy != nil && int(begin.GetAttempt()) < policy.MaxAttempts && !permanentError(userErr)
-		errorData, _ := json.Marshal(map[string]string{"message": userErr.Error(), "type": fmt.Sprintf("%T", userErr)})
-		failed, failErr := ctx.activationWriter.FailActivation(ctx, &pb.FailActivationRequest{
-			ProjectId:                ctx.projectID,
-			RunId:                    ctx.RunID(),
-			ActivationId:             begin.GetActivationId(),
-			Attempt:                  begin.GetAttempt(),
-			FenceToken:               cloneBytes(begin.GetFenceToken()),
-			ErrorCode:                "STEP_FAILED",
-			ErrorData:                inlineActivationPayload(errorData),
-			Retryable:                retryable,
-			ExternalOutcomeCertainty: pb.ActivationExternalOutcomeCertainty_ACTIVATION_EXTERNAL_OUTCOME_CERTAINTY_UNKNOWN,
-			LatencyMs:                time.Since(startedAt).Milliseconds(),
-		})
+		retryable := stepRetryable(policy, begin.GetAttempt(), userErr)
+		request := stepFailureRequest(userErr, retryable, result.startedAt)
+		request.ProjectId = ctx.projectID
+		request.RunId = ctx.RunID()
+		request.ActivationId = begin.GetActivationId()
+		request.Attempt = begin.GetAttempt()
+		request.FenceToken = cloneBytes(begin.GetFenceToken())
+		failed, failErr := ctx.activationWriter.FailActivation(ctx, request)
 		if failErr != nil {
 			return zero, fmt.Errorf("agnt5: record failure for step %q: %w (user error: %v)", name, failErr, userErr)
 		}
@@ -545,21 +619,17 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 		return zero, userErr
 	}
 
-	payload, marshalErr := json.Marshal(out)
+	payload, marshalErr := json.Marshal(result.out)
 	if marshalErr != nil {
 		return zero, fmt.Errorf("agnt5: encode step %q output: %w", name, marshalErr)
 	}
-	outputDigest := sha256.Sum256(payload)
-	completed, err := ctx.activationWriter.CompleteActivation(ctx, &pb.CompleteActivationRequest{
-		ProjectId:    ctx.projectID,
-		RunId:        ctx.RunID(),
-		ActivationId: begin.GetActivationId(),
-		Attempt:      begin.GetAttempt(),
-		FenceToken:   cloneBytes(begin.GetFenceToken()),
-		Output:       inlineActivationPayload(payload),
-		OutputDigest: outputDigest[:],
-		Usage:        &pb.ActivationUsage{LatencyMs: time.Since(startedAt).Milliseconds()},
-	})
+	request := stepCompletionRequest(payload, result.startedAt)
+	request.ProjectId = ctx.projectID
+	request.RunId = ctx.RunID()
+	request.ActivationId = begin.GetActivationId()
+	request.Attempt = begin.GetAttempt()
+	request.FenceToken = cloneBytes(begin.GetFenceToken())
+	completed, err := ctx.activationWriter.CompleteActivation(ctx, request)
 	if err != nil {
 		return zero, err
 	}
@@ -572,5 +642,123 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 		return zero, newActivationError(ActivationErrorUnknownOutcome, "runtime returned an invalid completion receipt", begin.GetActivationId(), begin.GetAttempt(), nil)
 	}
 	ctx.recordCompletedStep(stepKey, payload, true)
-	return out, nil
+	return result.out, nil
+}
+
+// runWrittenStep records a step with one write after its body runs. The run
+// was assigned with nothing recorded and this worker is its only writer, so a
+// step it has not written has no recorded state and needs no begin. The
+// runtime still decides the write against the journal: whenever the step does
+// have a recorded state, it writes nothing and answers what a begin would
+// have, and the step continues on the classic calls.
+func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, fn func(context.Context, string) (T, error), beginRequest *pb.BeginActivationRequest, activationID string, recorder stepWriteRecorder) (T, error) {
+	var zero T
+	attempt := ctx.shared.nextWriteAttempt(activationID)
+	target := activationWriteTarget{
+		ProjectID:       beginRequest.GetProjectId(),
+		RunID:           beginRequest.GetRunId(),
+		WorkerSessionID: beginRequest.GetWorkerSessionId(),
+		RunAuthority:    cloneBytes(beginRequest.GetRunAuthority()),
+		LeaseAuthority:  cloneBytes(beginRequest.GetLeaseAuthority()),
+	}
+	// The step counts as running, as an admitted begin would make it, so a
+	// durable wait elsewhere in the run keeps the lease until it settles.
+	ctx.shared.activity.beginStarted()
+	ctx.shared.activity.beginFinished(activationID, true)
+	defer ctx.shared.activity.settled(activationID)
+
+	startedAt := time.Now()
+	// A step still running after lateStartedAfter has its start recorded on
+	// its own, so it shows as running. Its outcome is written after that
+	// write has been answered, keeping the run's writes in order.
+	stopLate := make(chan struct{})
+	lateDone := make(chan struct{})
+	go func() {
+		defer close(lateDone)
+		timer := time.NewTimer(lateStartedAfter)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			_, _ = recordStepWrite(ctx, recorder, target, &pb.ActivationWrite{
+				Begin:       beginRequest,
+				Attempt:     attempt,
+				StartedAtMs: startedAt.UnixMilli(),
+			})
+		case <-stopLate:
+		case <-ctx.Done():
+		}
+	}()
+	result := runStepBody(ctx, policy, fn, activationID, attempt)
+	result.startedAt = startedAt
+	close(stopLate)
+	<-lateDone
+	if policy != nil {
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+	}
+
+	write := &pb.ActivationWrite{
+		Begin:       beginRequest,
+		Attempt:     attempt,
+		StartedAtMs: startedAt.UnixMilli(),
+	}
+	var payload []byte
+	retryable := false
+	if result.err != nil {
+		if bodyErrorEndsStep(policy, result.err) {
+			return zero, result.err
+		}
+		retryable = stepRetryable(policy, attempt, result.err)
+		write.Outcome = &pb.ActivationWrite_Failed{Failed: stepFailureRequest(result.err, retryable, startedAt)}
+	} else {
+		var marshalErr error
+		payload, marshalErr = json.Marshal(result.out)
+		if marshalErr != nil {
+			return zero, fmt.Errorf("agnt5: encode step %q output: %w", name, marshalErr)
+		}
+		write.Outcome = &pb.ActivationWrite_Completed{Completed: stepCompletionRequest(payload, startedAt)}
+	}
+
+	written, err := recordStepWrite(ctx, recorder, target, write)
+	if errors.Is(err, errActivationWritesUnsupported) {
+		ctx.shared.stopActivationWrites()
+		return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, activationID, &result)
+	}
+	if err != nil {
+		if result.err != nil {
+			return zero, fmt.Errorf("agnt5: record failure for step %q: %w (user error: %v)", name, err, result.err)
+		}
+		return zero, err
+	}
+	switch written.GetOutcome() {
+	case pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN,
+		pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REPLAYED:
+		if (written.GetActivationId() != "" && written.GetActivationId() != activationID) || written.GetAttempt() != attempt {
+			return zero, newActivationError(ActivationErrorUnknownOutcome, "runtime returned an invalid step write receipt", written.GetActivationId(), written.GetAttempt(), result.err)
+		}
+		if result.err != nil {
+			if retryable && written.GetStatus() == pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY {
+				ctx.shared.recordWriteRetry(activationID, attempt)
+				return zero, &stepRetryReady{cause: result.err, attempt: attempt}
+			}
+			return zero, result.err
+		}
+		ctx.recordCompletedStep(stepKey, payload, true)
+		return result.out, nil
+	case pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_DECIDED:
+		// The step has a recorded state this worker didn't know about, so it
+		// no longer knows what the run has recorded.
+		ctx.shared.stopActivationWrites()
+		decision := written.GetDecision()
+		if decision.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+			return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, activationID, &result)
+		}
+		cached, _, err := admitStepDecision[T](ctx, name, stepKey, decision, activationID)
+		return cached, err
+	case pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REFUSED:
+		return zero, activationWriteRefusal(written)
+	default:
+		return zero, newActivationError(ActivationErrorUnknownOutcome, "runtime returned an unspecified step write outcome", activationID, attempt, result.err)
+	}
 }

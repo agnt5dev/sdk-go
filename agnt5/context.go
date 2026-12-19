@@ -67,6 +67,7 @@ type contextShared struct {
 	runtimeRecorded map[string]bool
 
 	activity *activationActivity
+	writes   activationWriteState
 
 	// registry is the worker's component registry, so a workflow can read the
 	// retry policy a function was registered with. Nil outside a worker.

@@ -242,6 +242,26 @@ func (f *foldingActivationWriter) FailActivation(ctx context.Context, req *pb.Fa
 	return response, err
 }
 
+// WriteActivation flushes the run's held lifecycle events first, as every
+// other durable write for the run does.
+func (f *foldingActivationWriter) WriteActivation(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
+	recorder, ok := f.activations.(stepWriteRecorder)
+	if !ok {
+		return nil, errActivationWritesUnsupported
+	}
+	var result *pb.ActivationWriteResult
+	err := f.withLifecycleFlush(ctx, func() (err error) {
+		result, err = recorder.WriteActivation(ctx, target, write)
+		return err
+	})
+	return result, err
+}
+
+func (f *foldingActivationWriter) activationWritesAvailable() bool {
+	recorder, ok := f.activations.(stepWriteRecorder)
+	return ok && recorder.activationWritesAvailable()
+}
+
 // foldingCheckpointWriterFor wraps the worker's checkpoint writer for a run
 // that is being folded; other runs get the writer unchanged.
 func (w *Worker) foldingCheckpointWriterFor(runID string) stepCheckpointWriter {
