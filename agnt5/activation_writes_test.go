@@ -245,6 +245,46 @@ func TestStepWriteFallsBackToClassicCallsWhenTheRuntimeLacksTheRPC(t *testing.T)
 	}
 }
 
+// In a cluster mid-upgrade, the coordinator answers UNSUPPORTED for the runs
+// of an owner that doesn't serve WriteActivations yet.
+func TestStepWriteFallsBackToClassicCallsOnAnUnsupportedResult(t *testing.T) {
+	client := &writesEngineClient{answer: func(_ int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+		response := &pb.WriteActivationsResponse{}
+		for _, run := range request.GetRuns() {
+			results := &pb.RunActivationWriteResults{RunId: run.GetRunId()}
+			for range run.GetWrites() {
+				results.Writes = append(results.Writes, &pb.ActivationWriteResult{
+					Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_UNSUPPORTED,
+				})
+			}
+			response.Runs = append(response.Runs, results)
+		}
+		return response, nil
+	}}
+	writer := newEngineEventWriter(client)
+	ctx := newWritesTestContextOn(writer, "run-1", true)
+	ran := 0
+	out, err := Step(ctx, "load", func(*Context) (string, error) {
+		ran++
+		return "loaded", nil
+	})
+	if err != nil || out != "loaded" || ran != 1 {
+		t.Fatalf("step = %q, %v after %d runs", out, err, ran)
+	}
+	writes, begins, completes := client.counts()
+	if writes != 1 || begins != 1 || completes != 1 {
+		t.Fatalf("calls: writes=%d begins=%d completes=%d", writes, begins, completes)
+	}
+	payload, _ := inlineActivationBytes(client.completes[0].GetOutput())
+	if string(payload) != `"loaded"` {
+		t.Fatalf("classic completion = %v", client.completes[0])
+	}
+	other := newWritesTestContextOn(writer, "run-2", true)
+	if other.stepWriteRecorder() != nil {
+		t.Fatal("an UNSUPPORTED result turns step writes off for the worker")
+	}
+}
+
 func TestStepWriteUsesClassicCallsWithoutTheNegotiatedMark(t *testing.T) {
 	client := &writesEngineClient{}
 	ctx := newWritesTestContext(client, "run-1", false)
