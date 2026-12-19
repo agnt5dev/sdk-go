@@ -97,7 +97,7 @@ type EngineServiceClient interface {
 	// BeginActivation: the runtime writes the step's started record and its
 	// outcome, the same records the classic calls write. Each run's writes are
 	// decided and appended in order; runs are independent, and every write gets
-	// its own outcome. See docs/contracts/activation-writes-v1.md.
+	// its own outcome.
 	WriteActivations(ctx context.Context, in *WriteActivationsRequest, opts ...grpc.CallOption) (*WriteActivationsResponse, error)
 	// EventStream accepts a stream of ephemeral events (tokens, progress, logs)
 	// from SDK workers. No journal persistence — real-time SSE delivery only.
@@ -636,7 +636,7 @@ type EngineServiceServer interface {
 	// BeginActivation: the runtime writes the step's started record and its
 	// outcome, the same records the classic calls write. Each run's writes are
 	// decided and appended in order; runs are independent, and every write gets
-	// its own outcome. See docs/contracts/activation-writes-v1.md.
+	// its own outcome.
 	WriteActivations(context.Context, *WriteActivationsRequest) (*WriteActivationsResponse, error)
 	// EventStream accepts a stream of ephemeral events (tokens, progress, logs)
 	// from SDK workers. No journal persistence — real-time SSE delivery only.
