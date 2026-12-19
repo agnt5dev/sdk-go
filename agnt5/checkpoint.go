@@ -443,6 +443,13 @@ func (w *engineEventWriter) WriteActivation(ctx context.Context, target activati
 	return w.writes.submit(ctx, target, write)
 }
 
+func (w *engineEventWriter) queueActivationWrite(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) activationWriteWait {
+	if w == nil {
+		return activationWriteFailed(errActivationWritesUnsupported)
+	}
+	return w.writes.queue(ctx, target, write)
+}
+
 func (w *engineEventWriter) activationWritesAvailable() bool {
 	return w != nil && w.writes.available()
 }

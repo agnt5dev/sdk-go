@@ -245,16 +245,25 @@ func (f *foldingActivationWriter) FailActivation(ctx context.Context, req *pb.Fa
 // WriteActivation flushes the run's held lifecycle events first, as every
 // other durable write for the run does.
 func (f *foldingActivationWriter) WriteActivation(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
+	return f.queueActivationWrite(ctx, target, write)()
+}
+
+// queueActivationWrite holds the flush lock only until the write is queued.
+// Its place behind the flushed events is fixed then, and the run's other
+// durable writes need not wait out its answer, which can take a call timeout.
+func (f *foldingActivationWriter) queueActivationWrite(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) activationWriteWait {
 	recorder, ok := f.activations.(stepWriteRecorder)
 	if !ok {
-		return nil, errActivationWritesUnsupported
+		return activationWriteFailed(errActivationWritesUnsupported)
 	}
-	var result *pb.ActivationWriteResult
-	err := f.withLifecycleFlush(ctx, func() (err error) {
-		result, err = recorder.WriteActivation(ctx, target, write)
-		return err
-	})
-	return result, err
+	var wait activationWriteWait
+	if err := f.withLifecycleFlush(ctx, func() error {
+		wait = recorder.queueActivationWrite(ctx, target, write)
+		return nil
+	}); err != nil {
+		return activationWriteFailed(err)
+	}
+	return wait
 }
 
 func (f *foldingActivationWriter) activationWritesAvailable() bool {

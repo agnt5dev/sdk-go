@@ -316,12 +316,13 @@ func (w *Worker) withActivationMetadata(inv Invocation, component Component) Inv
 		delete(inv.Metadata, resumeStateByReferenceV1Capability)
 	}
 	// Steps are written once only on a run the runtime assigned with nothing
-	// recorded, and only when this session negotiated it.
-	if activationWritesOn && inv.Metadata[durableActivationV1Capability] == "true" &&
-		inv.Metadata[activationsRecordedMetadata] == activationsRecordedNone {
+	// recorded, and only when this session negotiated it. Neither key is
+	// taken from the metadata that arrived: on a pushed request it is the
+	// caller's own. The mark comes from the pull job assignment alone.
+	delete(inv.Metadata, activationsRecordedMetadata)
+	delete(inv.Metadata, activationWritesV1Capability)
+	if activationWritesOn && inv.nothingRecorded && inv.Metadata[durableActivationV1Capability] == "true" {
 		inv.Metadata[activationWritesV1Capability] = "true"
-	} else {
-		delete(inv.Metadata, activationWritesV1Capability)
 	}
 	return inv
 }

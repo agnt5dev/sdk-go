@@ -3,6 +3,7 @@ package agnt5
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func (a *attemptsSeen) body(out string) func(*Context) (string, error) {
 // is begun with the classic call, and the body's result is recorded under
 // that begin when it admits the attempt that ran.
 func TestStepWriteDecidedExecuteKeepsTheResultForTheSameAttempt(t *testing.T) {
-	warnings := captureActivationWritesWarnings(t)
+	logged := captureActivationWritesLog(t)
 	client := &writesEngineClient{
 		answer:      answerWrites(decidedResult(&pb.BeginActivationResponse{Outcome: pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE, Attempt: 1})),
 		beginAnswer: executeAt(1, "fence-1"),
@@ -92,15 +93,17 @@ func TestStepWriteDecidedExecuteKeepsTheResultForTheSameAttempt(t *testing.T) {
 	if complete.GetAttempt() != 1 || string(complete.GetFenceToken()) != "fence-1" || string(payload) != `"loaded"` {
 		t.Fatalf("completion = %v", complete)
 	}
-	if got := warnings(); !strings.Contains(got, "DECIDED") || !strings.Contains(got, "run-1") || !strings.Contains(got, "step:load:0") {
-		t.Fatalf("warnings = %q, want the DECIDED fallback named", got)
+	// DECIDED is the runtime doing its job, not a fault: one INFO line.
+	got := logged()
+	if !strings.HasPrefix(got, "[INFO] ") || strings.Count(got, "\n") != 1 || !strings.Contains(got, "DECIDED") || !strings.Contains(got, "run-1") || !strings.Contains(got, "step:load:0") {
+		t.Fatalf("log = %q, want one INFO line naming the DECIDED fallback", got)
 	}
 }
 
 // When the classic begin admits another attempt than the one the body ran
 // as, the body runs again as that attempt.
 func TestStepWriteDecidedExecuteAtAnotherAttemptRunsTheBodyAgain(t *testing.T) {
-	captureActivationWritesWarnings(t)
+	captureActivationWritesLog(t)
 	client := &writesEngineClient{
 		answer:      answerWrites(decidedResult(&pb.BeginActivationResponse{Outcome: pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE, Attempt: 2})),
 		beginAnswer: executeAt(2, "fence-2"),
@@ -119,7 +122,7 @@ func TestStepWriteDecidedExecuteAtAnotherAttemptRunsTheBodyAgain(t *testing.T) {
 // A DECIDED WAIT means the step runs elsewhere: the step returns contended
 // and records nothing.
 func TestStepWriteDecidedWaitIsContended(t *testing.T) {
-	captureActivationWritesWarnings(t)
+	captureActivationWritesLog(t)
 	client := &writesEngineClient{answer: answerWrites(decidedResult(&pb.BeginActivationResponse{
 		Outcome: pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT,
 		Attempt: 1,
@@ -209,7 +212,7 @@ func TestStepWriteHasAnUnknownOutcomeOnceItsSendsRunOut(t *testing.T) {
 		activationErr.ActivationID != stepActivationID("run-1", "step:load:0") {
 		t.Fatalf("err = %v, want an unknown outcome at attempt 1", err)
 	}
-	for _, want := range []string{"run run-1", `"step:load:0"`, "6 sends", "RETRY: partition has no leader", "may have been written"} {
+	for _, want := range []string{"run run-1", `"step:load:0"`, "20 sends", "RETRY: partition has no leader", "may have been written"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("err = %q, want it to name %q", err, want)
 		}
@@ -217,7 +220,8 @@ func TestStepWriteHasAnUnknownOutcomeOnceItsSendsRunOut(t *testing.T) {
 	if len(seen.attempts) != 1 {
 		t.Fatalf("body ran %v, want once", seen.attempts)
 	}
-	if writes, begins, completes := client.counts(); writes != activationRPCAttempts || begins != 0 || completes != 0 {
+	// Twenty sends, the bound the Rust core uses, not the classic calls' six.
+	if writes, begins, completes := client.counts(); writes != 20 || begins != 0 || completes != 0 {
 		t.Fatalf("calls: writes=%d begins=%d completes=%d", writes, begins, completes)
 	}
 }
@@ -226,7 +230,7 @@ func TestStepWriteHasAnUnknownOutcomeOnceItsSendsRunOut(t *testing.T) {
 // turns out not to take writes, the classic begin says what the step holds:
 // a recorded result replays, without running the body again.
 func TestStepWriteLandedThenUnimplementedReplaysTheRecordedResult(t *testing.T) {
-	captureActivationWritesWarnings(t)
+	captureActivationWritesLog(t)
 	client := &writesEngineClient{
 		answer: func(call int, _ *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
 			if call == 0 {
@@ -258,7 +262,7 @@ func TestStepWriteLandedThenUnimplementedReplaysTheRecordedResult(t *testing.T) 
 // the classic begin admits the next attempt, so the body runs again as that
 // attempt instead of recording the old failure under it.
 func TestStepWriteLandedThenUnimplementedRunsTheAdmittedAttempt(t *testing.T) {
-	captureActivationWritesWarnings(t)
+	captureActivationWritesLog(t)
 	client := &writesEngineClient{
 		answer: func(call int, _ *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
 			if call == 0 {
@@ -293,7 +297,7 @@ func TestStepWriteLandedThenUnimplementedRunsTheAdmittedAttempt(t *testing.T) {
 // A late begin that may have landed, then UNIMPLEMENTED: the classic begin
 // admits the step under the same attempt, so the body's result is kept.
 func TestStepWriteLateBeginLandedThenUnimplementedKeepsTheResult(t *testing.T) {
-	captureActivationWritesWarnings(t)
+	captureActivationWritesLog(t)
 	fire := fakeLateBeginClock(t)
 	client := &writesEngineClient{
 		answer: func(call int, _ *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
@@ -325,5 +329,173 @@ func TestStepWriteLateBeginLandedThenUnimplementedKeepsTheResult(t *testing.T) {
 	}
 	if _, begins, completes := client.counts(); begins != 1 || completes != 1 || client.completes[0].GetAttempt() != 1 || string(client.completes[0].GetFenceToken()) != "late-fence" {
 		t.Fatalf("begins=%d completes=%v", begins, client.completes)
+	}
+}
+
+// slowStep runs a step whose body waits for release, fires the late-begin
+// clock, and returns once the step returns.
+func slowStep(t *testing.T, ctx *Context, client *writesEngineClient, lateBeginAnswered func() bool) (string, error) {
+	t.Helper()
+	fire := fakeLateBeginClock(t)
+	release := make(chan struct{})
+	type stepResult struct {
+		out string
+		err error
+	}
+	done := make(chan stepResult, 1)
+	go func() {
+		out, err := Step(ctx, "slow", func(*Context) (string, error) {
+			<-release
+			return "done", nil
+		})
+		done <- stepResult{out, err}
+	}()
+	fire()
+	waitForWrites(t, lateBeginAnswered)
+	close(release)
+	got := <-done
+	return got.out, got.err
+}
+
+// lateStart answers a late begin as having recorded the step started.
+func lateStart(request *pb.WriteActivationsRequest, attempt uint32) *pb.WriteActivationsResponse {
+	response := writtenResponse(request, pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE)
+	result := response.GetRuns()[0].GetWrites()[0]
+	result.Attempt = attempt
+	result.FenceToken = []byte("late-fence")
+	return response
+}
+
+// A long step whose outcome write may have landed, then UNIMPLEMENTED: the
+// landed write settled the step with its own latency, so the step is begun
+// again, which replays it, and not completed under the late start's fence,
+// which the runtime would refuse as a payload conflict.
+func TestStepWriteLateStartedOutcomeThatMayHaveLandedIsBegunAgain(t *testing.T) {
+	captureActivationWritesLog(t)
+	client := &writesEngineClient{
+		answer: func(call int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+			switch call {
+			case 0:
+				return lateStart(request, 1), nil
+			case 1:
+				return nil, status.Error(codes.Unavailable, "connection reset")
+			default:
+				return nil, status.Error(codes.Unimplemented, "unknown method WriteActivations")
+			}
+		},
+		beginAnswer: func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+			return &pb.BeginActivationResponse{
+				Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+				ActivationId: stepActivationID(request.GetRunId(), request.GetStableKey()),
+				Attempt:      1,
+				ReplayResult: inlineActivationPayload([]byte(`"done"`)),
+			}
+		},
+	}
+	ctx := newWritesTestContext(client, "run-1", true)
+	out, err := slowStep(t, ctx, client, func() bool { writes, _, _ := client.counts(); return writes == 1 })
+	if err != nil || out != "done" {
+		t.Fatalf("step = %q, %v", out, err)
+	}
+	if writes, begins, completes := client.counts(); writes != 3 || begins != 1 || completes != 0 {
+		t.Fatalf("calls: writes=%d begins=%d completes=%d; want the step begun again and replayed", writes, begins, completes)
+	}
+}
+
+// A late begin that recorded the step started under another attempt is not
+// this attempt's start: the step can't settle under its fence.
+func TestStepWriteLateStartForAnotherAttemptIsNotThisStart(t *testing.T) {
+	captureActivationWritesLog(t)
+	client := &writesEngineClient{answer: func(call int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+		if call == 0 {
+			return lateStart(request, 2), nil
+		}
+		return nil, status.Error(codes.Unimplemented, "unknown method WriteActivations")
+	}}
+	ctx := newWritesTestContext(client, "run-1", true)
+	out, err := slowStep(t, ctx, client, func() bool { writes, _, _ := client.counts(); return writes == 1 })
+	if err != nil || out != "done" {
+		t.Fatalf("step = %q, %v", out, err)
+	}
+	if _, begins, completes := client.counts(); begins != 1 || completes != 1 || string(client.completes[0].GetFenceToken()) != "fence-1" {
+		t.Fatalf("begins=%d completes=%v; want the step begun and settled under the begin's fence", begins, client.completes)
+	}
+}
+
+// waitForLateBegin waits, from inside a written step's body, until its late
+// begin has its answer.
+func waitForLateBegin(t *testing.T, ctx *Context, activationID string) {
+	t.Helper()
+	ctx.shared.writes.mu.Lock()
+	step := ctx.shared.writes.unstarted[activationID]
+	ctx.shared.writes.mu.Unlock()
+	if step == nil {
+		t.Fatalf("step %s is not running under a write", activationID)
+	}
+	<-step.done
+}
+
+// A late begin answered DECIDED, by the timer and not for a child, means the
+// worker no longer knows what the run has recorded: a step begun after it,
+// even inside the same body, uses the classic calls. The step is DECIDED
+// twice, its late begin and its outcome, and logged once, at INFO.
+func TestStepWriteLateBeginDecidedTurnsWritesOffForTheInvocation(t *testing.T) {
+	logged := captureActivationWritesLog(t)
+	fire := fakeLateBeginClock(t)
+	client := &writesEngineClient{answer: answerWrites(decidedResult(&pb.BeginActivationResponse{
+		Outcome: pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE,
+		Attempt: 1,
+	}))}
+	ctx := newWritesTestContext(client, "run-1", true)
+	out, err := Step(ctx, "outer", func(sctx *Context) (string, error) {
+		fire()
+		waitForLateBegin(t, sctx, stepActivationID("run-1", "step:outer:0"))
+		return Step(sctx, "inner", func(*Context) (string, error) { return "inner", nil })
+	})
+	if err != nil || out != "inner" {
+		t.Fatalf("step = %q, %v", out, err)
+	}
+	// The outer step's late begin and outcome; the inner step wrote nothing.
+	if writes, begins, completes := client.counts(); writes != 2 || begins != 2 || completes != 2 {
+		t.Fatalf("calls: writes=%d begins=%d completes=%d", writes, begins, completes)
+	}
+	if !slices.ContainsFunc(client.begins, func(begin *pb.BeginActivationRequest) bool { return begin.GetStableKey() == "step:inner:0" }) {
+		t.Fatalf("the inner step was not begun with the classic call: %v", client.begins)
+	}
+	if got := logged(); !strings.HasPrefix(got, "[INFO] ") || strings.Count(got, "\n") != 1 || !strings.Contains(got, "step:outer:0") {
+		t.Fatalf("log = %q, want one INFO line for the outer step", got)
+	}
+}
+
+// A body that panics ends its late begin before the panic leaves the step,
+// so the step's start isn't recorded after the invocation is gone, and the
+// step is no longer tracked as running under a write.
+func TestStepWriteBodyThatPanicsEndsItsLateBegin(t *testing.T) {
+	ended := make(chan struct{}, 1)
+	previous := lateBeginTimer
+	lateBeginTimer = func() (<-chan time.Time, func() bool) {
+		return make(chan time.Time), func() bool { ended <- struct{}{}; return true }
+	}
+	t.Cleanup(func() { lateBeginTimer = previous })
+	client := &writesEngineClient{}
+	ctx := newWritesTestContext(client, "run-1", true)
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != "boom" {
+				t.Fatalf("recovered %v, want the body's panic", recovered)
+			}
+		}()
+		_, _ = Step(ctx, "boom", func(*Context) (string, error) { panic("boom") })
+	}()
+	select {
+	case <-ended:
+	default:
+		t.Fatal("the late begin still waits to fire after the body panicked")
+	}
+	ctx.shared.writes.mu.Lock()
+	left := len(ctx.shared.writes.unstarted)
+	ctx.shared.writes.mu.Unlock()
+	if writes, _, _ := client.counts(); writes != 0 || left != 0 {
+		t.Fatalf("after the panic: %d writes sent, %d steps still tracked", writes, left)
 	}
 }

@@ -57,6 +57,10 @@ const (
 	// up only its own runs; past the bound, ready writes wait and go together.
 	maxActivationWriteCallsInFlight = 8
 	activationWriteCallTimeout      = 30 * time.Second
+	// maxActivationWriteSends is how many calls may carry one write before it
+	// ends UNKNOWN_OUTCOME, the bound the Rust core uses. A call refused as
+	// too big decided nothing and doesn't count.
+	maxActivationWriteSends = 20
 )
 
 // errActivationWritesUnsupported means the runtime does not serve
@@ -86,18 +90,22 @@ func activationWritesAdvertised() bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv(envActivationWrites)), "classic")
 }
 
-// activationWritesWarnings is where step-write warnings go. Tests swap the
+// activationWritesLog is where step-write log lines go. Tests swap the
 // writer to read them.
-var activationWritesWarnings = struct {
+var activationWritesLog = struct {
 	sync.Mutex
 	out io.Writer
 }{out: os.Stderr}
 
-func warnActivationWrites(format string, args ...any) {
-	activationWritesWarnings.Lock()
-	defer activationWritesWarnings.Unlock()
-	fmt.Fprintf(activationWritesWarnings.out, "[WARN] agnt5 "+format+"\n", args...)
+func logActivationWrites(level, format string, args ...any) {
+	activationWritesLog.Lock()
+	defer activationWritesLog.Unlock()
+	fmt.Fprintf(activationWritesLog.out, "["+level+"] agnt5 "+format+"\n", args...)
 }
+
+func warnActivationWrites(format string, args ...any) { logActivationWrites("WARN", format, args...) }
+
+func infoActivationWrites(format string, args ...any) { logActivationWrites("INFO", format, args...) }
 
 // activationWriteTarget is the run, and the authority over it, one write is for.
 type activationWriteTarget struct {
@@ -119,7 +127,18 @@ func (t activationWriteTarget) key() string {
 // resends run out is an UNKNOWN_OUTCOME ActivationError.
 type stepWriteRecorder interface {
 	WriteActivation(context.Context, activationWriteTarget, *pb.ActivationWrite) (*pb.ActivationWriteResult, error)
+	// queueActivationWrite queues the write behind the run's earlier ones and
+	// returns at once; the wait it returns gives what WriteActivation would.
+	queueActivationWrite(context.Context, activationWriteTarget, *pb.ActivationWrite) activationWriteWait
 	activationWritesAvailable() bool
+}
+
+// activationWriteWait waits for a queued write's decided result.
+type activationWriteWait func() (*pb.ActivationWriteResult, error)
+
+// activationWriteFailed is the wait for a write that was never queued.
+func activationWriteFailed(err error) activationWriteWait {
+	return func() (*pb.ActivationWriteResult, error) { return nil, err }
 }
 
 // activationWriteBatcher sends the worker's step writes. Each run has its own
@@ -197,15 +216,15 @@ func (b *activationWriteBatcher) available() bool {
 
 // turnOff stops step writes for the worker after the runtime showed it
 // doesn't take them, and says so once.
-func (b *activationWriteBatcher) turnOff(trigger, message, runID string) {
+func (b *activationWriteBatcher) turnOff(trigger, message string, target activationWriteTarget) {
 	b.offMu.Lock()
 	defer b.offMu.Unlock()
 	if b.off.Load() {
 		return
 	}
-	b.offReason = fmt.Sprintf("%s for run %s: %s", trigger, runID, message)
+	b.offReason = fmt.Sprintf("%s for run %s: %s", trigger, target.RunID, message)
 	b.off.Store(true)
-	warnActivationWrites("step writes are off for this worker after %s; steps use BeginActivation and CompleteActivation until the worker session registers again", b.offReason)
+	warnActivationWrites("step writes are off for worker session %s after %s; steps use BeginActivation and CompleteActivation until the worker session registers again", target.WorkerSessionID, b.offReason)
 }
 
 // reset turns step writes back on for a new session that offers them.
@@ -237,8 +256,15 @@ func activationWriteResendDelay(sends int) time.Duration {
 // submit queues one write and waits for its decided result. A write that
 // goes again carries the same bytes, so a send that landed answers REPLAYED.
 func (b *activationWriteBatcher) submit(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
+	return b.queue(ctx, target, write)()
+}
+
+// queue puts one write at the tail of its run's queue and returns the wait
+// for its decided result. The write's place in the run's order is fixed once
+// queue returns.
+func (b *activationWriteBatcher) queue(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) activationWriteWait {
 	if !b.available() {
-		return nil, &stepWritesUnsupportedError{}
+		return activationWriteFailed(&stepWritesUnsupportedError{})
 	}
 	queued := &queuedActivationWrite{
 		ctx:    ctx,
@@ -253,11 +279,13 @@ func (b *activationWriteBatcher) submit(ctx context.Context, target activationWr
 	b.readyLocked(run)
 	b.dispatchLocked()
 	b.mu.Unlock()
-	select {
-	case answer := <-queued.done:
-		return answer.result, answer.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	return func() (*pb.ActivationWriteResult, error) {
+		select {
+		case answer := <-queued.done:
+			return answer.result, answer.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 }
 
@@ -375,7 +403,7 @@ func (b *activationWriteBatcher) send(call []*runWriteBatch) {
 				continue
 			}
 			queued.again = false
-			if queued.sends >= activationRPCAttempts {
+			if queued.sends >= maxActivationWriteSends {
 				queued.done <- queued.unknownOutcome()
 				continue
 			}
@@ -439,7 +467,7 @@ func (b *activationWriteBatcher) exchange(call []*runWriteBatch) {
 	if err != nil {
 		switch {
 		case code == codes.Unimplemented:
-			b.turnOff("UNIMPLEMENTED", status.Convert(err).Message(), call[0].run.target.RunID)
+			b.turnOff("UNIMPLEMENTED", status.Convert(err).Message(), call[0].run.target)
 			for _, batch := range call {
 				for _, queued := range batch.writes {
 					queued.answer = activationWriteAnswer{err: &stepWritesUnsupportedError{mayHaveLanded: queued.mayHaveLanded}}
@@ -491,7 +519,7 @@ func (b *activationWriteBatcher) exchange(call []*runWriteBatch) {
 				queued.lastCause = "NOT_ATTEMPTED: " + result.GetMessage()
 				queued.lastErr = nil
 			case pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_UNSUPPORTED:
-				b.turnOff("UNSUPPORTED", result.GetMessage(), batch.run.target.RunID)
+				b.turnOff("UNSUPPORTED", result.GetMessage(), batch.run.target)
 				queued.answer = activationWriteAnswer{err: &stepWritesUnsupportedError{mayHaveLanded: queued.mayHaveLanded}}
 			default:
 				queued.answer = activationWriteAnswer{result: result}
@@ -708,10 +736,15 @@ type writtenStep struct {
 	attempt      uint32
 	startedAt    time.Time
 
-	now     chan struct{}
-	nowOnce sync.Once
-	stop    chan struct{}
-	done    chan struct{}
+	now      chan struct{}
+	nowOnce  sync.Once
+	stop     chan struct{}
+	stopOnce sync.Once
+	done     chan struct{}
+
+	// decidedOnce keeps a step that is DECIDED more than once, its late
+	// begin and then its outcome, to one log line.
+	decidedOnce sync.Once
 
 	// Set by the late begin before done closes. started is its receipt when
 	// it recorded the step as started under this attempt: the step is then
@@ -721,7 +754,9 @@ type writtenStep struct {
 	lateErr    error
 
 	// admitted is the classic begin taken for a child when the late begin
-	// recorded nothing; the step then settles under its fence.
+	// recorded nothing; the step then settles under its fence. begun is set
+	// once a classic begin answered, so a begin that failed is tried again
+	// by the next child.
 	beginMu  sync.Mutex
 	begun    bool
 	admitted *pb.BeginActivationResponse
@@ -768,17 +803,37 @@ func (s *writtenStep) lateBegin() {
 		StartedAtMs: s.startedAt.UnixMilli(),
 	})
 	result := s.lateResult
-	if s.lateErr == nil && len(result.GetFenceToken()) > 0 && result.GetAttempt() == s.attempt &&
-		(result.GetOutcome() == pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN ||
-			result.GetOutcome() == pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REPLAYED) {
-		s.started = result
+	if s.lateErr != nil {
+		return
+	}
+	switch result.GetOutcome() {
+	case pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN,
+		pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REPLAYED:
+		if len(result.GetFenceToken()) > 0 && result.GetAttempt() == s.attempt {
+			s.started = result
+		}
+	case pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_DECIDED:
+		// Steps begun from here, even inside this body, use the classic calls.
+		s.decided(result.GetDecision())
 	}
 }
 
-// finish ends the late begin once the body has returned: it is dropped if it
-// hasn't gone, or its answer is waited for, since the outcome follows it.
+// decided handles a DECIDED answer for the step: the run has a recorded state
+// for it the worker didn't know, so the worker no longer knows what the run
+// has recorded and the invocation's steps go back to the classic calls.
+func (s *writtenStep) decided(decision *pb.BeginActivationResponse) {
+	s.ctx.shared.stopActivationWrites()
+	s.decidedOnce.Do(func() {
+		infoActivationWrites("step write for run %s, step %q, attempt %d was DECIDED (%s, attempt %d); the run's steps on this worker use BeginActivation and CompleteActivation from here",
+			s.target.RunID, s.begin.GetStableKey(), s.attempt, decision.GetOutcome(), decision.GetAttempt())
+	})
+}
+
+// finish ends the late begin once the body has returned, or panicked: it is
+// dropped if it hasn't gone, or its answer is waited for, since the outcome
+// follows it. It may be called more than once.
 func (s *writtenStep) finish() {
-	close(s.stop)
+	s.stopOnce.Do(func() { close(s.stop) })
 	<-s.done
 }
 
@@ -802,18 +857,14 @@ func (s *writtenStep) recordStartNow(ctx *Context) error {
 	if s.begun {
 		return nil
 	}
-	s.begun = true
-	switch {
-	case errors.Is(s.lateErr, errActivationWritesUnsupported):
-		ctx.shared.stopActivationWrites()
-	case s.lateResult.GetOutcome() == pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_DECIDED:
-		warnStepWriteDecided(s.target.RunID, s.begin.GetStableKey(), s.attempt, s.lateResult.GetDecision())
+	if errors.Is(s.lateErr, errActivationWritesUnsupported) {
 		ctx.shared.stopActivationWrites()
 	}
 	begin, err := ctx.activationWriter.BeginActivation(ctx, s.begin)
 	if err != nil {
 		return err
 	}
+	s.begun = true
 	if begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE &&
 		begin.GetActivationId() == s.activationID && begin.GetAttempt() > 0 && len(begin.GetFenceToken()) > 0 {
 		s.admitted = begin
@@ -828,12 +879,4 @@ func (s *writtenStep) admittedBegin() *pb.BeginActivationResponse {
 	s.beginMu.Lock()
 	defer s.beginMu.Unlock()
 	return s.admitted
-}
-
-// warnStepWriteDecided reports a DECIDED step write: the run had a recorded
-// state for the step the worker didn't know, so its steps go back to the
-// classic calls.
-func warnStepWriteDecided(runID, stepKey string, attempt uint32, decision *pb.BeginActivationResponse) {
-	warnActivationWrites("step write for run %s, step %q, attempt %d was DECIDED (%s, attempt %d); the run's steps on this worker use BeginActivation and CompleteActivation from here",
-		runID, stepKey, attempt, decision.GetOutcome(), decision.GetAttempt())
 }

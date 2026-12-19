@@ -3,7 +3,9 @@ package agnt5
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
@@ -159,7 +161,7 @@ func TestStepWriteBeginsTheStepClassicallyForAChildWhenTheLateBeginRecordsNothin
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			captureActivationWritesWarnings(t)
+			captureActivationWritesLog(t)
 			client := newParentCheckingClient()
 			client.lateBegin = lateBegin
 			ctx := newWritesTestContext(client, "run-1", true)
@@ -201,5 +203,144 @@ func TestClassicStepRunsAChildWithoutAWrite(t *testing.T) {
 	}
 	if writes, _, _ := client.counts(); writes != 0 {
 		t.Fatalf("writes = %d, want none", writes)
+	}
+}
+
+// lateBeginRecordsNothing answers a late begin REFUSED, so a child needs the
+// step begun with the classic call, and answers an outcome with outcome.
+func lateBeginRecordsNothing(outcome func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult) func(int, *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+	return answerWrites(func(call int, run *pb.RunActivationWrites, write *pb.ActivationWrite) *pb.ActivationWriteResult {
+		if write.GetOutcome() == nil {
+			return &pb.ActivationWriteResult{
+				Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REFUSED,
+				Attempt: write.GetAttempt(),
+				Error:   &pb.ActivationErrorDetail{Code: pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_STALE_AUTHORITY, Message: "lease moved"},
+			}
+		}
+		return outcome(call, run, write)
+	})
+}
+
+// firstStepBeginFails fails the first classic begin of a step.
+type firstStepBeginFails struct {
+	*writesEngineClient
+	failed atomic.Bool
+}
+
+func (c *firstStepBeginFails) BeginActivation(ctx context.Context, request *pb.BeginActivationRequest, opts ...grpc.CallOption) (*pb.BeginActivationResponse, error) {
+	if request.GetKind() == pb.ActivationKind_ACTIVATION_KIND_STEP && c.failed.CompareAndSwap(false, true) {
+		return nil, status.Error(codes.PermissionDenied, "not yet")
+	}
+	return c.writesEngineClient.BeginActivation(ctx, request, opts...)
+}
+
+// A classic begin taken for a child that failed is taken again for the next
+// child, not counted as done.
+func TestStepWriteBeginsTheStepAgainForAChildAfterAFailedBegin(t *testing.T) {
+	inner := &writesEngineClient{}
+	inner.answer = lateBeginRecordsNothing(func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult {
+		t.Error("the step's outcome went as a write, not under the classic begin")
+		return &pb.ActivationWriteResult{}
+	})
+	client := &firstStepBeginFails{writesEngineClient: inner}
+	ctx := newWritesTestContext(client, "run-1", true)
+	stepID := stepActivationID("run-1", "step:draft:0")
+	out, err := Step(ctx, "draft", func(sctx *Context) (string, error) {
+		if err := sctx.shared.recordStartBeforeChild(sctx, stepID); err == nil {
+			t.Error("the first child's begin of the step must fail")
+		}
+		if err := sctx.shared.recordStartBeforeChild(sctx, stepID); err != nil {
+			t.Errorf("second child: %v", err)
+		}
+		if _, begins, _ := inner.counts(); begins != 1 {
+			t.Errorf("begins = %d after the second child, want the step begun again", begins)
+		}
+		return "drafted", nil
+	})
+	if err != nil || out != "drafted" {
+		t.Fatalf("step = %q, %v", out, err)
+	}
+	if _, _, completes := inner.counts(); completes != 1 || string(inner.completes[0].GetFenceToken()) != "fence-1" {
+		t.Fatalf("completions = %v, want the step settled under the classic begin", inner.completes)
+	}
+}
+
+// Only an EXECUTE begin admits the step for a child to settle under. Any
+// other answer says the step has a recorded state, which its outcome write
+// then gets; here the step had a result recorded, which it returns.
+func TestStepWriteKeepsOnlyAnExecuteBeginForAChild(t *testing.T) {
+	captureActivationWritesLog(t)
+	client := &writesEngineClient{
+		answer: lateBeginRecordsNothing(decidedResult(&pb.BeginActivationResponse{
+			Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+			Attempt:      1,
+			ReplayResult: inlineActivationPayload([]byte(`"recorded"`)),
+		})),
+		beginAnswer: func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+			return &pb.BeginActivationResponse{
+				Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+				ActivationId: stepActivationID(request.GetRunId(), request.GetStableKey()),
+				Attempt:      1,
+				FenceToken:   []byte("fence-1"),
+				ReplayResult: inlineActivationPayload([]byte(`"recorded"`)),
+			}
+		},
+	}
+	ctx := newWritesTestContext(client, "run-1", true)
+	out, err := Step(ctx, "draft", func(sctx *Context) (string, error) {
+		return "drafted", sctx.shared.recordStartBeforeChild(sctx, stepActivationID("run-1", "step:draft:0"))
+	})
+	if err != nil || out != "recorded" {
+		t.Fatalf("step = %q, %v; want the recorded result", out, err)
+	}
+	if writes, begins, completes := client.counts(); writes != 2 || begins != 1 || completes != 0 {
+		t.Fatalf("calls: writes=%d begins=%d completes=%d; want nothing completed under the REPLAY begin", writes, begins, completes)
+	}
+}
+
+// A late begin taken for a child and answered DECIDED turns step writes off
+// for the invocation: the next step uses the classic calls.
+func TestStepWriteChildAfterADecidedLateBeginTurnsWritesOff(t *testing.T) {
+	logged := captureActivationWritesLog(t)
+	client := newParentCheckingClient()
+	client.lateBegin = func(request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+		return answerWrites(decidedResult(&pb.BeginActivationResponse{Outcome: pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE, Attempt: 1}))(0, request)
+	}
+	ctx := newWritesTestContext(client, "run-1", true)
+	if out, ran, err := runHandoffInStep(t, ctx); err != nil || out.Response != "handled" || ran != 1 {
+		t.Fatalf("step = %+v, %v after %d runs", out, err, ran)
+	}
+	if !ctx.shared.activationWritesStopped() {
+		t.Fatal("step writes are still on after a DECIDED late begin")
+	}
+	writesBefore, beginsBefore, _ := client.counts()
+	if _, err := Step(ctx, "next", func(*Context) (string, error) { return "next", nil }); err != nil {
+		t.Fatalf("next step: %v", err)
+	}
+	if writes, begins, _ := client.counts(); writes != writesBefore || begins != beginsBefore+1 {
+		t.Fatalf("next step: writes %d->%d begins %d->%d, want one classic begin", writesBefore, writes, beginsBefore, begins)
+	}
+	if got := logged(); !strings.HasPrefix(got, "[INFO] ") || strings.Count(got, "\n") != 1 || !strings.Contains(got, "DECIDED") {
+		t.Fatalf("log = %q, want one INFO line", got)
+	}
+}
+
+// A model call inside a written step needs no active parent, so it doesn't
+// record the step's start early: the step is still one write.
+func TestStepWriteModelCallDoesNotRecordTheStartEarly(t *testing.T) {
+	client := newParentCheckingClient()
+	ctx := newWritesTestContext(client, "run-1", true)
+	agent, err := NewAgent("writer", WithAgentModel(&activationAwareModel{response: GenerateResponse{Content: "written"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := Step(ctx, "draft", func(sctx *Context) (AgentResult, error) {
+		return agent.Run(sctx, AgentInput{Message: "start"})
+	})
+	if err != nil || out.Response != "written" {
+		t.Fatalf("step = %+v, %v", out, err)
+	}
+	if want := []string{"write"}; !slices.Equal(client.calls, want) {
+		t.Fatalf("calls = %v, want %v", client.calls, want)
 	}
 }

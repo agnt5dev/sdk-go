@@ -485,7 +485,7 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	messages := func() []*pb.ServiceMessage {
 		executionMetrics(jobCtx).event("started")
 		defer executionMetrics(jobCtx).event("handler_finished")
-		return w.dispatchServiceMessages(jobCtx, req)
+		return w.dispatchInvocationMessages(jobCtx, req, polledInvocation(req, job))
 	}()
 	held := w.endLifecycleFold(runID)
 	if authorityLost.Load() {
@@ -592,6 +592,14 @@ func (w *Worker) polledJobSuspensionRequest(job *pb.JobAssignment, suspension *p
 		Continuation:     cloneBytes(suspension.GetContinuation()),
 		DelayMs:          suspension.GetDelayMs(),
 	}, nil
+}
+
+// polledInvocation is the invocation for a pull job. Whether the run had any
+// activation recorded is read from the assignment here and nowhere else.
+func polledInvocation(req *pb.DispatchComponentRequest, job *pb.JobAssignment) Invocation {
+	invocation := invocationFromDispatch(req)
+	invocation.nothingRecorded = job.GetMetadata()[activationsRecordedMetadata] == activationsRecordedNone
+	return invocation
 }
 
 func dispatchRequestFromJob(job *pb.JobAssignment, serviceName string) *pb.DispatchComponentRequest {

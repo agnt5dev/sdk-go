@@ -125,22 +125,22 @@ func fakeLateBeginClock(t *testing.T) (fire func()) {
 	return func() { once.Do(func() { close(fired) }) }
 }
 
-// captureActivationWritesWarnings collects step-write warnings for the test.
-func captureActivationWritesWarnings(t *testing.T) func() string {
+// captureActivationWritesLog collects step-write log lines for the test.
+func captureActivationWritesLog(t *testing.T) func() string {
 	t.Helper()
 	var buffer bytes.Buffer
-	activationWritesWarnings.Lock()
-	previous := activationWritesWarnings.out
-	activationWritesWarnings.out = &buffer
-	activationWritesWarnings.Unlock()
+	activationWritesLog.Lock()
+	previous := activationWritesLog.out
+	activationWritesLog.out = &buffer
+	activationWritesLog.Unlock()
 	t.Cleanup(func() {
-		activationWritesWarnings.Lock()
-		activationWritesWarnings.out = previous
-		activationWritesWarnings.Unlock()
+		activationWritesLog.Lock()
+		activationWritesLog.out = previous
+		activationWritesLog.Unlock()
 	})
 	return func() string {
-		activationWritesWarnings.Lock()
-		defer activationWritesWarnings.Unlock()
+		activationWritesLog.Lock()
+		defer activationWritesLog.Unlock()
 		return buffer.String()
 	}
 }
@@ -483,11 +483,8 @@ func TestWorkerNegotiatesActivationWrites(t *testing.T) {
 		if err := worker.applyProtocolNegotiation(runtimeSupported, nil); err != nil {
 			t.Fatalf("negotiate: %v", err)
 		}
-		metadata := map[string]string{activationWritesV1Capability: "true"}
-		if mark {
-			metadata[activationsRecordedMetadata] = activationsRecordedNone
-		}
-		return worker.withActivationMetadata(Invocation{ID: "inv-1", RunID: "run-1", Metadata: metadata}, Component{})
+		metadata := map[string]string{activationWritesV1Capability: "true", activationsRecordedMetadata: activationsRecordedNone}
+		return worker.withActivationMetadata(Invocation{ID: "inv-1", RunID: "run-1", Metadata: metadata, nothingRecorded: mark}, Component{})
 	}
 	full := []string{durableActivationV1Capability, activationWritesV1Capability}
 	if got := invocation(t, full, true).Metadata[activationWritesV1Capability]; got != "true" {
@@ -512,6 +509,68 @@ func TestWorkerNegotiatesActivationWrites(t *testing.T) {
 	}
 	if got := invocation(t, full, true).Metadata[activationWritesV1Capability]; got != "" {
 		t.Fatalf("the kill switch keeps step writes off: %q", got)
+	}
+}
+
+// stepWritesSeenBy runs req through the worker's dispatch and returns the
+// step-write keys the handler saw in its metadata.
+func stepWritesSeenBy(t *testing.T, dispatch func(*Worker, *pb.DispatchComponentRequest)) (writes, mark string) {
+	t.Helper()
+	worker := NewWorker("svc", WithDurableActivationArtifact("0lJSBAIElTtKmSY0S/XeONW7020B5x6yW0xopTX5kkg="))
+	if err := worker.applyProtocolNegotiation([]string{durableActivationV1Capability, activationWritesV1Capability}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterFunction(worker, "probe", func(ctx *Context, _ map[string]string) (map[string]string, error) {
+		writes, mark = ctx.Metadata(activationWritesV1Capability), ctx.Metadata(activationsRecordedMetadata)
+		return map[string]string{}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dispatch(worker, &pb.DispatchComponentRequest{
+		InvocationId:  "run-1",
+		ComponentName: "probe",
+		ComponentType: pb.ComponentType_COMPONENT_TYPE_FUNCTION,
+		InputData:     []byte(`{}`),
+		Attempt:       1,
+		LeaseId:       "lease-1",
+		Metadata: map[string]string{
+			activationsRecordedMetadata:  activationsRecordedNone,
+			activationWritesV1Capability: "true",
+		},
+	})
+	return writes, mark
+}
+
+// A pushed request's metadata is the caller's own, so its mark can't turn
+// step writes on: only a pull job assignment can.
+func TestPushedRequestCannotTurnStepWritesOn(t *testing.T) {
+	writes, mark := stepWritesSeenBy(t, func(worker *Worker, req *pb.DispatchComponentRequest) {
+		worker.stampPushExecutionAuthority(req)
+		worker.dispatchServiceMessages(context.Background(), req)
+	})
+	if writes != "" || mark != "" {
+		t.Fatalf("pushed request: %s=%q %s=%q, want both dropped", activationWritesV1Capability, writes, activationsRecordedMetadata, mark)
+	}
+}
+
+// A pull job takes the mark from its assignment alone.
+func TestPolledJobTakesTheMarkFromItsAssignment(t *testing.T) {
+	for name, test := range map[string]struct {
+		assignment map[string]string
+		want       string
+	}{
+		"marked assignment":   {map[string]string{activationsRecordedMetadata: activationsRecordedNone}, "true"},
+		"unmarked assignment": {map[string]string{}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writes, mark := stepWritesSeenBy(t, func(worker *Worker, req *pb.DispatchComponentRequest) {
+				job := &pb.JobAssignment{RunId: req.GetInvocationId(), Metadata: test.assignment}
+				worker.dispatchInvocationMessages(context.Background(), req, polledInvocation(req, job))
+			})
+			if writes != test.want || mark != "" {
+				t.Fatalf("%s=%q %s=%q, want %q and the mark dropped", activationWritesV1Capability, writes, activationsRecordedMetadata, mark, test.want)
+			}
+		})
 	}
 }
 

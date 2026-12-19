@@ -12,7 +12,12 @@ import (
 )
 
 func (w *Worker) dispatchServiceMessages(ctx context.Context, req *pb.DispatchComponentRequest) []*pb.ServiceMessage {
-	invocation := invocationFromDispatch(req)
+	return w.dispatchInvocationMessages(ctx, req, invocationFromDispatch(req))
+}
+
+// dispatchInvocationMessages runs req as invocation, which a pull job builds
+// with what only its assignment can say.
+func (w *Worker) dispatchInvocationMessages(ctx context.Context, req *pb.DispatchComponentRequest, invocation Invocation) []*pb.ServiceMessage {
 	ctx, finishTelemetry := w.startInvocationTelemetry(ctx, invocation)
 	var telemetryErr error
 	defer finishTelemetryScope(finishTelemetry, &telemetryErr)

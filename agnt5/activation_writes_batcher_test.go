@@ -2,9 +2,11 @@ package agnt5
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -215,10 +217,10 @@ func TestActivationWriteResendDelayHasJitter(t *testing.T) {
 }
 
 // Step writes turn off for the worker with one warning that names the
-// trigger, the runtime's message and the run, and keep the reason. A new
-// session that offers them again turns them back on.
+// worker session, the trigger, the runtime's message and the run, and keep
+// the reason. A new session that offers them again turns them back on.
 func TestStepWritesTurnOffOnceAndComeBackOnANewSession(t *testing.T) {
-	warnings := captureActivationWritesWarnings(t)
+	warnings := captureActivationWritesLog(t)
 	client := &writesEngineClient{gate: make(chan struct{})}
 	client.answer = answerWrites(func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult {
 		return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_UNSUPPORTED, Message: "owner predates step writes"}
@@ -245,8 +247,9 @@ func TestStepWritesTurnOffOnceAndComeBackOnANewSession(t *testing.T) {
 		t.Fatalf("calls = %d, want both runs answered UNSUPPORTED", writes)
 	}
 	got := warnings()
-	if strings.Count(got, "[WARN]") != 1 || !strings.Contains(got, "UNSUPPORTED") || !strings.Contains(got, "run run-1") || !strings.Contains(got, "owner predates step writes") {
-		t.Fatalf("warnings = %q, want one naming the trigger, run and message", got)
+	if strings.Count(got, "[WARN]") != 1 || !strings.Contains(got, "worker session session-1") || !strings.Contains(got, "UNSUPPORTED") ||
+		!strings.Contains(got, "run run-1") || !strings.Contains(got, "owner predates step writes") {
+		t.Fatalf("warnings = %q, want one naming the session, trigger, run and message", got)
 	}
 	if reason := writer.writes.whyOff(); !strings.Contains(reason, "UNSUPPORTED for run run-1: owner predates step writes") {
 		t.Fatalf("reason = %q", reason)
@@ -265,5 +268,176 @@ func TestStepWritesTurnOffOnceAndComeBackOnANewSession(t *testing.T) {
 	}
 	if !writer.activationWritesAvailable() || writer.writes.whyOff() != "" {
 		t.Fatalf("a session offering step writes turns them back on; reason %q", writer.writes.whyOff())
+	}
+}
+
+// A run's writes the runtime found too big go again in halves, the second
+// only once the first was taken: past a write it didn't take, the runtime
+// would not have tried the rest, so they wait their turn.
+func TestActivationWriteBatcherSendsASecondHalfOnlyAfterTheFirstIsTaken(t *testing.T) {
+	var retried atomic.Bool
+	client := &writesEngineClient{gate: make(chan struct{})}
+	client.answer = func(call int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+		writes := 0
+		for _, run := range request.GetRuns() {
+			writes += len(run.GetWrites())
+		}
+		if writes > 1 {
+			return nil, status.Error(codes.ResourceExhausted, "message too big")
+		}
+		if request.GetRuns()[0].GetWrites()[0].GetBegin().GetStableKey() == "a" && retried.CompareAndSwap(false, true) {
+			return answerWrites(func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult {
+				return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_RETRY}
+			})(call, request)
+		}
+		return writtenResponse(request, pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED), nil
+	}
+	batcher := &activationWriteBatcher{client: client, maxCalls: 1, resendDelay: func(int) time.Duration { return time.Millisecond }}
+	s := &submitter{t: t, batcher: batcher}
+	queueBehindAGatedCall(t, client, s)
+	s.submit("run-1", testStepWrite("a"))
+	waitForWrites(t, func() bool { return queuedWriteCount(batcher) == 1 })
+	s.submit("run-1", testStepWrite("b"))
+	waitForWrites(t, func() bool { return queuedWriteCount(batcher) == 2 })
+	close(client.gate)
+	s.group.Wait()
+	// "a" alone answers RETRY, so "b" goes with it again, never ahead of it.
+	want := []string{"run-0:first", "run-1:a,b", "run-1:a", "run-1:a,b", "run-1:a", "run-1:b"}
+	if got := callShape(client); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+}
+
+// A call refused as too big decided nothing, so it doesn't spend the sends of
+// the writes it carried: each still gets twenty calls that the runtime tried.
+func TestActivationWriteBatcherDoesNotCountACallRefusedAsTooBig(t *testing.T) {
+	client := &writesEngineClient{gate: make(chan struct{})}
+	client.answer = func(call int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+		if call == 0 {
+			return writtenResponse(request, pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED), nil
+		}
+		if len(request.GetRuns()[0].GetWrites()) > 1 {
+			return nil, status.Error(codes.ResourceExhausted, "message too big")
+		}
+		return answerWrites(func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult {
+			return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_RETRY, Message: "no leader"}
+		})(call, request)
+	}
+	batcher := &activationWriteBatcher{client: client, maxCalls: 1, resendDelay: func(int) time.Duration { return time.Millisecond }}
+	s := &submitter{t: t, batcher: batcher}
+	queueBehindAGatedCall(t, client, s)
+	errs := make(map[string]chan error)
+	for i, key := range []string{"a", "b"} {
+		errs[key] = make(chan error, 1)
+		go func() {
+			_, err := batcher.submit(context.Background(), testWriteTarget("run-1"), testStepWrite(key))
+			errs[key] <- err
+		}()
+		waitForWrites(t, func() bool { return queuedWriteCount(batcher) == i+1 })
+	}
+	close(client.gate)
+	s.group.Wait()
+	for _, key := range []string{"a", "b"} {
+		err := <-errs[key]
+		var activationErr *ActivationError
+		if !errors.As(err, &activationErr) || activationErr.Code != ActivationErrorUnknownOutcome || !strings.Contains(err.Error(), "after 20 sends") {
+			t.Fatalf("%s: err = %v, want UNKNOWN_OUTCOME after 20 sends", key, err)
+		}
+	}
+	tried := map[string]int{}
+	refused := 0
+	for _, shape := range callShape(client)[1:] {
+		if strings.Contains(shape, ",") {
+			refused++
+			continue
+		}
+		tried[shape]++
+	}
+	if refused == 0 || tried["run-1:a"] != 20 || tried["run-1:b"] != 20 {
+		t.Fatalf("refused calls %d, tried %v; want each write tried 20 times besides the refused calls", refused, tried)
+	}
+}
+
+// A write whose step stopped waiting for it before it went is dropped, not
+// sent, and the run behind it is sent as if it had never been queued.
+func TestActivationWriteBatcherDropsAWriteNoOneWaitsFor(t *testing.T) {
+	client := &writesEngineClient{gate: make(chan struct{})}
+	batcher := &activationWriteBatcher{client: client, maxCalls: 1}
+	s := &submitter{t: t, batcher: batcher}
+	queueBehindAGatedCall(t, client, s)
+	ctx, cancel := context.WithCancel(context.Background())
+	gone := make(chan error, 1)
+	go func() {
+		_, err := batcher.submit(ctx, testWriteTarget("run-1"), testStepWrite("gone"))
+		gone <- err
+	}()
+	waitForWrites(t, func() bool { return queuedWriteCount(batcher) == 1 })
+	cancel()
+	if err := <-gone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled write: %v", err)
+	}
+	s.submit("run-1", testStepWrite("kept"))
+	waitForWrites(t, func() bool { return queuedWriteCount(batcher) == 2 })
+	close(client.gate)
+	s.group.Wait()
+	if got, want := callShape(client), []string{"run-0:first", "run-1:kept"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	waitForWrites(t, func() bool {
+		batcher.mu.Lock()
+		defer batcher.mu.Unlock()
+		return len(batcher.runs) == 0 && len(batcher.ready) == 0 && batcher.calls == 0
+	})
+}
+
+// A worker has at most eight calls open; a ninth run's write waits for one
+// of them to end.
+func TestActivationWriteBatcherOpensAtMostEightCalls(t *testing.T) {
+	release := make(chan struct{})
+	client := &writesEngineClient{answer: func(_ int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+		<-release
+		return writtenResponse(request, pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED), nil
+	}}
+	batcher := &activationWriteBatcher{client: client}
+	s := &submitter{t: t, batcher: batcher}
+	for i := range 9 {
+		s.submit(fmt.Sprintf("run-%d", i), testStepWrite("a"))
+		if i < 8 {
+			waitForWrites(t, func() bool { writes, _, _ := client.counts(); return writes == i+1 })
+		}
+	}
+	waitForWrites(t, func() bool { writes, _, _ := client.counts(); return queuedWriteCount(batcher) == 1 || writes == 9 })
+	if writes, _, _ := client.counts(); writes != 8 {
+		t.Fatalf("calls open = %d, want 8 with the ninth run's write queued", writes)
+	}
+	close(release)
+	s.group.Wait()
+	if writes, _, _ := client.counts(); writes != 9 {
+		t.Fatalf("calls = %d, want the ninth sent once a call ended", writes)
+	}
+}
+
+// NOT_ATTEMPTED says the runtime didn't try the write, so it can't have
+// landed; RETRY says it may have.
+func TestActivationWriteNotAttemptedCannotHaveLanded(t *testing.T) {
+	for outcome, mayHaveLanded := range map[pb.ActivationWriteOutcome]bool{
+		pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_NOT_ATTEMPTED: false,
+		pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_RETRY:         true,
+	} {
+		t.Run(outcome.String(), func(t *testing.T) {
+			captureActivationWritesLog(t)
+			client := &writesEngineClient{answer: answerWrites(func(call int, _ *pb.RunActivationWrites, _ *pb.ActivationWrite) *pb.ActivationWriteResult {
+				if call == 0 {
+					return &pb.ActivationWriteResult{Outcome: outcome}
+				}
+				return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_UNSUPPORTED}
+			})}
+			batcher := &activationWriteBatcher{client: client, resendDelay: func(int) time.Duration { return time.Millisecond }}
+			_, err := batcher.submit(context.Background(), testWriteTarget("run-1"), testStepWrite("a"))
+			var unsupported *stepWritesUnsupportedError
+			if !errors.As(err, &unsupported) || unsupported.mayHaveLanded != mayHaveLanded {
+				t.Fatalf("err = %#v, want unsupported with mayHaveLanded %v", err, mayHaveLanded)
+			}
+		})
 	}
 }

@@ -220,3 +220,44 @@ func TestConcurrentActivationCannotOvertakeLifecycleFlush(t *testing.T) {
 		t.Fatal("activation began before the root lifecycle flush was acknowledged")
 	}
 }
+
+// A step write holds the run's flush lock only until it is queued, so the
+// run's other durable calls don't wait out its answer, which can take a call
+// timeout.
+func TestFoldedStepWriteReleasesTheFlushLockOnceQueued(t *testing.T) {
+	client := &writesEngineClient{gate: make(chan struct{})}
+	var release sync.Once
+	defer release.Do(func() { close(client.gate) })
+	worker := NewWorker("svc")
+	worker.checkpointWriter = newFastWriter(client)
+	worker.beginLifecycleFold("run-1")
+	writer, ok := worker.foldingCheckpointWriterFor("run-1").(*foldingActivationWriter)
+	if !ok {
+		t.Fatal("the folded run has no activation writer")
+	}
+	written := make(chan error, 1)
+	go func() {
+		_, err := writer.WriteActivation(context.Background(), testWriteTarget("run-1"), testStepWrite("a"))
+		written <- err
+	}()
+	waitForWrites(t, func() bool { writes, _, _ := client.counts(); return writes == 1 })
+	begun := make(chan error, 1)
+	go func() {
+		_, err := writer.BeginActivation(context.Background(), &pb.BeginActivationRequest{
+			ProjectId: "project-1", RunId: "run-1", Kind: pb.ActivationKind_ACTIVATION_KIND_STEP, StableKey: "b",
+		})
+		begun <- err
+	}()
+	select {
+	case err := <-begun:
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a begin for the run waited on an unanswered step write")
+	}
+	release.Do(func() { close(client.gate) })
+	if err := <-written; err != nil {
+		t.Fatalf("step write: %v", err)
+	}
+}

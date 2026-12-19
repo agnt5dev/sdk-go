@@ -684,10 +684,16 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 
 	step := startWrittenStep(ctx, recorder, beginRequest, activationID, attempt)
 	ctx.shared.trackUnstartedStep(step)
+	endBody := func() {
+		ctx.shared.untrackUnstartedStep(step)
+		step.finish()
+	}
+	// A body that panics must not leave its late begin to record the step as
+	// started after the invocation is gone.
+	defer endBody()
 	result := runStepBody(ctx, policy, fn, activationID, attempt)
 	result.startedAt = step.startedAt
-	ctx.shared.untrackUnstartedStep(step)
-	step.finish()
+	endBody()
 	if admitted := step.admittedBegin(); admitted != nil {
 		// A child needed the step active and the late begin recorded
 		// nothing, so the step was begun with the classic call: it settles
@@ -725,10 +731,15 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 	written, err := recorder.WriteActivation(ctx, step.target, write)
 	if errors.Is(err, errActivationWritesUnsupported) {
 		ctx.shared.stopActivationWrites()
-		if started := step.started; started != nil {
+		var unsupported *stepWritesUnsupportedError
+		mayHaveLanded := errors.As(err, &unsupported) && unsupported.mayHaveLanded
+		if started := step.started; started != nil && !mayHaveLanded {
 			// The late begin recorded the step as active under this attempt,
 			// and a begin would answer EXECUTE with that same fence. Settle
-			// under it directly.
+			// under it directly. Not when an earlier send of the outcome may
+			// have landed: it settled the step with its own latency, and a
+			// completion sent now carries another, which the runtime refuses
+			// as a conflict where a begin replays it.
 			return settleStep(ctx, name, stepKey, policy, &pb.BeginActivationResponse{
 				Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE,
 				ActivationId: activationID,
@@ -765,8 +776,7 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 		// The step has a recorded state this worker didn't know about, so it
 		// no longer knows what the run has recorded.
 		decision := written.GetDecision()
-		warnStepWriteDecided(step.target.RunID, beginRequest.GetStableKey(), attempt, decision)
-		ctx.shared.stopActivationWrites()
+		step.decided(decision)
 		if decision.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
 			return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, activationID, &result)
 		}

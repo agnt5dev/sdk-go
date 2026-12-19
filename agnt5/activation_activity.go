@@ -192,6 +192,14 @@ func (w *trackingActivationWriter) WriteActivation(ctx context.Context, target a
 	return recorder.WriteActivation(ctx, target, write)
 }
 
+func (w *trackingActivationWriter) queueActivationWrite(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) activationWriteWait {
+	recorder, ok := w.stepActivationWriter.(stepWriteRecorder)
+	if !ok {
+		return activationWriteFailed(errActivationWritesUnsupported)
+	}
+	return recorder.queueActivationWrite(ctx, target, write)
+}
+
 func (w *trackingActivationWriter) activationWritesAvailable() bool {
 	recorder, ok := w.stepActivationWriter.(stepWriteRecorder)
 	return ok && recorder.activationWritesAvailable()
