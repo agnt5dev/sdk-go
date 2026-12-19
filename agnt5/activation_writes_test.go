@@ -1,6 +1,7 @@
 package agnt5
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -102,8 +103,46 @@ func writtenResponse(request *pb.WriteActivationsRequest, statusAfter pb.Activat
 	return response
 }
 
-func newWritesTestContext(client *writesEngineClient, runID string, writesOn bool) *Context {
-	return newWritesTestContextOn(newEngineEventWriter(client), runID, writesOn)
+func newWritesTestContext(client pb.EngineServiceClient, runID string, writesOn bool) *Context {
+	return newWritesTestContextOn(newFastWriter(client), runID, writesOn)
+}
+
+// newFastWriter is an engine writer whose step writes go again at once.
+func newFastWriter(client pb.EngineServiceClient) *engineEventWriter {
+	writer := newEngineEventWriter(client)
+	writer.writes.resendDelay = func(int) time.Duration { return time.Millisecond }
+	return writer
+}
+
+// fakeLateBeginClock replaces the late-begin clock with one the test fires.
+func fakeLateBeginClock(t *testing.T) (fire func()) {
+	t.Helper()
+	fired := make(chan time.Time)
+	previous := lateBeginTimer
+	lateBeginTimer = func() (<-chan time.Time, func() bool) { return fired, func() bool { return true } }
+	t.Cleanup(func() { lateBeginTimer = previous })
+	var once sync.Once
+	return func() { once.Do(func() { close(fired) }) }
+}
+
+// captureActivationWritesWarnings collects step-write warnings for the test.
+func captureActivationWritesWarnings(t *testing.T) func() string {
+	t.Helper()
+	var buffer bytes.Buffer
+	activationWritesWarnings.Lock()
+	previous := activationWritesWarnings.out
+	activationWritesWarnings.out = &buffer
+	activationWritesWarnings.Unlock()
+	t.Cleanup(func() {
+		activationWritesWarnings.Lock()
+		activationWritesWarnings.out = previous
+		activationWritesWarnings.Unlock()
+	})
+	return func() string {
+		activationWritesWarnings.Lock()
+		defer activationWritesWarnings.Unlock()
+		return buffer.String()
+	}
 }
 
 func newWritesTestContextOn(writer *engineEventWriter, runID string, writesOn bool) *Context {
@@ -169,15 +208,22 @@ func TestStepWriteRecordsAFreshStepInOneCall(t *testing.T) {
 }
 
 func TestStepWriteRecordsALongStepAsStartedFirst(t *testing.T) {
-	previous := lateStartedAfter
-	lateStartedAfter = 10 * time.Millisecond
-	defer func() { lateStartedAfter = previous }()
+	fire := fakeLateBeginClock(t)
 	client := &writesEngineClient{}
 	ctx := newWritesTestContext(client, "run-1", true)
-	if _, err := Step(ctx, "slow", func(*Context) (int, error) {
-		time.Sleep(80 * time.Millisecond)
-		return 1, nil
-	}); err != nil {
+	release := make(chan struct{})
+	stepDone := make(chan error, 1)
+	go func() {
+		_, err := Step(ctx, "slow", func(*Context) (int, error) {
+			<-release
+			return 1, nil
+		})
+		stepDone <- err
+	}()
+	fire()
+	waitForWrites(t, func() bool { writes, _, _ := client.counts(); return writes == 1 })
+	close(release)
+	if err := <-stepDone; err != nil {
 		t.Fatalf("step: %v", err)
 	}
 	if len(client.writes) != 2 {
@@ -323,8 +369,9 @@ func TestStepWriteDoesNotRunAReusedKeyTwice(t *testing.T) {
 	}
 }
 
-// While a step runs under a write, a second call with its identity gets
-// what a begin would answer, WAIT, and its body doesn't run.
+// While a step runs under a write, a second call with its identity is
+// refused as contended and its body doesn't run: a begin would admit it under
+// the same fence and run the body twice.
 func TestStepWriteRefusesTheSameKeyWhileItRuns(t *testing.T) {
 	client := &writesEngineClient{}
 	ctx := newWritesTestContext(client, "run-1", true)
@@ -376,11 +423,10 @@ func TestStepWriteDoesNotRunTheBodyOnceCancelled(t *testing.T) {
 }
 
 // A long step whose start was recorded, when step writes then turn off for
-// the worker, is settled under the start's fence: a begin would answer WAIT.
+// the worker, is settled under the start's fence: a begin would answer
+// EXECUTE with that same fence.
 func TestStepWriteSettlesALateStartedStepWhenWritesTurnOff(t *testing.T) {
-	previous := lateStartedAfter
-	lateStartedAfter = 10 * time.Millisecond
-	defer func() { lateStartedAfter = previous }()
+	fire := fakeLateBeginClock(t)
 	client := &writesEngineClient{answer: func(call int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
 		if call == 0 {
 			response := writtenResponse(request, pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE)
@@ -390,19 +436,31 @@ func TestStepWriteSettlesALateStartedStepWhenWritesTurnOff(t *testing.T) {
 		return nil, status.Error(codes.Unimplemented, "unknown method WriteActivations")
 	}}
 	ctx := newWritesTestContext(client, "run-1", true)
-	out, err := Step(ctx, "slow", func(*Context) (string, error) {
-		time.Sleep(80 * time.Millisecond)
-		return "done", nil
-	})
-	if err != nil || out != "done" {
-		t.Fatalf("step = %q, %v", out, err)
+	release := make(chan struct{})
+	type stepResult struct {
+		out string
+		err error
+	}
+	stepDone := make(chan stepResult, 1)
+	go func() {
+		out, err := Step(ctx, "slow", func(*Context) (string, error) {
+			<-release
+			return "done", nil
+		})
+		stepDone <- stepResult{out, err}
+	}()
+	fire()
+	waitForWrites(t, func() bool { writes, _, _ := client.counts(); return writes == 1 })
+	close(release)
+	if got := <-stepDone; got.err != nil || got.out != "done" {
+		t.Fatalf("step = %q, %v", got.out, got.err)
 	}
 	writes, begins, completes := client.counts()
 	if writes != 2 || begins != 0 || completes != 1 {
 		t.Fatalf("calls: writes=%d begins=%d completes=%d", writes, begins, completes)
 	}
-	if got := string(client.completes[0].GetFenceToken()); got != "late-fence" {
-		t.Fatalf("completion fence = %q, want the late start's", got)
+	if got := string(client.completes[0].GetFenceToken()); got != "late-fence" || client.completes[0].GetAttempt() != 1 {
+		t.Fatalf("completion fence = %q attempt %d, want the late start's", got, client.completes[0].GetAttempt())
 	}
 }
 
@@ -457,37 +515,70 @@ func TestWorkerNegotiatesActivationWrites(t *testing.T) {
 	}
 }
 
+func testWriteTarget(runID string) activationWriteTarget {
+	return activationWriteTarget{ProjectID: "project-1", RunID: runID, WorkerSessionID: "session-1", RunAuthority: []byte("r"), LeaseAuthority: []byte("l")}
+}
+
+func testStepWrite(key string) *pb.ActivationWrite {
+	return &pb.ActivationWrite{Attempt: 1, Begin: &pb.BeginActivationRequest{Kind: pb.ActivationKind_ACTIVATION_KIND_STEP, StableKey: key}}
+}
+
+// queuedWriteCount is how many writes wait in the batcher, outside a call.
+func queuedWriteCount(batcher *activationWriteBatcher) int {
+	batcher.mu.Lock()
+	defer batcher.mu.Unlock()
+	count := 0
+	for _, run := range batcher.runs {
+		count += len(run.queued)
+	}
+	return count
+}
+
+// Every write gets its own run's answer: the runtime answers each run
+// differently, so a result routed to another run's waiter fails the test.
 func TestActivationWriteBatcherSendsConcurrentRunsInOneCall(t *testing.T) {
 	client := &writesEngineClient{gate: make(chan struct{})}
-	batcher := &activationWriteBatcher{client: client}
-	write := func(runID, key string) *pb.ActivationWrite {
-		return &pb.ActivationWrite{Attempt: 1, Begin: &pb.BeginActivationRequest{Kind: pb.ActivationKind_ACTIVATION_KIND_STEP, StableKey: key}}
+	client.answer = func(_ int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+		response := &pb.WriteActivationsResponse{}
+		for _, run := range request.GetRuns() {
+			results := &pb.RunActivationWriteResults{RunId: run.GetRunId()}
+			for _, write := range run.GetWrites() {
+				outcome := pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN
+				if run.GetRunId() == "run-3" {
+					outcome = pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REPLAYED
+				}
+				results.Writes = append(results.Writes, &pb.ActivationWriteResult{
+					Outcome: outcome,
+					Message: run.GetRunId() + "/" + write.GetBegin().GetStableKey(),
+				})
+			}
+			response.Runs = append(response.Runs, results)
+		}
+		return response, nil
 	}
-	target := func(runID string) activationWriteTarget {
-		return activationWriteTarget{ProjectID: "project-1", RunID: runID, WorkerSessionID: "session-1", RunAuthority: []byte("r"), LeaseAuthority: []byte("l")}
-	}
+	// One call at a time, so writes made while it is open wait and go
+	// together, as they do once every call is busy.
+	batcher := &activationWriteBatcher{client: client, maxCalls: 1}
 	var group sync.WaitGroup
-	submit := func(runID, key string) {
+	submit := func(runID, key string, want pb.ActivationWriteOutcome) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			result, err := batcher.submit(context.Background(), target(runID), write(runID, key))
-			if err != nil || result.GetOutcome() != pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN {
-				t.Errorf("%s/%s: %v, %v", runID, key, result, err)
+			result, err := batcher.submit(context.Background(), testWriteTarget(runID), testStepWrite(key))
+			if err != nil || result.GetOutcome() != want || result.GetMessage() != runID+"/"+key {
+				t.Errorf("%s/%s: got %v, %v; want %v with its own message", runID, key, result, err, want)
 			}
 		}()
 	}
-	submit("run-1", "a")
+	written := pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN
+	submit("run-1", "a", written)
 	waitForWrites(t, func() bool { writes, _, _ := client.counts(); return writes == 1 })
-	queued := func(count int) func() bool {
-		return func() bool { batcher.mu.Lock(); defer batcher.mu.Unlock(); return len(batcher.pending) == count }
-	}
-	submit("run-2", "b")
-	waitForWrites(t, queued(1))
-	submit("run-3", "c")
-	waitForWrites(t, queued(2))
-	submit("run-2", "d")
-	waitForWrites(t, queued(3))
+	submit("run-2", "b", written)
+	waitForWrites(t, func() bool { return queuedWriteCount(batcher) == 1 })
+	submit("run-3", "c", pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REPLAYED)
+	waitForWrites(t, func() bool { return queuedWriteCount(batcher) == 2 })
+	submit("run-2", "d", written)
+	waitForWrites(t, func() bool { return queuedWriteCount(batcher) == 3 })
 	close(client.gate)
 	group.Wait()
 	if len(client.writes) != 2 {

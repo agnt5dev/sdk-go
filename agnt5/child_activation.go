@@ -81,6 +81,12 @@ func runDelegatedChild(
 			nil,
 		)
 	}
+	// The runtime starts a child only under an active parent. A step recorded
+	// with one write after it runs isn't active yet, so it records its start
+	// first.
+	if err := ctx.shared.recordStartBeforeChild(ctx, parentID); err != nil {
+		return AgentResult{}, err
+	}
 	begin, err := ctx.activationWriter.BeginActivation(ctx, &pb.BeginActivationRequest{
 		ProjectId:          ctx.projectID,
 		RunId:              ctx.RunID(),

@@ -229,6 +229,15 @@ func (w *Worker) applyProtocolNegotiation(runtimeSupported, runtimeRequired []st
 	w.serverSlotScalingOn = serverSlotScalingEnabled
 	w.activationWritesOn = activationWritesEnabled
 	w.protocolMu.Unlock()
+	if activationWritesEnabled {
+		// A session that offers step writes gets them back, after a runtime
+		// that didn't serve them turned them off for the worker.
+		for _, writer := range []any{w.checkpointWriter, w.eventWriter} {
+			if resetter, ok := writer.(interface{ resetActivationWrites() }); ok {
+				resetter.resetActivationWrites()
+			}
+		}
+	}
 	if reason != "" && reason != previousReason {
 		fmt.Fprintf(os.Stderr, "[WARN] agnt5 durable activation degraded: %s\n", reason)
 	}

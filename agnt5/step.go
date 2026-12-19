@@ -430,7 +430,9 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 			return runWrittenStep(ctx, name, stepKey, policy, fn, beginRequest, expectedActivationID, recorder, attempt)
 		}
 		if running {
-			// What a begin answers while the same step runs: WAIT.
+			// A begin for a step active under this session, lease and attempt
+			// answers EXECUTE with the same fence, which would run the body a
+			// second time alongside the first. Refuse it as contended instead.
 			return zero, newActivationError(ActivationErrorContended, fmt.Sprintf("activation is already executing in attempt %d", attempt), expectedActivationID, attempt, nil)
 		}
 		// This invocation already ran the step: the classic begin replays
@@ -439,18 +441,17 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 	return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, expectedActivationID, nil)
 }
 
-// stepBodyResult is what one run of a step's body produced.
+// stepBodyResult is what one run of a step's body produced, as attempt.
 type stepBodyResult[T any] struct {
 	out       T
 	err       error
 	startedAt time.Time
+	attempt   uint32
 }
 
 // beginAndRunStep records a step with the classic calls: BeginActivation,
 // then the body, then CompleteActivation or FailActivation. A body that
-// already ran, before a step write turned out not to apply, is passed in ran
-// and is recorded under the attempt the runtime admits instead of running
-// again.
+// already ran, before a step write turned out not to apply, is passed in ran.
 func beginAndRunStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, fn func(context.Context, string) (T, error), beginRequest *pb.BeginActivationRequest, expectedActivationID string, ran *stepBodyResult[T]) (T, error) {
 	var zero T
 	begin, err := ctx.activationWriter.BeginActivation(ctx, beginRequest)
@@ -467,13 +468,20 @@ func beginAndRunStep[T any](ctx *Context, name, stepKey string, policy *StepConf
 	if cached, done, err := admitStepDecision[T](ctx, name, stepKey, begin, expectedActivationID); done {
 		return cached, err
 	}
-	var result stepBodyResult[T]
-	if ran != nil {
-		result = *ran
-	} else {
-		result = runStepBody(ctx, policy, fn, begin.GetActivationId(), begin.GetAttempt())
+	return settleStep(ctx, name, stepKey, policy, begin, runOrReuseStepBody(ctx, policy, fn, begin, ran))
+}
+
+// runOrReuseStepBody returns the body's result for the attempt a begin
+// admitted. A body that already ran as that attempt is not run again. One
+// that ran as another attempt runs again as the admitted one, as any retry
+// would: an earlier send of its write may have been recorded, so the runtime
+// has moved past the attempt it ran as, and that result can't be recorded
+// under this one.
+func runOrReuseStepBody[T any](ctx *Context, policy *StepConfig, fn func(context.Context, string) (T, error), begin *pb.BeginActivationResponse, ran *stepBodyResult[T]) stepBodyResult[T] {
+	if ran != nil && ran.attempt == begin.GetAttempt() {
+		return *ran
 	}
-	return settleStep(ctx, name, stepKey, policy, begin, result)
+	return runStepBody(ctx, policy, fn, begin.GetActivationId(), begin.GetAttempt())
 }
 
 // admitStepDecision handles a begin decision. done is false only for EXECUTE,
@@ -559,7 +567,7 @@ func runStepBody[T any](ctx *Context, policy *StepConfig, fn func(context.Contex
 		}
 		return result, err
 	}()
-	return stepBodyResult[T]{out: out, err: userErr, startedAt: startedAt}
+	return stepBodyResult[T]{out: out, err: userErr, startedAt: startedAt, attempt: attempt}
 }
 
 // bodyErrorEndsStep reports a body error that ends the step without
@@ -668,52 +676,24 @@ func settleStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, b
 func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, fn func(context.Context, string) (T, error), beginRequest *pb.BeginActivationRequest, activationID string, recorder stepWriteRecorder, attempt uint32) (T, error) {
 	var zero T
 	defer ctx.shared.finishWriteAttempt(activationID)
-	target := activationWriteTarget{
-		ProjectID:       beginRequest.GetProjectId(),
-		RunID:           beginRequest.GetRunId(),
-		WorkerSessionID: beginRequest.GetWorkerSessionId(),
-		RunAuthority:    cloneBytes(beginRequest.GetRunAuthority()),
-		LeaseAuthority:  cloneBytes(beginRequest.GetLeaseAuthority()),
-	}
 	// The step counts as running, as an admitted begin would make it, so a
 	// durable wait elsewhere in the run keeps the lease until it settles.
 	ctx.shared.activity.beginStarted()
 	ctx.shared.activity.beginFinished(activationID, true)
 	defer ctx.shared.activity.settled(activationID)
 
-	startedAt := time.Now()
-	// A step still running after lateStartedAfter has its start recorded on
-	// its own, so it shows as running. Its outcome is written after that
-	// write has been answered, keeping the run's writes in order.
-	stopLate := make(chan struct{})
-	lateDone := make(chan struct{})
-	// The late start's receipt, when the runtime recorded it: the step is
-	// then active under this attempt's fence.
-	var lateStart *pb.ActivationWriteResult
-	go func() {
-		defer close(lateDone)
-		timer := time.NewTimer(lateStartedAfter)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			result, err := recordStepWrite(ctx, recorder, target, &pb.ActivationWrite{
-				Begin:       beginRequest,
-				Attempt:     attempt,
-				StartedAtMs: startedAt.UnixMilli(),
-			})
-			if err == nil && len(result.GetFenceToken()) > 0 && result.GetAttempt() == attempt &&
-				(result.GetOutcome() == pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN ||
-					result.GetOutcome() == pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REPLAYED) {
-				lateStart = result
-			}
-		case <-stopLate:
-		case <-ctx.Done():
-		}
-	}()
+	step := startWrittenStep(ctx, recorder, beginRequest, activationID, attempt)
+	ctx.shared.trackUnstartedStep(step)
 	result := runStepBody(ctx, policy, fn, activationID, attempt)
-	result.startedAt = startedAt
-	close(stopLate)
-	<-lateDone
+	result.startedAt = step.startedAt
+	ctx.shared.untrackUnstartedStep(step)
+	step.finish()
+	if admitted := step.admittedBegin(); admitted != nil {
+		// A child needed the step active and the late begin recorded
+		// nothing, so the step was begun with the classic call: it settles
+		// under that begin's fence.
+		return settleStep(ctx, name, stepKey, policy, admitted, runOrReuseStepBody(ctx, policy, fn, admitted, &result))
+	}
 	if policy != nil {
 		if err := ctx.Err(); err != nil {
 			return zero, err
@@ -723,7 +703,7 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 	write := &pb.ActivationWrite{
 		Begin:       beginRequest,
 		Attempt:     attempt,
-		StartedAtMs: startedAt.UnixMilli(),
+		StartedAtMs: step.startedAt.UnixMilli(),
 	}
 	var payload []byte
 	retryable := false
@@ -732,29 +712,32 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 			return zero, result.err
 		}
 		retryable = stepRetryable(policy, attempt, result.err)
-		write.Outcome = &pb.ActivationWrite_Failed{Failed: stepFailureRequest(result.err, retryable, startedAt)}
+		write.Outcome = &pb.ActivationWrite_Failed{Failed: stepFailureRequest(result.err, retryable, step.startedAt)}
 	} else {
 		var marshalErr error
 		payload, marshalErr = json.Marshal(result.out)
 		if marshalErr != nil {
 			return zero, fmt.Errorf("agnt5: encode step %q output: %w", name, marshalErr)
 		}
-		write.Outcome = &pb.ActivationWrite_Completed{Completed: stepCompletionRequest(payload, startedAt)}
+		write.Outcome = &pb.ActivationWrite_Completed{Completed: stepCompletionRequest(payload, step.startedAt)}
 	}
 
-	written, err := recordStepWrite(ctx, recorder, target, write)
+	written, err := recorder.WriteActivation(ctx, step.target, write)
 	if errors.Is(err, errActivationWritesUnsupported) {
 		ctx.shared.stopActivationWrites()
-		if lateStart != nil {
-			// The step is already active under this attempt: a begin would
-			// answer WAIT. Settle it under the late start's fence instead.
+		if started := step.started; started != nil {
+			// The late begin recorded the step as active under this attempt,
+			// and a begin would answer EXECUTE with that same fence. Settle
+			// under it directly.
 			return settleStep(ctx, name, stepKey, policy, &pb.BeginActivationResponse{
 				Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE,
 				ActivationId: activationID,
 				Attempt:      attempt,
-				FenceToken:   cloneBytes(lateStart.GetFenceToken()),
+				FenceToken:   cloneBytes(started.GetFenceToken()),
 			}, result)
 		}
+		// An earlier send may have been recorded; the begin says what the
+		// step holds, and the body runs again if its attempt was used up.
 		return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, activationID, &result)
 	}
 	if err != nil {
@@ -781,8 +764,9 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 	case pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_DECIDED:
 		// The step has a recorded state this worker didn't know about, so it
 		// no longer knows what the run has recorded.
-		ctx.shared.stopActivationWrites()
 		decision := written.GetDecision()
+		warnStepWriteDecided(step.target.RunID, beginRequest.GetStableKey(), attempt, decision)
+		ctx.shared.stopActivationWrites()
 		if decision.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
 			return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, activationID, &result)
 		}

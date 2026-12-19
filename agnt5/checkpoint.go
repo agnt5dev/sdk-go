@@ -447,6 +447,12 @@ func (w *engineEventWriter) activationWritesAvailable() bool {
 	return w != nil && w.writes.available()
 }
 
+func (w *engineEventWriter) resetActivationWrites() {
+	if w != nil {
+		w.writes.reset()
+	}
+}
+
 func (w *engineEventWriter) FailActivation(ctx context.Context, req *pb.FailActivationRequest) (response *pb.FailActivationResponse, resultErr error) {
 	timer := startCoreTimer(ctx, "fail")
 	defer func() {
