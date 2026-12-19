@@ -291,6 +291,15 @@ type activationWriteState struct {
 	mu       sync.Mutex
 	stopped  bool
 	retrying map[string]uint32
+	// claimed is the attempt this invocation last ran each step as under a
+	// write, so a second call with the same identity doesn't run the body
+	// again: without a begin, nothing else stops it.
+	claimed map[string]*stepWriteClaim
+}
+
+type stepWriteClaim struct {
+	attempt uint32
+	running bool
 }
 
 func (s *contextShared) activationWritesStopped() bool {
@@ -305,12 +314,31 @@ func (s *contextShared) stopActivationWrites() {
 	s.writes.stopped = true
 }
 
-// nextWriteAttempt is the attempt a write of the step records: 1, or one past
-// an attempt the runtime left ready to retry.
-func (s *contextShared) nextWriteAttempt(activationID string) uint32 {
+// claimWriteAttempt claims the attempt a write of the step records: 1, or one
+// past an attempt the runtime left ready to retry. It refuses when this
+// invocation already ran that attempt, or is running it, as a step with the
+// same identity; running says which.
+func (s *contextShared) claimWriteAttempt(activationID string) (attempt uint32, claimed, running bool) {
 	s.writes.mu.Lock()
 	defer s.writes.mu.Unlock()
-	return s.writes.retrying[activationID] + 1
+	attempt = s.writes.retrying[activationID] + 1
+	if claim := s.writes.claimed[activationID]; claim != nil && claim.attempt >= attempt {
+		return claim.attempt, false, claim.running
+	}
+	if s.writes.claimed == nil {
+		s.writes.claimed = make(map[string]*stepWriteClaim)
+	}
+	s.writes.claimed[activationID] = &stepWriteClaim{attempt: attempt, running: true}
+	return attempt, true, false
+}
+
+// finishWriteAttempt marks a claimed attempt done, however it ended.
+func (s *contextShared) finishWriteAttempt(activationID string) {
+	s.writes.mu.Lock()
+	defer s.writes.mu.Unlock()
+	if claim := s.writes.claimed[activationID]; claim != nil {
+		claim.running = false
+	}
 }
 
 func (s *contextShared) recordWriteRetry(activationID string, attempt uint32) {

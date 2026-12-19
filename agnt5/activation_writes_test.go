@@ -29,6 +29,8 @@ type writesEngineClient struct {
 	answer func(call int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error)
 	// gate, when set, holds the first call until it is closed.
 	gate chan struct{}
+	// beginAnswer, when set, answers BeginActivation; nil answers EXECUTE.
+	beginAnswer func(*pb.BeginActivationRequest) *pb.BeginActivationResponse
 }
 
 func (c *writesEngineClient) WriteActivations(_ context.Context, request *pb.WriteActivationsRequest, _ ...grpc.CallOption) (*pb.WriteActivationsResponse, error) {
@@ -51,6 +53,9 @@ func (c *writesEngineClient) BeginActivation(_ context.Context, request *pb.Begi
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.begins = append(c.begins, request)
+	if c.beginAnswer != nil {
+		return c.beginAnswer(request), nil
+	}
 	return &pb.BeginActivationResponse{
 		Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE,
 		ActivationId: activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), request.GetStableKey()),
@@ -102,6 +107,10 @@ func newWritesTestContext(client *writesEngineClient, runID string, writesOn boo
 }
 
 func newWritesTestContextOn(writer *engineEventWriter, runID string, writesOn bool) *Context {
+	return newWritesTestContextIn(context.Background(), writer, runID, writesOn)
+}
+
+func newWritesTestContextIn(parent context.Context, writer *engineEventWriter, runID string, writesOn bool) *Context {
 	metadata := map[string]string{
 		durableActivationV1Capability:       "true",
 		activationArtifactSHA256Metadata:    "0lJSBAIElTtKmSY0S/XeONW7020B5x6yW0xopTX5kkg=",
@@ -112,7 +121,7 @@ func newWritesTestContextOn(writer *engineEventWriter, runID string, writesOn bo
 	if writesOn {
 		metadata[activationWritesV1Capability] = "true"
 	}
-	return newContext(context.Background(), Invocation{
+	return newContext(parent, Invocation{
 		ID:            "invocation-" + runID,
 		RunID:         runID,
 		ComponentName: "workflow",
@@ -282,6 +291,118 @@ func TestStepWriteFallsBackToClassicCallsOnAnUnsupportedResult(t *testing.T) {
 	other := newWritesTestContextOn(writer, "run-2", true)
 	if other.stepWriteRecorder() != nil {
 		t.Fatal("an UNSUPPORTED result turns step writes off for the worker")
+	}
+}
+
+// A second call with the same identity in one invocation doesn't run the
+// body again: it goes to the classic begin, which replays what was recorded.
+func TestStepWriteDoesNotRunAReusedKeyTwice(t *testing.T) {
+	client := &writesEngineClient{beginAnswer: func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+		return &pb.BeginActivationResponse{
+			Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+			ActivationId: activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), request.GetStableKey()),
+			Attempt:      1,
+			ReplayResult: inlineActivationPayload([]byte(`"loaded"`)),
+		}
+	}}
+	ctx := newWritesTestContext(client, "run-1", true)
+	ran := 0
+	body := func(*Context) (string, error) {
+		ran++
+		return "loaded", nil
+	}
+	for call := 0; call < 2; call++ {
+		out, err := StepWithKey(ctx, "load", "same", body)
+		if err != nil || out != "loaded" {
+			t.Fatalf("call %d: step = %q, %v", call, out, err)
+		}
+	}
+	writes, begins, _ := client.counts()
+	if ran != 1 || writes != 1 || begins != 1 {
+		t.Fatalf("ran=%d writes=%d begins=%d, want the body once, one write, then a begin", ran, writes, begins)
+	}
+}
+
+// While a step runs under a write, a second call with its identity gets
+// what a begin would answer, WAIT, and its body doesn't run.
+func TestStepWriteRefusesTheSameKeyWhileItRuns(t *testing.T) {
+	client := &writesEngineClient{}
+	ctx := newWritesTestContext(client, "run-1", true)
+	inFirst := make(chan struct{})
+	release := make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := StepWithKey(ctx, "load", "same", func(*Context) (string, error) {
+			close(inFirst)
+			<-release
+			return "loaded", nil
+		})
+		firstDone <- err
+	}()
+	<-inFirst
+	ran := false
+	_, err := StepWithKey(ctx, "load", "same", func(*Context) (string, error) {
+		ran = true
+		return "again", nil
+	})
+	close(release)
+	var activationErr *ActivationError
+	if ran || !errors.As(err, &activationErr) || activationErr.Code != ActivationErrorContended {
+		t.Fatalf("second call: ran=%v err=%v, want a contended error without running", ran, err)
+	}
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+}
+
+// A cancelled invocation doesn't start the body of a written step, as a
+// begin would refuse it, even without a retry policy.
+func TestStepWriteDoesNotRunTheBodyOnceCancelled(t *testing.T) {
+	client := &writesEngineClient{}
+	parent, cancel := context.WithCancel(context.Background())
+	cancel()
+	ctx := newWritesTestContextIn(parent, newEngineEventWriter(client), "run-1", true)
+	ran := false
+	_, err := Step(ctx, "load", func(*Context) (string, error) {
+		ran = true
+		return "loaded", nil
+	})
+	if ran || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ran=%v err=%v, want the body skipped with context.Canceled", ran, err)
+	}
+	if writes, begins, _ := client.counts(); writes != 0 || begins != 0 {
+		t.Fatalf("writes=%d begins=%d, want no calls", writes, begins)
+	}
+}
+
+// A long step whose start was recorded, when step writes then turn off for
+// the worker, is settled under the start's fence: a begin would answer WAIT.
+func TestStepWriteSettlesALateStartedStepWhenWritesTurnOff(t *testing.T) {
+	previous := lateStartedAfter
+	lateStartedAfter = 10 * time.Millisecond
+	defer func() { lateStartedAfter = previous }()
+	client := &writesEngineClient{answer: func(call int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+		if call == 0 {
+			response := writtenResponse(request, pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE)
+			response.GetRuns()[0].GetWrites()[0].FenceToken = []byte("late-fence")
+			return response, nil
+		}
+		return nil, status.Error(codes.Unimplemented, "unknown method WriteActivations")
+	}}
+	ctx := newWritesTestContext(client, "run-1", true)
+	out, err := Step(ctx, "slow", func(*Context) (string, error) {
+		time.Sleep(80 * time.Millisecond)
+		return "done", nil
+	})
+	if err != nil || out != "done" {
+		t.Fatalf("step = %q, %v", out, err)
+	}
+	writes, begins, completes := client.counts()
+	if writes != 2 || begins != 0 || completes != 1 {
+		t.Fatalf("calls: writes=%d begins=%d completes=%d", writes, begins, completes)
+	}
+	if got := string(client.completes[0].GetFenceToken()); got != "late-fence" {
+		t.Fatalf("completion fence = %q, want the late start's", got)
 	}
 }
 

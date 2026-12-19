@@ -420,7 +420,21 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 		}),
 	}
 	if recorder := ctx.stepWriteRecorder(); recorder != nil {
-		return runWrittenStep(ctx, name, stepKey, policy, fn, beginRequest, expectedActivationID, recorder)
+		// A begin refuses a cancelled invocation before the body runs; the
+		// write path has no begin, so it checks here.
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+		attempt, claimed, running := ctx.shared.claimWriteAttempt(expectedActivationID)
+		if claimed {
+			return runWrittenStep(ctx, name, stepKey, policy, fn, beginRequest, expectedActivationID, recorder, attempt)
+		}
+		if running {
+			// What a begin answers while the same step runs: WAIT.
+			return zero, newActivationError(ActivationErrorContended, fmt.Sprintf("activation is already executing in attempt %d", attempt), expectedActivationID, attempt, nil)
+		}
+		// This invocation already ran the step: the classic begin replays
+		// what was recorded.
 	}
 	return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, expectedActivationID, nil)
 }
@@ -651,9 +665,9 @@ func settleStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, b
 // runtime still decides the write against the journal: whenever the step does
 // have a recorded state, it writes nothing and answers what a begin would
 // have, and the step continues on the classic calls.
-func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, fn func(context.Context, string) (T, error), beginRequest *pb.BeginActivationRequest, activationID string, recorder stepWriteRecorder) (T, error) {
+func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, fn func(context.Context, string) (T, error), beginRequest *pb.BeginActivationRequest, activationID string, recorder stepWriteRecorder, attempt uint32) (T, error) {
 	var zero T
-	attempt := ctx.shared.nextWriteAttempt(activationID)
+	defer ctx.shared.finishWriteAttempt(activationID)
 	target := activationWriteTarget{
 		ProjectID:       beginRequest.GetProjectId(),
 		RunID:           beginRequest.GetRunId(),
@@ -673,17 +687,25 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 	// write has been answered, keeping the run's writes in order.
 	stopLate := make(chan struct{})
 	lateDone := make(chan struct{})
+	// The late start's receipt, when the runtime recorded it: the step is
+	// then active under this attempt's fence.
+	var lateStart *pb.ActivationWriteResult
 	go func() {
 		defer close(lateDone)
 		timer := time.NewTimer(lateStartedAfter)
 		defer timer.Stop()
 		select {
 		case <-timer.C:
-			_, _ = recordStepWrite(ctx, recorder, target, &pb.ActivationWrite{
+			result, err := recordStepWrite(ctx, recorder, target, &pb.ActivationWrite{
 				Begin:       beginRequest,
 				Attempt:     attempt,
 				StartedAtMs: startedAt.UnixMilli(),
 			})
+			if err == nil && len(result.GetFenceToken()) > 0 && result.GetAttempt() == attempt &&
+				(result.GetOutcome() == pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN ||
+					result.GetOutcome() == pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REPLAYED) {
+				lateStart = result
+			}
 		case <-stopLate:
 		case <-ctx.Done():
 		}
@@ -723,6 +745,16 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 	written, err := recordStepWrite(ctx, recorder, target, write)
 	if errors.Is(err, errActivationWritesUnsupported) {
 		ctx.shared.stopActivationWrites()
+		if lateStart != nil {
+			// The step is already active under this attempt: a begin would
+			// answer WAIT. Settle it under the late start's fence instead.
+			return settleStep(ctx, name, stepKey, policy, &pb.BeginActivationResponse{
+				Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE,
+				ActivationId: activationID,
+				Attempt:      attempt,
+				FenceToken:   cloneBytes(lateStart.GetFenceToken()),
+			}, result)
+		}
 		return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, activationID, &result)
 	}
 	if err != nil {
