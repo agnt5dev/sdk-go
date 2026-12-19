@@ -9,6 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Workflow steps take one runtime call instead of two when the runtime offers `activation_writes_v1` and assigns a run with nothing recorded: the worker runs the step, then records its start and outcome with one `WriteActivations` call. Writes from every run on the worker share one call. The SDK goes back to `BeginActivation` and `CompleteActivation` on its own when the runtime doesn't serve the call or the run already has recorded steps. Set `AGNT5_ACTIVATION_WRITES=classic` to always use the two calls.
 - `AskUserTool()` and `RequestApprovalTool()` give an agent a tool that pauses the run for a person, as in the Python and TypeScript SDKs. The model gets the user's text, or `"approve"` or `"reject"`, as the tool's result. Run the agent from a workflow handler, between steps.
 
 ### Fixed

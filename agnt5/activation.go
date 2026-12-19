@@ -151,6 +151,9 @@ func (w *Worker) protocolRegistrationCapabilities() (supported, required []strin
 		supported = append(supported, pullCompletionLifecycleV1Capability)
 	}
 	supported = append(supported, serverSlotScalingV1Capability, leaseRevocationsV1Capability)
+	if w.durableActivationMode != DurableActivationDisabled && activationWritesAdvertised() {
+		supported = append(supported, activationWritesV1Capability)
+	}
 	return supported, required
 }
 
@@ -212,6 +215,10 @@ func (w *Worker) applyProtocolNegotiation(runtimeSupported, runtimeRequired []st
 		stringSliceContains(workerSupported, pullCompletionLifecycleV1Capability)
 	serverSlotScalingEnabled := stringSliceContains(runtimeSupported, serverSlotScalingV1Capability) &&
 		stringSliceContains(workerSupported, serverSlotScalingV1Capability)
+	// Step writes replace activation calls, so they need durable activations.
+	activationWritesEnabled := enabled &&
+		stringSliceContains(runtimeSupported, activationWritesV1Capability) &&
+		stringSliceContains(workerSupported, activationWritesV1Capability)
 	w.protocolMu.Lock()
 	previousReason := w.durableActivationWhy
 	w.durableActivationOn = enabled
@@ -220,6 +227,7 @@ func (w *Worker) applyProtocolNegotiation(runtimeSupported, runtimeRequired []st
 	w.durableActivationWhy = reason
 	w.pullLifecycleOn = pullLifecycleEnabled
 	w.serverSlotScalingOn = serverSlotScalingEnabled
+	w.activationWritesOn = activationWritesEnabled
 	w.protocolMu.Unlock()
 	if reason != "" && reason != previousReason {
 		fmt.Fprintf(os.Stderr, "[WARN] agnt5 durable activation degraded: %s\n", reason)
@@ -287,6 +295,7 @@ func (w *Worker) withActivationMetadata(inv Invocation, component Component) Inv
 	w.protocolMu.RLock()
 	durableSuspensionOn := w.durableSuspensionOn
 	resumeByReferenceOn := w.resumeByReferenceOn
+	activationWritesOn := w.activationWritesOn
 	w.protocolMu.RUnlock()
 	if durableSuspensionOn {
 		inv.Metadata[durableSuspensionV1Capability] = "true"
@@ -296,6 +305,14 @@ func (w *Worker) withActivationMetadata(inv Invocation, component Component) Inv
 		inv.Metadata[resumeStateByReferenceV1Capability] = "true"
 	} else {
 		delete(inv.Metadata, resumeStateByReferenceV1Capability)
+	}
+	// Steps are written once only on a run the runtime assigned with nothing
+	// recorded, and only when this session negotiated it.
+	if activationWritesOn && inv.Metadata[durableActivationV1Capability] == "true" &&
+		inv.Metadata[activationsRecordedMetadata] == activationsRecordedNone {
+		inv.Metadata[activationWritesV1Capability] = "true"
+	} else {
+		delete(inv.Metadata, activationWritesV1Capability)
 	}
 	return inv
 }

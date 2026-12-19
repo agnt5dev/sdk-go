@@ -184,6 +184,19 @@ func (w *trackingActivationWriter) FailActivation(ctx context.Context, request *
 	return w.stepActivationWriter.FailActivation(ctx, request)
 }
 
+func (w *trackingActivationWriter) WriteActivation(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
+	recorder, ok := w.stepActivationWriter.(stepWriteRecorder)
+	if !ok {
+		return nil, errActivationWritesUnsupported
+	}
+	return recorder.WriteActivation(ctx, target, write)
+}
+
+func (w *trackingActivationWriter) activationWritesAvailable() bool {
+	recorder, ok := w.stepActivationWriter.(stepWriteRecorder)
+	return ok && recorder.activationWritesAvailable()
+}
+
 // completeTimerInProcess settles a timer whose whole delay ran under the lease.
 func (c *Context) completeTimerInProcess(timerKey string, begin *pb.BeginActivationResponse, delayMS int64) error {
 	payload := []byte("null")
