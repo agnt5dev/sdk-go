@@ -534,7 +534,8 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 						},
 					))
 				}
-				if errors.Is(err, ErrToolCannotPause) {
+				var unrecorded *unrecordedToolCallError
+				if errors.Is(err, ErrToolCannotPause) || errors.As(err, &unrecorded) {
 					a.emitLifecycle(ctx, lifecycleEvent(
 						"agent.failed",
 						a.Name,

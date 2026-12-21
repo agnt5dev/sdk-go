@@ -265,18 +265,25 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 		}),
 	})
 	if err != nil {
-		return nil, err
+		return nil, &unrecordedToolCallError{err}
 	}
 	// Every way out ends this activation's count, including an output that can't be encoded.
 	defer ctx.shared.activity.settledIfAdmitted(begin)
 	if begin.GetActivationId() != expectedActivationID {
-		return nil, newActivationError(
+		return nil, &unrecordedToolCallError{newActivationError(
 			ActivationErrorUnknownOutcome,
 			fmt.Sprintf("runtime returned activation ID %q, want %q", begin.GetActivationId(), expectedActivationID),
 			begin.GetActivationId(),
 			begin.GetAttempt(),
 			nil,
-		)
+		)}
+	}
+	// These say the call can't go ahead now, not how it ended.
+	switch begin.GetOutcome() {
+	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED:
+		return nil, &unrecordedToolCallError{activationBeginDecisionError(begin, "tool")}
 	}
 	if begin.GetUnknownOutcome().GetErrorCode() == toolCannotPauseCode {
 		return nil, durableToolCannotPause(tool.Name)
@@ -296,13 +303,13 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 		return nil, activationBeginDecisionError(begin, "tool")
 	}
 	if begin.GetAttempt() == 0 || len(begin.GetFenceToken()) == 0 {
-		return nil, newActivationError(
+		return nil, &unrecordedToolCallError{newActivationError(
 			ActivationErrorUnknownOutcome,
 			"EXECUTE receipt is missing fenced authority",
 			begin.GetActivationId(),
 			begin.GetAttempt(),
 			nil,
-		)
+		)}
 	}
 	execution := ActivationExecution{
 		ActivationID:   begin.GetActivationId(),
@@ -340,16 +347,16 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			if cannotPause {
 				return nil, fmt.Errorf("%w (recording the failure: %v)", userErr, failErr)
 			}
-			return nil, fmt.Errorf("agnt5: record failure for tool %q: %w (tool error: %v)", tool.Name, failErr, userErr)
+			return nil, &unrecordedToolCallError{fmt.Errorf("agnt5: record failure for tool %q: %w (tool error: %v)", tool.Name, failErr, userErr)}
 		}
 		if !failed.GetAccepted() || failed.GetActivationId() != begin.GetActivationId() || failed.GetAttempt() != begin.GetAttempt() {
-			return nil, newActivationError(
+			return nil, &unrecordedToolCallError{newActivationError(
 				ActivationErrorUnknownOutcome,
 				"runtime returned an invalid tool failure receipt",
 				begin.GetActivationId(),
 				begin.GetAttempt(),
 				userErr,
-			)
+			)}
 		}
 		return nil, userErr
 	}
@@ -369,16 +376,16 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 		Usage:        &pb.ActivationUsage{LatencyMs: time.Since(startedAt).Milliseconds()},
 	})
 	if err != nil {
-		return nil, err
+		return nil, &unrecordedToolCallError{err}
 	}
 	if !completed.GetAccepted() || completed.GetActivationId() != begin.GetActivationId() || completed.GetAttempt() != begin.GetAttempt() {
-		return nil, newActivationError(
+		return nil, &unrecordedToolCallError{newActivationError(
 			ActivationErrorUnknownOutcome,
 			"runtime returned an invalid tool completion receipt",
 			begin.GetActivationId(),
 			begin.GetAttempt(),
 			nil,
-		)
+		)}
 	}
 	return output, nil
 }

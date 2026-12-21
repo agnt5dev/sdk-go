@@ -14,6 +14,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Fixed
 
 - A tool that calls `ctx.AskUser` or `ctx.RequestApproval` on a deployed worker no longer hands the model an internal error and lets the run finish without asking. A tool call is durable by default and cannot pause, so the run now fails with a `ToolCannotPauseError` (match it with `errors.Is(err, agnt5.ErrToolCannotPause)`) that says how to fix it: add `WithoutDurableToolActivation()` to the tool, or use one of the new tools. An agent reached by a handoff cannot pause either and fails the same way.
+- An agent stops with the error when the runtime can't confirm that a tool call was recorded, as it already did for a model call. It used to give the model that error as the tool's result and carry on. A resumed run then found the recorded result instead, and failed with `NON_DETERMINISTIC_REPLAY`.
 - An agent tool that pauses the run is no longer recorded as a failed tool call.
 
 ## [0.13.2] - 2026-12-18
