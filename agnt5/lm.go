@@ -1538,6 +1538,7 @@ func parseGoogleContent(value any) (string, string, []ToolCall) {
 	parts, _ := content["parts"].([]any)
 	var text strings.Builder
 	var toolCalls []ToolCall
+	fallbackID := ""
 	for _, raw := range parts {
 		part, _ := raw.(map[string]any)
 		if s, ok := part["text"].(string); ok {
@@ -1550,7 +1551,13 @@ func parseGoogleContent(value any) (string, string, []ToolCall) {
 		name, _ := functionCall["name"].(string)
 		id := firstString(functionCall, "id")
 		if id == "" {
-			id = "call_" + intString(len(toolCalls))
+			// Gemini can leave the ID out. A durable tool call is keyed by it,
+			// so it must not repeat in a later response: the runtime would
+			// replay the earlier call's result instead of running the tool.
+			if fallbackID == "" {
+				fallbackID = "call_" + newRandomHex(8)
+			}
+			id = fallbackID + "_" + intString(len(toolCalls))
 		}
 		toolCalls = append(toolCalls, ToolCall{
 			ID:        id,

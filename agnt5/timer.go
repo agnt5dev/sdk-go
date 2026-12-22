@@ -61,7 +61,7 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 	if options.key != "" {
 		timerKey = "sleep:" + options.key
 	} else {
-		timerKey = strings.TrimPrefix(c.nextStepKey("sleep"), "step:")
+		timerKey = c.nextSleepKey()
 	}
 
 	if c.Metadata(durableSuspensionV1Capability) != "true" {
