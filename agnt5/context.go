@@ -3,6 +3,7 @@ package agnt5
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -60,7 +61,7 @@ type contextShared struct {
 	sandbox SandboxRunner
 
 	stepMu         sync.Mutex
-	stepCounts     map[string]int
+	stepCounts     map[activationCounter]int
 	completedSteps map[string][]byte
 	// runtimeRecorded holds the completedSteps keys whose result the runtime
 	// recorded as an activation, so a resumed run replays them from there.
@@ -89,7 +90,7 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 		Context:    parent,
 		invocation: inv,
 		shared: &contextShared{
-			stepCounts:      make(map[string]int),
+			stepCounts:      make(map[activationCounter]int),
 			completedSteps:  make(map[string][]byte),
 			runtimeRecorded: make(map[string]bool),
 			userResponses:   make(map[int]*string),
@@ -399,11 +400,27 @@ func (c *Context) nextStepKey(name string) string {
 	return c.nextActivationKey("step", name)
 }
 
+// nextSleepKey counts sleeps across the whole run, whatever they run inside:
+// finished sleeps are remembered by this key alone.
+func (c *Context) nextSleepKey() string {
+	return strings.TrimPrefix(c.nextKeyUnder("", "step", "sleep"), "step:")
+}
+
+// nextActivationKey numbers calls of one kind and name under their parent
+// activation. A resumed run replays a finished parent without running what is
+// inside it, so a count shared with other parents would shift their keys.
 func (c *Context) nextActivationKey(kind, name string) string {
+	return c.nextKeyUnder(parentActivationID(c), kind, name)
+}
+
+func (c *Context) nextKeyUnder(parentID, kind, name string) string {
 	c.shared.stepMu.Lock()
 	defer c.shared.stepMu.Unlock()
 	namespace := kind + ":" + name
-	idx := c.shared.stepCounts[namespace]
-	c.shared.stepCounts[namespace] = idx + 1
+	counter := activationCounter{parentID: parentID, namespace: namespace}
+	idx := c.shared.stepCounts[counter]
+	c.shared.stepCounts[counter] = idx + 1
 	return namespace + ":" + intString(idx)
 }
+
+type activationCounter struct{ parentID, namespace string }
