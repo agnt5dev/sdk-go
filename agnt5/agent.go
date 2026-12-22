@@ -504,9 +504,12 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 				continue
 			}
 
+			var recordedOutput []byte
 			output, err := invokeAgentToolWithOptions(iterationContext, tool, call.ID, call.Arguments, agentToolCallOptions{
-				toolCallID: call.ID,
-				iteration:  iteration,
+				toolCallID:      call.ID,
+				iteration:       iteration,
+				recordedOutput:  &recordedOutput,
+				failureIsResult: true,
 			})
 			// A pause isn't a failed call: the run stops here, and the tool
 			// is called again for its answer when the run resumes.
@@ -561,11 +564,19 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 
 			record.Result = output
 			toolCalls = append(toolCalls, record)
+			// A replayed output is decoded JSON: a struct comes back as a map and
+			// a large integer as a float, which read differently. The model must
+			// see the same text both times, or its next call doesn't match the
+			// recorded one and the run fails.
+			content := serializeAgentValue(output)
+			if recordedOutput != nil {
+				content = agentTextFromJSON(recordedOutput)
+			}
 			messages = append(messages, Message{
 				Role:       MessageRoleTool,
 				Name:       call.Name,
 				ToolCallID: call.ID,
-				Content:    serializeAgentValue(output),
+				Content:    content,
 			})
 			if !durableToolCall {
 				_ = iterationContext.Emit(lifecycleEvent(
@@ -1020,6 +1031,18 @@ func serializeAgentValue(value any) string {
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Sprint(value)
+	}
+	return string(encoded)
+}
+
+// agentTextFromJSON is the text a model gets for a JSON value: a string's own
+// text, and anything else as JSON.
+func agentTextFromJSON(encoded []byte) string {
+	if len(encoded) > 0 && encoded[0] == '"' {
+		var text string
+		if err := json.Unmarshal(encoded, &text); err == nil {
+			return text
+		}
 	}
 	return string(encoded)
 }
