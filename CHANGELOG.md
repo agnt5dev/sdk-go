@@ -7,11 +7,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-22
+
+Includes the changes prepared as 0.13.2, which was not released.
+
 ### Added
 
 - `AskUserTool()` and `RequestApprovalTool()` give an agent a tool that pauses the run for a person, as in the Python and TypeScript SDKs. The model gets the user's text, or `"approve"` or `"reject"`, as the tool's result. Run the agent from a workflow handler, between steps.
 - `ScorerRequest` has `ToolCalls()`, `ToolCallNames()` and `TotalTokens()`, so a deployed scorer can check how the agent worked, as in the Python and TypeScript SDKs. They read `Trace` when it has what they need, and otherwise `TraceEvalContext`, which is what the platform sends a deployed scorer. Calls read from there have a name, status and timing, but no arguments, which the platform leaves out.
 - `(*Agent).AsTool()` lets an agent consult another agent and carry on, as in the Python and TypeScript SDKs: `WithAgentTools(specialist.AsTool())`. The tool is named `ask_<agent>`, as in Python, and takes a required `message`. The specialist is recorded as a child agent in the caller's run, so a resumed run replays its response instead of running it again. Its description is the specialist's instructions; `WithToolDescription` sets another.
+- Report the local source fingerprint at run start when provided by `agnt5 dev`.
+
+### Changed
+
+- A run that already recorded model calls, steps or child agents inside another step, tool or child agent on an earlier version may fail to resume on this one, as it could before. Let such runs finish before you upgrade a worker.
+- A run whose agent can't confirm that a tool call was recorded now fails at that point. It could finish before, if it never had to resume.
 
 ### Fixed
 
@@ -23,15 +33,6 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - An agent tool that pauses the run is no longer recorded as a failed tool call.
 - An `llm_judge` whose prompt template uses `{{context}}` gets the run's trace: which steps ran, in what order, and their errors. It got `null` unless the judge was configured with a context, so a judge made in Studio couldn't see what the agent did. A configured context is still used first. The trace has no tool arguments or results, and is cut at `max_evidence_chars` (20,000 characters by default). `{{context.field}}` picks one value from the full trace, with the same limit.
 - A resumed run no longer fails with `NON_DETERMINISTIC_REPLAY`, or calls a model again, because a finished step, tool or child agent made model calls or ran steps of its own. Model calls, steps and child agents were numbered across the whole run, and a replayed parent skips the ones inside it, so later ones got another number. They are now numbered within their parent, as in the Python SDK.
-
-## [0.13.2] - 2026-12-18
-
-### Added
-
-- Report the local source fingerprint at run start when provided by `agnt5 dev`.
-
-### Fixed
-
 - `TraceScorer` fails an empty or nil trace with "No trace provided for glassbox scoring". Limits such as `MaxTokens`, `MaxLMCalls`, `DurationUnder` and `NoErrors` hold when there are no events, so a scorer that received none passed whatever the agent did. A scorer that passed only for that reason now fails.
 
 ## [0.13.1] - 2026-12-12
