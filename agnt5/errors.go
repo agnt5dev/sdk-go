@@ -101,9 +101,9 @@ func newActivationError(code ActivationErrorCode, message, activationID string, 
 	return &ActivationError{Code: code, Message: message, ActivationID: activationID, Attempt: attempt, Cause: cause}
 }
 
-// unrecordedToolCallError reports a tool call whose outcome the runtime didn't
-// confirm recording. An agent stops on it: a resumed run may find another
-// outcome in the journal, so the model must not act on this one.
+// unrecordedToolCallError reports a tool call, or a child agent, whose outcome
+// the runtime didn't confirm recording. An agent stops on it: a resumed run may
+// find another outcome in the journal, so the model must not act on this one.
 type unrecordedToolCallError struct{ cause error }
 
 func (e *unrecordedToolCallError) Error() string { return e.cause.Error() }
