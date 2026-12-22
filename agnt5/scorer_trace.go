@@ -382,6 +382,64 @@ func traceEvalContextFromRequest(request ScorerRequest) (TraceEvalContext, *Scor
 	return context, nil
 }
 
+// contextToolCallMetadata are the step fields kept as metadata on a tool call
+// read from a trace-eval context.
+var contextToolCallMetadata = []string{
+	"run_id", "arguments_ref", "arguments_hash", "result_ref", "result_hash",
+	"duration_ms", "error_code", "error_class", "error_safe",
+}
+
+// looseTraceEvalContext returns a trace-eval context as plain JSON values. A
+// scorer's helpers use it so one unexpected field doesn't hide the whole run.
+func looseTraceEvalContext(raw any) map[string]any {
+	if raw == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var context map[string]any
+	if json.Unmarshal(encoded, &context) != nil {
+		return nil
+	}
+	return context
+}
+
+func toolCallsFromTraceEvalContext(raw any) []ToolCall {
+	calls := make([]ToolCall, 0)
+	steps, _ := looseTraceEvalContext(raw)["execution_steps"].([]any)
+	for _, value := range steps {
+		step, _ := value.(map[string]any)
+		name := firstNonEmptyString(step["tool_name"])
+		if step["kind"] != "tool_call" || name == "" {
+			continue
+		}
+		startedAt := int64Value(step["started_at"])
+		metadata := map[string]any{}
+		for _, key := range contextToolCallMetadata {
+			if field := step[key]; field != nil && field != "" {
+				metadata[key] = field
+			}
+		}
+		calls = append(calls, ToolCall{
+			Name:        name,
+			SpanID:      firstNonEmptyString(step["span_id"]),
+			TimestampNS: startedAt * 1_000_000,
+			StartedAt:   startedAt,
+			EndedAt:     int64Value(step["ended_at"]),
+			Status:      firstNonEmptyString(step["status"]),
+			Metadata:    metadata,
+		})
+	}
+	return calls
+}
+
+func totalTokensFromTraceEvalContext(raw any) int64 {
+	features, _ := looseTraceEvalContext(raw)["features"].(map[string]any)
+	return int64Value(features["total_tokens"])
+}
+
 func validateTraceEvalContext(value TraceEvalContext) string {
 	if value.SchemaVersion != TraceEvalContextSchema {
 		return fmt.Sprintf("invalid trace eval context schema_version %q", value.SchemaVersion)

@@ -23,7 +23,9 @@ const (
 	builtInComponentSource = "agnt5_builtin"
 )
 
-// ScorerRequest is passed to scorer handlers.
+// ScorerRequest is passed to scorer handlers. The platform sends a deployed
+// scorer TraceEvalContext, not Trace. ToolCalls, ToolCallNames and TotalTokens
+// read whichever is present.
 type ScorerRequest struct {
 	Input            any              `json:"input,omitempty"`
 	Output           any              `json:"output,omitempty"`
@@ -39,6 +41,33 @@ type ScorerRequest struct {
 	// Events is retained for compatibility with early Go SDK scorer handlers.
 	// New code should use Trace, which matches the cross-SDK scorer contract.
 	Events []RunEvent `json:"events,omitempty"`
+}
+
+// TotalTokens returns the tokens used by the run's model calls. It adds up the
+// model calls in Trace, or reads TraceEvalContext when Trace has none.
+func (r ScorerRequest) TotalTokens() int64 {
+	run := EvalContext{Events: r.Trace}
+	if len(run.LMCalls()) > 0 {
+		return run.TotalTokens()
+	}
+	return totalTokensFromTraceEvalContext(r.TraceEvalContext)
+}
+
+// ToolCalls returns the run's tool calls in the order they were made. It reads
+// them from Trace, or from TraceEvalContext when Trace has none. A deployed
+// scorer receives only TraceEvalContext. Calls read from there have a name,
+// status and timing, but no Arguments, because the platform leaves them out.
+func (r ScorerRequest) ToolCalls() []ToolCall {
+	if calls := ExtractToolCallsFromEvents(r.Trace); len(calls) > 0 {
+		return calls
+	}
+	return toolCallsFromTraceEvalContext(r.TraceEvalContext)
+}
+
+// ToolCallNames returns the names of the run's tool calls in the order they were
+// made. See ToolCalls for where they are read from.
+func (r ScorerRequest) ToolCallNames() []string {
+	return ToolCallNames(r.ToolCalls())
 }
 
 // ScorerResult is returned by scorer handlers.
