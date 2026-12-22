@@ -137,7 +137,7 @@ func buildJudgePrompt(request ScorerRequest, criteria, promptTemplate string, ch
 	if promptTemplate != "" {
 		rendered, err := renderJudgePromptTemplate(promptTemplate, map[string]any{
 			"input": request.Input, "output": request.Output, "expected": request.Expected,
-			"context":  firstPresentValue(request.Config["context_data"], request.Config["context"]),
+			"context":  judgeTemplateContext(request, promptTemplate),
 			"metadata": request.Config["metadata"], "tags": request.Config["tags"],
 		})
 		if err != nil {
@@ -175,6 +175,111 @@ func buildJudgePrompt(request ScorerRequest, criteria, promptTemplate string, ch
 	}
 	builder.WriteString("Please evaluate the output and respond with a JSON object.")
 	return builder.String(), nil
+}
+
+// judgeTraceFields is what a judge reads of a run. The rest of the trace is
+// IDs, storage references and the redaction policy.
+var judgeTraceFields = []string{"task", "session", "plan", "execution_steps", "features"}
+
+var judgeTemplateContextField = regexp.MustCompile(`{{\s*context\.`)
+
+// judgeTemplateContext returns what {{context}} holds in an llm_judge prompt
+// template. A configured context wins. Otherwise it is the run's trace, for a
+// template that names it: which steps ran, in what order, and their errors.
+func judgeTemplateContext(request ScorerRequest, promptTemplate string) any {
+	for _, key := range []string{"context_data", "context"} {
+		if value := request.Config[key]; !isEmptyJudgeValue(value) {
+			return value
+		}
+	}
+	configured := firstPresentValue(request.Config["context_data"], request.Config["context"])
+	if !judgeTemplateReferences(promptTemplate, "context") {
+		return configured
+	}
+	trace := judgeTraceMap(request.TraceEvalContext)
+	if trace == nil {
+		return configured
+	}
+	if judgeTemplateContextField.MatchString(promptTemplate) {
+		// The template picks its own fields, so leave them all in place.
+		return trace
+	}
+	steps := make(map[string]any, len(judgeTraceFields))
+	for _, field := range judgeTraceFields {
+		if value := withoutEmptyJudgeFields(trace[field]); !isEmptyJudgeValue(value) {
+			steps[field] = value
+		}
+	}
+	return truncateJudgeEvidence(steps, judgeMaxEvidenceChars(request.Config))
+}
+
+// judgeTraceMap returns the trace as decoded JSON, or nil when there is none.
+// A deployed scorer gets it decoded already; a caller may pass a TraceEvalContext.
+func judgeTraceMap(raw any) map[string]any {
+	if raw == nil {
+		return nil
+	}
+	if trace, ok := raw.(map[string]any); ok {
+		return trace
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var trace map[string]any
+	if err := json.Unmarshal(encoded, &trace); err != nil {
+		return nil
+	}
+	return trace
+}
+
+// withoutEmptyJudgeFields drops storage references and empty fields, which
+// most of a trace step is.
+func withoutEmptyJudgeFields(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, item := range typed {
+			if strings.HasSuffix(key, "_ref") {
+				continue
+			}
+			if kept := withoutEmptyJudgeFields(item); !isEmptyJudgeValue(kept) {
+				out[key] = kept
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for index, item := range typed {
+			out[index] = withoutEmptyJudgeFields(item)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func isEmptyJudgeValue(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return true
+	case string:
+		return typed == ""
+	case map[string]any:
+		return len(typed) == 0
+	case []any:
+		return len(typed) == 0
+	default:
+		return false
+	}
+}
+
+func judgeMaxEvidenceChars(config map[string]any) int {
+	value, ok := nonnegativeIntConfig(config, "max_evidence_chars")
+	if !ok {
+		return 20_000
+	}
+	return int(max(1_000, min(value, 200_000)))
 }
 
 func judgeLanguageModel(ctx context.Context, provider, modelName string) (LanguageModel, *ScorerResult) {
@@ -510,21 +615,11 @@ func runAgentJudge(ctx context.Context, request ScorerRequest) (ScorerResult, er
 	if allowedTools := configStringList(config, "allowed_tools", "tools"); len(allowedTools) > 0 {
 		evidence["allowed_tools"] = allowedTools
 	}
-	maxEvidenceChars := 20_000
-	if value, ok := nonnegativeIntConfig(config, "max_evidence_chars"); ok {
-		maxEvidenceChars = int(value)
-	}
-	if maxEvidenceChars < 1_000 {
-		maxEvidenceChars = 1_000
-	}
-	if maxEvidenceChars > 200_000 {
-		maxEvidenceChars = 200_000
-	}
 	sources := sortedMapKeys(evidence)
 	criteria := stringConfigDefault(config, "criteria", agentJudgeDefaultCriteria)
 	request.Config = judgePresetConfig(config, criteria, true)
 	request.Config["system_prompt"] = stringConfigDefault(config, "system_prompt", agentJudgeSystemPrompt)
-	request.Config["context_data"] = map[string]any{"agent_judge_evidence": truncateJudgeEvidence(evidence, maxEvidenceChars)}
+	request.Config["context_data"] = map[string]any{"agent_judge_evidence": truncateJudgeEvidence(evidence, judgeMaxEvidenceChars(config))}
 	result, err := runLLMJudge(ctx, request)
 	if err != nil {
 		return ScorerResult{}, err
