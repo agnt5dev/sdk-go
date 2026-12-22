@@ -15,7 +15,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - A tool that calls `ctx.AskUser` or `ctx.RequestApproval` on a deployed worker no longer hands the model an internal error and lets the run finish without asking. A tool call is durable by default and cannot pause, so the run now fails with a `ToolCannotPauseError` (match it with `errors.Is(err, agnt5.ErrToolCannotPause)`) that says how to fix it: add `WithoutDurableToolActivation()` to the tool, or use one of the new tools. An agent reached by a handoff cannot pause either and fails the same way.
 - An agent tool that pauses the run is no longer recorded as a failed tool call.
-- An `llm_judge` whose prompt template uses `{{context}}` gets the run's trace: which steps ran, in what order, and their errors. It got `null` unless the judge was configured with a context, so a judge made in Studio couldn't see what the agent did. A configured context is still used first. The trace has no tool arguments or results, and is cut at `max_evidence_chars` (20,000 characters by default).
+- An `llm_judge` whose prompt template uses `{{context}}` gets the run's trace: which steps ran, in what order, and their errors. It got `null` unless the judge was configured with a context, so a judge made in Studio couldn't see what the agent did. A configured context is still used first. The trace has no tool arguments or results, and is cut at `max_evidence_chars` (20,000 characters by default). `{{context.field}}` picks one value from the full trace, with the same limit.
 
 ## [0.13.2] - 2026-12-18
 

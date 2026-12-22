@@ -132,6 +132,48 @@ func TestLLMJudgeContextIsCutForALongRun(t *testing.T) {
 	}
 }
 
+func TestLLMJudgeContextIsTheSameWhenATemplateAlsoPicksAField(t *testing.T) {
+	steps := make([]any, 2000)
+	for index := range steps {
+		steps[index] = judgeStep(index, "search", map[string]any{"arguments_ref": "s3://bucket/args"})
+	}
+	for count, run := range map[string]map[string]any{"2": judgeRun(), "2000": judgeTrace(steps...)} {
+		alone := judgePromptFor(t, map[string]any{"prompt_template": "TRACE:{{context}}"}, run)
+		both := judgePromptFor(t, map[string]any{"prompt_template": "{{context.features.tool_call_count}} TRACE:{{context}}"}, run)
+		if both != count+" "+alone || strings.Contains(both, "s3://") {
+			t.Fatalf("%s steps: picking a field changed the context (%d characters, %d alone)", count, len(both), len(alone))
+		}
+	}
+}
+
+func TestLLMJudgeContextCutsALongPickedField(t *testing.T) {
+	steps := make([]any, 2000)
+	for index := range steps {
+		steps[index] = judgeStep(index, "search", nil)
+	}
+	prompt := judgePromptFor(t, map[string]any{
+		"prompt_template":    "{{context.execution_steps.1999.index}} TRACE:{{context.execution_steps}}",
+		"max_evidence_chars": 5000,
+	}, judgeTrace(steps...))
+	if !strings.HasPrefix(prompt, "1999 ") {
+		t.Fatalf("prompt starts with %q", prompt[:20])
+	}
+	got, ok := judgeContextIn(t, prompt).(map[string]any)
+	if !ok || got["truncated"] != true || len(got["evidence_excerpt"].(string)) != 5000 {
+		t.Fatalf("the picked field was not cut: %d characters", len(prompt))
+	}
+}
+
+func TestLLMJudgeContextMissingFieldIsAConfigurationError(t *testing.T) {
+	_, err := runLLMJudge(context.Background(), ScorerRequest{Output: "refunded", TraceEvalContext: judgeRun(), Config: map[string]any{
+		"model": "gpt-test", "choice_scores": map[string]float64{"Pass": 1, "Fail": 0},
+		"prompt_template": "{{context}} {{context.nope}}",
+	}})
+	if err == nil || !strings.Contains(err.Error(), "variable not found: context.nope") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestLLMJudgeContextIsNullWithoutATrace(t *testing.T) {
 	for _, trace := range []any{nil, "text", []any{}} {
 		if got := judgeContextIn(t, judgePromptFor(t, map[string]any{"prompt_template": "TRACE:{{context}}"}, trace)); got != nil {

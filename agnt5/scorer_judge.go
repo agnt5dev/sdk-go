@@ -181,11 +181,20 @@ func buildJudgePrompt(request ScorerRequest, criteria, promptTemplate string, ch
 // IDs, storage references and the redaction policy.
 var judgeTraceFields = []string{"task", "session", "plan", "execution_steps", "features"}
 
-var judgeTemplateContextField = regexp.MustCompile(`{{\s*context\.`)
+// judgeTraceContext is a run's trace, as a prompt template reads it.
+// {{context}} is steps. {{context.field}} picks from the whole trace, cut at
+// maxChars.
+type judgeTraceContext struct {
+	steps    any
+	trace    map[string]any
+	maxChars int
+}
 
 // judgeTemplateContext returns what {{context}} holds in an llm_judge prompt
 // template. A configured context wins. Otherwise it is the run's trace, for a
 // template that names it: which steps ran, in what order, and their errors.
+// {{context.field}} picks from the whole trace. Both are cut at
+// max_evidence_chars.
 func judgeTemplateContext(request ScorerRequest, promptTemplate string) any {
 	for _, key := range []string{"context_data", "context"} {
 		if value := request.Config[key]; !isEmptyJudgeValue(value) {
@@ -200,17 +209,14 @@ func judgeTemplateContext(request ScorerRequest, promptTemplate string) any {
 	if trace == nil {
 		return configured
 	}
-	if judgeTemplateContextField.MatchString(promptTemplate) {
-		// The template picks its own fields, so leave them all in place.
-		return trace
-	}
 	steps := make(map[string]any, len(judgeTraceFields))
 	for _, field := range judgeTraceFields {
 		if value := withoutEmptyJudgeFields(trace[field]); !isEmptyJudgeValue(value) {
 			steps[field] = value
 		}
 	}
-	return truncateJudgeEvidence(steps, judgeMaxEvidenceChars(request.Config))
+	maxChars := judgeMaxEvidenceChars(request.Config)
+	return judgeTraceContext{steps: truncateJudgeEvidence(steps, maxChars), trace: trace, maxChars: maxChars}
 }
 
 // judgeTraceMap returns the trace as decoded JSON, or nil when there is none.
@@ -706,6 +712,16 @@ func selectTemplateValue(values map[string]any, selector string) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s", selector)
 	}
+	if run, ok := value.(judgeTraceContext); ok {
+		if len(parts) == 1 {
+			return run.steps, nil
+		}
+		picked, err := selectTemplateValue(map[string]any{parts[0]: run.trace}, selector)
+		if err != nil {
+			return nil, err
+		}
+		return truncateJudgeEvidence(picked, run.maxChars), nil
+	}
 	for _, part := range parts[1:] {
 		switch typed := value.(type) {
 		case map[string]any:
@@ -781,7 +797,7 @@ func absFloat(value float64) float64 {
 	return value
 }
 
-func truncateJudgeEvidence(evidence map[string]any, maxChars int) map[string]any {
+func truncateJudgeEvidence(evidence any, maxChars int) any {
 	encoded, err := json.Marshal(evidence)
 	if err != nil || len(encoded) <= maxChars {
 		return evidence
