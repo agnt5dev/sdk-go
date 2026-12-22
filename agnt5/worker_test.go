@@ -9,7 +9,7 @@ import (
 
 func TestNewWorkerDefaultServiceVersion(t *testing.T) {
 	worker := NewWorker("svc")
-	if got := worker.ServiceVersion(); got != "0.13.2" {
+	if got := worker.ServiceVersion(); got != "0.14.0" {
 		t.Fatalf("default service version: %q", got)
 	}
 }
