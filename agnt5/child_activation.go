@@ -3,6 +3,7 @@ package agnt5
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +16,46 @@ func runDelegatedChild(
 	target *Agent,
 	input AgentInput,
 	joinPolicy ChildJoinPolicy,
+) (AgentResult, error) {
+	return runChildAgent(ctx, target, input, joinPolicy, false)
+}
+
+const childFailedCode = "CHILD_FAILED"
+
+// recordedChildFailure returns the error a child agent ended with on an
+// earlier attempt, or nil when the record isn't the child's own failure.
+func recordedChildFailure(begin *pb.BeginActivationResponse, targetName string) error {
+	receipt := begin.GetUnknownOutcome()
+	if receipt.GetErrorCode() == toolCannotPauseCode {
+		return delegatedAgentCannotPause(targetName)
+	}
+	if receipt.GetErrorCode() != childFailedCode {
+		return nil
+	}
+	payload, err := inlineActivationBytes(receipt.GetErrorData())
+	if err != nil {
+		return nil
+	}
+	var recorded struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(payload, &recorded) != nil || recorded.Message == "" {
+		return nil
+	}
+	return errors.New(recorded.Message)
+}
+
+// runChildAgent runs target as one durable child of the current run.
+// failureIsResult is for a caller that handles the child's error and carries
+// on, as an agent does when it hands the error to its model. The failure is
+// then final: a resumed run gets the same error instead of running the child
+// again, and a required child that failed doesn't hold the run open.
+func runChildAgent(
+	ctx *Context,
+	target *Agent,
+	input AgentInput,
+	joinPolicy ChildJoinPolicy,
+	failureIsResult bool,
 ) (AgentResult, error) {
 	if ctx.Metadata(durableActivationV1Capability) != "true" {
 		return target.Run(ctx, input)
@@ -114,18 +155,25 @@ func runDelegatedChild(
 		}),
 	})
 	if err != nil {
-		return AgentResult{}, err
+		return AgentResult{}, &unrecordedToolCallError{err}
 	}
 	// Every way out ends this activation's count, including an output that can't be encoded.
 	defer ctx.shared.activity.settledIfAdmitted(begin)
 	if begin.GetActivationId() != expectedID {
-		return AgentResult{}, newActivationError(
+		return AgentResult{}, &unrecordedToolCallError{newActivationError(
 			ActivationErrorUnknownOutcome,
 			fmt.Sprintf("runtime returned child activation ID %q, want %q", begin.GetActivationId(), expectedID),
 			begin.GetActivationId(),
 			begin.GetAttempt(),
 			nil,
-		)
+		)}
+	}
+	// These say the child can't go ahead now, not how it ended.
+	switch begin.GetOutcome() {
+	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED:
+		return AgentResult{}, &unrecordedToolCallError{activationBeginDecisionError(begin, "child")}
 	}
 	if begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY {
 		payload, payloadErr := inlineActivationBytes(begin.GetReplayResult())
@@ -139,16 +187,21 @@ func runDelegatedChild(
 		return replayed, nil
 	}
 	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+		if failureIsResult {
+			if recorded := recordedChildFailure(begin, target.Name); recorded != nil {
+				return AgentResult{}, recorded
+			}
+		}
 		return AgentResult{}, activationBeginDecisionError(begin, "child")
 	}
 	if begin.GetAttempt() == 0 || len(begin.GetFenceToken()) == 0 {
-		return AgentResult{}, newActivationError(
+		return AgentResult{}, &unrecordedToolCallError{newActivationError(
 			ActivationErrorUnknownOutcome,
 			"child EXECUTE receipt is missing fenced authority",
 			begin.GetActivationId(),
 			begin.GetAttempt(),
 			nil,
-		)
+		)}
 	}
 	execution := ActivationExecution{
 		ActivationID:   begin.GetActivationId(),
@@ -164,6 +217,15 @@ func runDelegatedChild(
 	startedAt := time.Now()
 	result, childErr := target.Run(childCtx, input)
 	if childErr != nil {
+		errorCode := childFailedCode
+		if failureIsResult && errors.Is(childErr, ErrToolCannotPause) {
+			errorCode = toolCannotPauseCode
+		}
+		// A child that stopped because a tool call of its own couldn't be
+		// confirmed has no result yet. The caller stops too, and a resumed run
+		// must be able to run the child again to finish it.
+		var unrecorded *unrecordedToolCallError
+		final := failureIsResult && !errors.As(childErr, &unrecorded)
 		errorData, _ := json.Marshal(map[string]string{
 			"message": childErr.Error(),
 			"type":    fmt.Sprintf("%T", childErr),
@@ -174,23 +236,23 @@ func runDelegatedChild(
 			ActivationId:             begin.GetActivationId(),
 			Attempt:                  begin.GetAttempt(),
 			FenceToken:               cloneBytes(begin.GetFenceToken()),
-			ErrorCode:                "CHILD_FAILED",
+			ErrorCode:                errorCode,
 			ErrorData:                inlineActivationPayload(errorData),
-			Retryable:                true,
+			Retryable:                !final,
 			ExternalOutcomeCertainty: pb.ActivationExternalOutcomeCertainty_ACTIVATION_EXTERNAL_OUTCOME_CERTAINTY_UNKNOWN,
 			LatencyMs:                time.Since(startedAt).Milliseconds(),
 		})
 		if failErr != nil {
-			return AgentResult{}, fmt.Errorf("agnt5: record child %q failure: %w (child error: %v)", target.Name, failErr, childErr)
+			return AgentResult{}, &unrecordedToolCallError{fmt.Errorf("agnt5: record child %q failure: %w (child error: %v)", target.Name, failErr, childErr)}
 		}
 		if !failed.GetAccepted() || failed.GetActivationId() != begin.GetActivationId() || failed.GetAttempt() != begin.GetAttempt() {
-			return AgentResult{}, newActivationError(
+			return AgentResult{}, &unrecordedToolCallError{newActivationError(
 				ActivationErrorUnknownOutcome,
 				"runtime returned an invalid child failure receipt",
 				begin.GetActivationId(),
 				begin.GetAttempt(),
 				childErr,
-			)
+			)}
 		}
 		return AgentResult{}, childErr
 	}
@@ -210,16 +272,16 @@ func runDelegatedChild(
 		Usage:        &pb.ActivationUsage{LatencyMs: time.Since(startedAt).Milliseconds()},
 	})
 	if err != nil {
-		return AgentResult{}, err
+		return AgentResult{}, &unrecordedToolCallError{err}
 	}
 	if !completed.GetAccepted() || completed.GetActivationId() != begin.GetActivationId() || completed.GetAttempt() != begin.GetAttempt() {
-		return AgentResult{}, newActivationError(
+		return AgentResult{}, &unrecordedToolCallError{newActivationError(
 			ActivationErrorUnknownOutcome,
 			"runtime returned an invalid child completion receipt",
 			begin.GetActivationId(),
 			begin.GetAttempt(),
 			nil,
-		)
+		)}
 	}
 	return result, nil
 }

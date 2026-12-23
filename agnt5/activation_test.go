@@ -79,6 +79,8 @@ func (w *recordingActivationWriter) CompleteActivation(_ context.Context, reques
 }
 
 func (w *recordingActivationWriter) FailActivation(_ context.Context, request *pb.FailActivationRequest) (*pb.FailActivationResponse, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.failRequests = append(w.failRequests, request)
 	if w.failErr != nil {
 		return nil, w.failErr

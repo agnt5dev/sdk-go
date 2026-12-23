@@ -38,7 +38,7 @@ func durableToolCannotPause(toolName string) *ToolCannotPauseError {
 
 func delegatedAgentCannotPause(agentName string) *ToolCannotPauseError {
 	return &ToolCannotPauseError{
-		Message: fmt.Sprintf("agent %q asked for user input after a handoff, and a delegated agent cannot pause. "+
+		Message: fmt.Sprintf("agent %q asked for user input while another agent was running it, through a handoff or AsTool, and cannot pause there. "+
 			"Give the tool that asks to the agent the workflow runs", agentName),
 	}
 }

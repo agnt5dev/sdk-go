@@ -217,6 +217,11 @@ err := agnt5.RegisterScorer(worker, agnt5.ScorerConfig{
 })
 ```
 
+A scorer can check how the agent worked with `request.ToolCalls()`,
+`request.ToolCallNames()` and `request.TotalTokens()`. A deployed scorer receives
+`TraceEvalContext`, not `Trace`, so its tool calls have a name, status and timing
+but no arguments.
+
 ## Agents and chat
 
 `NewAgent` requires an explicit `LanguageModel`; the Go SDK does not silently

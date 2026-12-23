@@ -168,7 +168,42 @@ func (r *ToolRegistry) CallTool(ctx context.Context, name string, input map[stri
 type agentToolCallOptions struct {
 	toolCallID string
 	iteration  int
+	// recordedOutput receives the JSON the runtime recorded for the call, the
+	// same bytes when the tool runs and when a resumed run replays it.
+	recordedOutput *[]byte
+	// failureIsResult is set by a caller that handles the tool's error and
+	// carries on, as an agent does when it hands the error to the model. The
+	// failure is then final whatever the recovery policy, so a resumed run
+	// gets the same error instead of a new attempt's outcome.
+	failureIsResult bool
 }
+
+// recordedToolError is the error a tool returned on an earlier attempt.
+type recordedToolError struct{ message string }
+
+func (e *recordedToolError) Error() string { return e.message }
+
+// recordedToolFailure returns the tool's own error from an earlier attempt, or
+// nil. Any other recorded code, such as a worker lost mid-call, means nobody
+// saw the tool fail, so its outcome stays unknown.
+func recordedToolFailure(begin *pb.BeginActivationResponse) error {
+	if begin.GetUnknownOutcome().GetErrorCode() != toolFailedCode {
+		return nil
+	}
+	payload, err := inlineActivationBytes(begin.GetUnknownOutcome().GetErrorData())
+	if err != nil {
+		return nil
+	}
+	var recorded struct {
+		Message *string `json:"message"`
+	}
+	if json.Unmarshal(payload, &recorded) != nil || recorded.Message == nil {
+		return nil
+	}
+	return &recordedToolError{message: *recorded.Message}
+}
+
+const toolFailedCode = "TOOL_FAILED"
 
 // toolTakesDurablePath reports whether invokeAgentTool will journal the call
 // as a TOOL activation (the record then owns the tool_call lifecycle).
@@ -265,18 +300,25 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 		}),
 	})
 	if err != nil {
-		return nil, err
+		return nil, &unrecordedToolCallError{err}
 	}
 	// Every way out ends this activation's count, including an output that can't be encoded.
 	defer ctx.shared.activity.settledIfAdmitted(begin)
 	if begin.GetActivationId() != expectedActivationID {
-		return nil, newActivationError(
+		return nil, &unrecordedToolCallError{newActivationError(
 			ActivationErrorUnknownOutcome,
 			fmt.Sprintf("runtime returned activation ID %q, want %q", begin.GetActivationId(), expectedActivationID),
 			begin.GetActivationId(),
 			begin.GetAttempt(),
 			nil,
-		)
+		)}
+	}
+	// These say the call can't go ahead now, not how it ended.
+	switch begin.GetOutcome() {
+	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED:
+		return nil, &unrecordedToolCallError{activationBeginDecisionError(begin, "tool")}
 	}
 	if begin.GetUnknownOutcome().GetErrorCode() == toolCannotPauseCode {
 		return nil, durableToolCannotPause(tool.Name)
@@ -290,19 +332,27 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 		if err := json.Unmarshal(payload, &replayed); err != nil {
 			return nil, fmt.Errorf("agnt5: decode replayed tool %q: %w", tool.Name, err)
 		}
+		if options.recordedOutput != nil {
+			*options.recordedOutput = payload
+		}
 		return replayed, nil
 	}
 	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+		if options.failureIsResult {
+			if recorded := recordedToolFailure(begin); recorded != nil {
+				return nil, recorded
+			}
+		}
 		return nil, activationBeginDecisionError(begin, "tool")
 	}
 	if begin.GetAttempt() == 0 || len(begin.GetFenceToken()) == 0 {
-		return nil, newActivationError(
+		return nil, &unrecordedToolCallError{newActivationError(
 			ActivationErrorUnknownOutcome,
 			"EXECUTE receipt is missing fenced authority",
 			begin.GetActivationId(),
 			begin.GetAttempt(),
 			nil,
-		)
+		)}
 	}
 	execution := ActivationExecution{
 		ActivationID:   begin.GetActivationId(),
@@ -314,7 +364,7 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 	handlerCtx.cannotPause = durableToolCannotPause(tool.Name)
 	output, userErr := tool.Handler(handlerCtx, cloneAnyMap(input))
 	if userErr != nil {
-		errorCode := "TOOL_FAILED"
+		errorCode := toolFailedCode
 		cannotPause := errors.Is(userErr, ErrToolCannotPause)
 		if cannotPause {
 			errorCode = toolCannotPauseCode
@@ -323,7 +373,8 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			"message": userErr.Error(),
 			"type":    fmt.Sprintf("%T", userErr),
 		})
-		retryable := !cannotPause && (policy == RecoveryPolicyIdempotentRetry || policy == RecoveryPolicyDurableSteps)
+		retryable := !cannotPause && !options.failureIsResult &&
+			(policy == RecoveryPolicyIdempotentRetry || policy == RecoveryPolicyDurableSteps)
 		failed, failErr := ctx.activationWriter.FailActivation(ctx, &pb.FailActivationRequest{
 			ProjectId:                ctx.projectID,
 			RunId:                    ctx.RunID(),
@@ -340,22 +391,25 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			if cannotPause {
 				return nil, fmt.Errorf("%w (recording the failure: %v)", userErr, failErr)
 			}
-			return nil, fmt.Errorf("agnt5: record failure for tool %q: %w (tool error: %v)", tool.Name, failErr, userErr)
+			return nil, &unrecordedToolCallError{fmt.Errorf("agnt5: record failure for tool %q: %w (tool error: %v)", tool.Name, failErr, userErr)}
 		}
 		if !failed.GetAccepted() || failed.GetActivationId() != begin.GetActivationId() || failed.GetAttempt() != begin.GetAttempt() {
-			return nil, newActivationError(
+			return nil, &unrecordedToolCallError{newActivationError(
 				ActivationErrorUnknownOutcome,
 				"runtime returned an invalid tool failure receipt",
 				begin.GetActivationId(),
 				begin.GetAttempt(),
 				userErr,
-			)
+			)}
 		}
 		return nil, userErr
 	}
 	payload, err := json.Marshal(output)
 	if err != nil {
 		return nil, fmt.Errorf("agnt5: encode tool %q output: %w", tool.Name, err)
+	}
+	if options.recordedOutput != nil {
+		*options.recordedOutput = payload
 	}
 	outputDigest := sha256.Sum256(payload)
 	completed, err := ctx.activationWriter.CompleteActivation(ctx, &pb.CompleteActivationRequest{
@@ -369,16 +423,16 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 		Usage:        &pb.ActivationUsage{LatencyMs: time.Since(startedAt).Milliseconds()},
 	})
 	if err != nil {
-		return nil, err
+		return nil, &unrecordedToolCallError{err}
 	}
 	if !completed.GetAccepted() || completed.GetActivationId() != begin.GetActivationId() || completed.GetAttempt() != begin.GetAttempt() {
-		return nil, newActivationError(
+		return nil, &unrecordedToolCallError{newActivationError(
 			ActivationErrorUnknownOutcome,
 			"runtime returned an invalid tool completion receipt",
 			begin.GetActivationId(),
 			begin.GetAttempt(),
 			nil,
-		)
+		)}
 	}
 	return output, nil
 }
