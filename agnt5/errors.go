@@ -1,6 +1,7 @@
 package agnt5
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -109,6 +110,16 @@ type unrecordedToolCallError struct{ cause error }
 func (e *unrecordedToolCallError) Error() string { return e.cause.Error() }
 func (e *unrecordedToolCallError) Unwrap() error { return e.cause }
 
+// clientConnectionClosing is the message gRPC gives a call on a connection
+// this process closed. Its code is CANCELLED, but nothing will answer on that
+// connection again.
+const clientConnectionClosing = "the client connection is closing"
+
+// isRetryableActivationRPCError reports whether the same request can go again:
+// the runtime was unreachable, moving or hung, and didn't decide the call. A
+// coordinator whose call to a hung runtime node times out answers CANCELLED,
+// the code gRPC also gives a caller that cancelled, so check the caller's own
+// context before resending.
 func isRetryableActivationRPCError(err error) bool {
 	grpcStatus, ok := status.FromError(err)
 	if !ok {
@@ -119,8 +130,11 @@ func isRetryableActivationRPCError(err error) bool {
 			return false
 		}
 	}
-	if grpcStatus.Code() == codes.Unavailable || grpcStatus.Code() == codes.DeadlineExceeded || grpcStatus.Code() == codes.Unknown {
+	switch grpcStatus.Code() {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.Unknown:
 		return true
+	case codes.Canceled:
+		return !strings.Contains(grpcStatus.Message(), clientConnectionClosing)
 	}
 	message := strings.ToLower(grpcStatus.Message())
 	for _, fragment := range []string{
@@ -143,7 +157,10 @@ func isRetryableActivationRPCError(err error) bool {
 	return false
 }
 
-func activationRPCError(operation string, err error) error {
+// activationRPCError turns a failed activation call into an ActivationError.
+// ctx is the caller's: CANCELLED from a runtime that hung, while the caller
+// still waits, means the outcome is unknown, not that the step was cancelled.
+func activationRPCError(ctx context.Context, operation string, err error) error {
 	grpcStatus, ok := status.FromError(err)
 	if !ok {
 		return newActivationError(ActivationErrorUnknownOutcome, operation+" failed without a gRPC status", "", 0, err)
@@ -159,7 +176,7 @@ func activationRPCError(operation string, err error) error {
 	code := ActivationErrorUnknownOutcome
 	if grpcStatus.Code() == codes.Unimplemented {
 		code = ActivationErrorDurabilityUnavailable
-	} else if grpcStatus.Code() == codes.Canceled {
+	} else if grpcStatus.Code() == codes.Canceled && (ctx.Err() != nil || !isRetryableActivationRPCError(err)) {
 		code = ActivationErrorCancelled
 	}
 	return newActivationError(code, fmt.Sprintf("%s failed without typed activation details: %s", operation, grpcStatus.Message()), "", 0, err)
