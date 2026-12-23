@@ -82,7 +82,12 @@ const (
 	streamWriterQueueSize = 256
 )
 
+// waitActivationRPCRetry waits before a call goes again. It is false once the
+// caller's context ended, which stops the resends.
 func waitActivationRPCRetry(ctx context.Context, attempt int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
 	defer timer.Stop()
 	select {
@@ -405,7 +410,7 @@ func (w *engineEventWriter) BeginActivation(ctx context.Context, req *pb.BeginAc
 			return resp, nil
 		}
 		if attempt+1 >= activationRPCAttempts || !isRetryableActivationRPCError(err) || !waitActivationRPCRetry(ctx, attempt) {
-			return nil, activationRPCError("BeginActivation", err)
+			return nil, activationRPCError(ctx, "BeginActivation", err)
 		}
 	}
 	panic("activation retry loop must return")
@@ -429,7 +434,7 @@ func (w *engineEventWriter) CompleteActivation(ctx context.Context, req *pb.Comp
 			return resp, nil
 		}
 		if attempt+1 >= activationRPCAttempts || !isRetryableActivationRPCError(err) || !waitActivationRPCRetry(ctx, attempt) {
-			return nil, activationRPCError("CompleteActivation", err)
+			return nil, activationRPCError(ctx, "CompleteActivation", err)
 		}
 	}
 	panic("activation retry loop must return")
@@ -478,7 +483,7 @@ func (w *engineEventWriter) FailActivation(ctx context.Context, req *pb.FailActi
 			return resp, nil
 		}
 		if attempt+1 >= activationRPCAttempts || !isRetryableActivationRPCError(err) || !waitActivationRPCRetry(ctx, attempt) {
-			return nil, activationRPCError("FailActivation", err)
+			return nil, activationRPCError(ctx, "FailActivation", err)
 		}
 	}
 	panic("activation retry loop must return")

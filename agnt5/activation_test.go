@@ -381,7 +381,7 @@ func TestActivationRPCErrorUsesTypedRuntimeDetail(t *testing.T) {
 		t.Fatalf("status details: %v", err)
 	}
 
-	mapped := activationRPCError("BeginActivation", grpcStatus.Err())
+	mapped := activationRPCError(context.Background(), "BeginActivation", grpcStatus.Err())
 	var activationErr *ActivationError
 	if !errors.As(mapped, &activationErr) || activationErr.Code != ActivationErrorNondeterministicReplay ||
 		activationErr.ActivationID != "actv1_conflict" || activationErr.Attempt != 2 {
@@ -402,7 +402,7 @@ func TestActivationRPCErrorPreservesRequiredChildRecoveryFailure(t *testing.T) {
 		t.Fatalf("status details: %v", err)
 	}
 
-	mapped := activationRPCError("CompleteActivation", grpcStatus.Err())
+	mapped := activationRPCError(context.Background(), "CompleteActivation", grpcStatus.Err())
 	var activationErr *ActivationError
 	if !errors.As(mapped, &activationErr) || activationErr.Code != ActivationErrorRequiredChildUnresolved ||
 		activationErr.ActivationID != "actv1_parent" || activationErr.Attempt != 3 {
