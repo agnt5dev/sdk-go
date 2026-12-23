@@ -52,6 +52,11 @@ type Invocation struct {
 	LeaseID        string
 	IsStreaming    bool
 	StreamFallback bool
+
+	// nothingRecorded is set only from a pull job assignment the runtime
+	// marked as having no activation recorded. Metadata can't set it: a
+	// pushed request's metadata is the caller's own.
+	nothingRecorded bool
 }
 
 // InvocationResult is the language-local result of executing a component.

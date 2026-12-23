@@ -68,6 +68,7 @@ type engineEventWriter struct {
 	streamCancel context.CancelFunc
 	streamCount  int64
 	streamOps    chan streamWriterOp
+	writes       *activationWriteBatcher
 }
 
 type streamWriterOp struct {
@@ -96,6 +97,7 @@ func newEngineEventWriter(client pb.EngineServiceClient) *engineEventWriter {
 	w := &engineEventWriter{
 		client:    client,
 		streamOps: make(chan streamWriterOp, streamWriterQueueSize),
+		writes:    &activationWriteBatcher{client: client},
 	}
 	if client != nil {
 		go w.runStreamWriter()
@@ -431,6 +433,31 @@ func (w *engineEventWriter) CompleteActivation(ctx context.Context, req *pb.Comp
 		}
 	}
 	panic("activation retry loop must return")
+}
+
+// WriteActivation records one step write through the worker's shared batcher.
+func (w *engineEventWriter) WriteActivation(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
+	if w == nil {
+		return nil, errActivationWritesUnsupported
+	}
+	return w.writes.submit(ctx, target, write)
+}
+
+func (w *engineEventWriter) queueActivationWrite(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) activationWriteWait {
+	if w == nil {
+		return activationWriteFailed(errActivationWritesUnsupported)
+	}
+	return w.writes.queue(ctx, target, write)
+}
+
+func (w *engineEventWriter) activationWritesAvailable() bool {
+	return w != nil && w.writes.available()
+}
+
+func (w *engineEventWriter) resetActivationWrites() {
+	if w != nil {
+		w.writes.reset()
+	}
 }
 
 func (w *engineEventWriter) FailActivation(ctx context.Context, req *pb.FailActivationRequest) (response *pb.FailActivationResponse, resultErr error) {

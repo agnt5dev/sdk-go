@@ -84,6 +84,7 @@ type Worker struct {
 	durableActivationWhy  string
 	pullLifecycleOn       bool
 	serverSlotScalingOn   bool
+	activationWritesOn    bool
 	foldMu                sync.Mutex
 	lifecycleFolds        map[string]*lifecycleFold
 	externalMu            sync.Mutex

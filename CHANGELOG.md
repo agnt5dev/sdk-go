@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Workflow steps take one runtime call instead of two when the runtime offers `activation_writes_v1` and assigns a run with nothing recorded: the worker runs the step, then records its start and outcome with one `WriteActivations` call. Writes from concurrent runs share calls of at most 256 writes and 1 MiB, and each run is in one call at a time, so a slow partition holds up only its own runs. A step that hands off to another agent records its start before the child run begins. The SDK goes back to `BeginActivation` and `CompleteActivation` on its own, with one warning, when the runtime doesn't serve the call or the run already has recorded steps, and uses step writes again when a new worker session offers them. Set `AGNT5_ACTIVATION_WRITES=classic` to always use the two calls.
+
 ## [0.14.0] - 2026-12-22
 
 Includes the changes prepared as 0.13.2, which was not released.
