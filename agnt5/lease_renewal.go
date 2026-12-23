@@ -13,7 +13,7 @@ const defaultPushLeaseTimeout = 120 * time.Second
 
 type executionLeaseAuthority struct {
 	workerID       string
-	workerSession  string
+	pullSession    *pullSession // nil for a push lease
 	projectID      string
 	deploymentID   string
 	runID          string
@@ -26,9 +26,13 @@ type executionLeaseAuthority struct {
 
 func (a executionLeaseAuthority) request() *pb.RenewJobLeaseRequest {
 	attempt := a.attempt
+	sessionID := ""
+	if a.pullSession != nil {
+		sessionID = a.pullSession.current()
+	}
 	return &pb.RenewJobLeaseRequest{
 		WorkerId:        a.workerID,
-		WorkerSessionId: a.workerSession,
+		WorkerSessionId: sessionID,
 		RunId:           a.runID,
 		LeaseId:         a.leaseID,
 		LeaseTimeoutMs:  a.leaseTimeout.Milliseconds(),
@@ -119,6 +123,7 @@ func startExecutionLeaseRenewal(
 		if authority.leaseTimeout < time.Second {
 			delay = 0
 		}
+		retriedNewSession := false
 		for {
 			remaining := time.Until(authority.leaseExpiresAt)
 			if remaining <= 0 {
@@ -137,13 +142,32 @@ func startExecutionLeaseRenewal(
 			}
 
 			rpcCtx, rpcCancel := context.WithDeadline(renewCtx, authority.leaseExpiresAt)
-			response, err := client.RenewJobLease(rpcCtx, authority.request())
+			request := authority.request()
+			response, err := client.RenewJobLease(rpcCtx, request)
 			rpcCancel()
 			if err == nil && response.GetRenewed() {
 				authority.leaseExpiresAt = time.UnixMilli(response.GetLeaseExpiresAtMs())
 				delay = jitterLeaseRenewInterval(authority.leaseTimeout)
 				continue
 			}
+			// An expired session says nothing about the lease, which is still
+			// this worker's until it runs out. Renew it under a new session
+			// rather than cancel a healthy job.
+			sessionRefused := isExpiredSessionRefusal(err) || (err == nil &&
+				response.GetOutcome() == pb.LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE)
+			if sessionRefused && authority.pullSession != nil {
+				delay = activeLeaseDangerRetry(authority.leaseTimeout)
+				refreshErr := authority.pullSession.refresh(renewCtx, request.GetWorkerSessionId())
+				// Go again at once under a new session, but only once: a
+				// runtime that refuses that one too, say before it can route
+				// to it, must not be asked for sessions without a pause.
+				if refreshErr == nil && !retriedNewSession {
+					retriedNewSession = true
+					delay = 0
+				}
+				continue
+			}
+			retriedNewSession = false
 			if err == nil {
 				outcome := response.GetOutcome()
 				if outcome == pb.LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_UNSPECIFIED {

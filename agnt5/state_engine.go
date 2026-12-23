@@ -163,7 +163,12 @@ func stateWriteAuthorityFromContext(ctx context.Context, scope StateScope, names
 		return stateWriteAuthority{}, errors.New("agnt5: run-scoped state namespace does not match the active run")
 	}
 	workerID := runCtx.Metadata("worker_id")
+	// Unlike a durable step, a state write needs the session to be active, so
+	// it names the one the worker holds now, not the one the job came on.
 	workerSessionID := runCtx.Metadata("worker_session_id")
+	if session := pullSessionFromContext(ctx); session != nil && workerSessionID != "" {
+		workerSessionID = session.current()
+	}
 	if workerID == "" || workerSessionID == "" || runCtx.LeaseID() == "" {
 		return stateWriteAuthority{}, errors.New("agnt5: run-scoped state write is missing parked-poll authority")
 	}

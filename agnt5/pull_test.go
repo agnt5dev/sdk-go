@@ -940,7 +940,7 @@ func TestWorkerRunPullReregistersImmediatelyAfterPermissionDeniedRenewal(t *test
 	}
 }
 
-func TestWorkerRunPullReregistersAfterPermissionDeniedCompletion(t *testing.T) {
+func TestWorkerRunPullCompletesUnderANewSessionAfterItsOwnExpires(t *testing.T) {
 	denied := status.Error(codes.PermissionDenied, "worker session is not active")
 	server := &testEngine{
 		job: &pb.JobAssignment{
@@ -951,7 +951,7 @@ func TestWorkerRunPullReregistersAfterPermissionDeniedCompletion(t *testing.T) {
 			InputData:     []byte(`{"name":"Ada"}`),
 			LeaseId:       "lease-session-1",
 		},
-		completeErrs: []error{denied, denied, denied},
+		completeErrs: []error{denied},
 		registerIDs:  []string{"session-1", "session-2"},
 		registered:   make(chan *pb.RegisterWorkerSessionRequest, 2),
 		completed:    make(chan *pb.CompleteJobRequest, 3),
@@ -980,10 +980,13 @@ func TestWorkerRunPullReregistersAfterPermissionDeniedCompletion(t *testing.T) {
 		done <- worker.Run(ctx)
 	}()
 	<-server.registered
-	for i := 0; i < defaultCompleteJobAttempts; i++ {
+	for i, want := range []string{"session-1", "session-2"} {
 		completion := <-server.completed
-		if completion.GetWorkerSessionId() != "session-1" {
-			t.Fatalf("completion %d session = %q, want session-1", i, completion.GetWorkerSessionId())
+		if completion.GetWorkerSessionId() != want {
+			t.Fatalf("completion %d session = %q, want %s", i, completion.GetWorkerSessionId(), want)
+		}
+		if completion.GetLeaseId() != "lease-session-1" || !completion.GetSuccess() {
+			t.Fatalf("completion %d = %v, want the job's own result under its own lease", i, completion)
 		}
 	}
 	<-server.registered
@@ -1090,7 +1093,7 @@ func TestReportPullCapacitySignalsRepeatedPermissionDenied(t *testing.T) {
 	go worker.reportPullCapacity(
 		ctx,
 		client,
-		"session-1",
+		newPullSession("session-1", nil),
 		config,
 		&openPollSlots,
 		&activeSlots,
@@ -1416,9 +1419,9 @@ func TestRunPullSlotRetiresOnNegotiatedScaleDown(t *testing.T) {
 	var totalSlots atomic.Uint32
 	totalSlots.Store(2)
 	retired, err := worker.runPullSlot(
-		context.Background(), client, "session-1", config, 1,
+		context.Background(), client, newPullSession("session-1", nil), config, 1,
 		&openPollSlots, &activeSlots, &totalSlots,
-		nil, make(chan pullSlotEvent, 1),
+		make(chan pullSlotEvent, 1),
 	)
 	if err != nil || !retired {
 		t.Fatalf("scale-down result: retired=%v err=%v", retired, err)
@@ -1463,7 +1466,7 @@ func TestIsTerminalPullResponseRecognizesPausedLifecycle(t *testing.T) {
 
 func TestCompletePolledJobRejectsMismatchedLease(t *testing.T) {
 	worker := NewWorker("svc", WithWorkerID("worker-pull"), WithProjectID("proj-1"))
-	err := worker.completePolledJob(context.Background(), nil, "session-1",
+	err := worker.completePolledJob(context.Background(), nil, newPullSession("session-1", nil),
 		&pb.JobAssignment{
 			JobId:   "job-1",
 			RunId:   "job-1",
@@ -1497,6 +1500,7 @@ func TestExecutePolledJobRejectsForgedMetadataLeaseBeforeHandler(t *testing.T) {
 	err := worker.executePolledJob(
 		context.Background(),
 		nil,
+		newPullSession("session-1", nil),
 		"session-1",
 		defaultClaimTimeoutMS,
 		&pb.JobAssignment{
@@ -1507,7 +1511,6 @@ func TestExecutePolledJobRejectsForgedMetadataLeaseBeforeHandler(t *testing.T) {
 			InputData:     []byte(`{}`),
 			Metadata:      map[string]string{"lease_id": "forged-lease"},
 		},
-		nil,
 		nil,
 	)
 	if err == nil || !strings.Contains(err.Error(), "no typed lease_id") {
@@ -1557,7 +1560,7 @@ func TestCompletePolledJobRetriesTransientFailure(t *testing.T) {
 	worker := NewWorker("svc", WithWorkerID("worker-pull"), WithProjectID("proj-1"))
 	request := &pb.CompleteJobRequest{JobId: "job-retry", LeaseId: "lease-1"}
 
-	err := worker.completePolledJobRequestWithRetry(context.Background(), client, request, 20*time.Millisecond, 2, time.Millisecond)
+	err := worker.completePolledJobRequestWithRetry(context.Background(), client, newPullSession("session-1", nil), request, 20*time.Millisecond, 2, time.Millisecond)
 	if err != nil {
 		t.Fatalf("retry CompleteJob: %v", err)
 	}
@@ -1777,7 +1780,7 @@ func TestValidateAppendBatchResponse(t *testing.T) {
 	}
 }
 
-func newTestEngineListener(t *testing.T, server *testEngine) *bufconn.Listener {
+func newTestEngineListener(t *testing.T, server pb.EngineServiceServer) *bufconn.Listener {
 	t.Helper()
 
 	listener := bufconn.Listen(1024 * 1024)
@@ -1818,7 +1821,7 @@ func collectAppendTypes(t *testing.T, ch <-chan *pb.AppendRequest, count int) []
 	return out
 }
 
-func newTestEngineClient(t *testing.T, server *testEngine) pb.EngineServiceClient {
+func newTestEngineClient(t *testing.T, server pb.EngineServiceServer) pb.EngineServiceClient {
 	t.Helper()
 
 	listener := newTestEngineListener(t, server)

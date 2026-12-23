@@ -91,8 +91,8 @@ func TestCoreMetricsSlotStaysOccupiedThroughAcknowledgment(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = w.runPullSlot(ctx, client, "session", pullSlotConfig{minSlots: 1, maxSlots: 1, claimTimeoutMS: 300000}, 7,
-			&open, &active, &total, make(chan error, 1), make(chan pullSlotEvent, 3))
+		_, _ = w.runPullSlot(ctx, client, newPullSession("session", nil), pullSlotConfig{minSlots: 1, maxSlots: 1, claimTimeoutMS: 300000}, 7,
+			&open, &active, &total, make(chan pullSlotEvent, 3))
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	select {
