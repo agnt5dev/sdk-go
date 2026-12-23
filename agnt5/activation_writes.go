@@ -474,6 +474,9 @@ func (b *activationWriteBatcher) exchange(call []*runWriteBatch) {
 				}
 			}
 		case isRetryableActivationRPCError(err):
+			// The call's context is the batcher's own, so CANCELLED here is
+			// the runtime's. A write whose step was cancelled is dropped from
+			// the queue before the next call.
 			for _, batch := range call {
 				for _, queued := range batch.writes {
 					queued.again = true
@@ -485,7 +488,7 @@ func (b *activationWriteBatcher) exchange(call []*runWriteBatch) {
 		default:
 			for _, batch := range call {
 				for _, queued := range batch.writes {
-					queued.answer = activationWriteAnswer{err: activationRPCError("WriteActivations", err)}
+					queued.answer = activationWriteAnswer{err: activationRPCError(context.Background(), "WriteActivations", err)}
 				}
 			}
 		}

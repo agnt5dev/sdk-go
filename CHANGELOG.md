@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- A step no longer fails when a runtime node hangs while recording it. The coordinator answers such a call with `CANCELLED` once its own timeout passes. The SDK took that for a cancellation and failed the step with `ErrActivationCancelled`. It now sends the same request again, for a step write and for `BeginActivation`, `CompleteActivation` and `FailActivation`, as the Python and TypeScript SDKs do, without running the step's function again. A cancellation of the caller's own context still ends the step at once. If the runtime never answers, the error is now `ErrActivationUnknownOutcome`, because the record may have been written.
+
 ## [0.14.1] - 2026-12-23
 
 ### Added
