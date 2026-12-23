@@ -126,7 +126,7 @@ func runChildAgent(
 	// with one write after it runs isn't active yet, so it records its start
 	// first.
 	if err := ctx.shared.recordStartBeforeChild(ctx, parentID); err != nil {
-		return AgentResult{}, err
+		return AgentResult{}, &unrecordedToolCallError{err}
 	}
 	begin, err := ctx.activationWriter.BeginActivation(ctx, &pb.BeginActivationRequest{
 		ProjectId:          ctx.projectID,

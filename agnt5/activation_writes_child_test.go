@@ -344,3 +344,43 @@ func TestStepWriteModelCallDoesNotRecordTheStartEarly(t *testing.T) {
 		t.Fatalf("calls = %v, want %v", client.calls, want)
 	}
 }
+
+// When the step's start can't be recorded for a specialist, the coordinator
+// stops, as it does when the specialist's own begin fails. The model must not
+// be told an error that a resumed run may not see.
+func TestStepWriteStopsACoordinatorWhenTheStepCannotStartForASpecialist(t *testing.T) {
+	inner := &writesEngineClient{}
+	inner.answer = lateBeginRecordsNothing(func(_ int, _ *pb.RunActivationWrites, write *pb.ActivationWrite) *pb.ActivationWriteResult {
+		if write.GetCompleted() != nil {
+			t.Error("the step was recorded as completed")
+		}
+		return &pb.ActivationWriteResult{
+			Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN,
+			Attempt: write.GetAttempt(),
+			Status:  pb.ActivationStatus_ACTIVATION_STATUS_FAILED,
+		}
+	})
+	ctx := newWritesTestContext(&firstStepBeginFails{writesEngineClient: inner}, "run-1", true)
+	specialistLM := &specialistModel{}
+	specialist, err := NewAgent("geo", WithAgentModel(specialistLM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := &consultOnceModel{}
+	coordinator, err := NewAgent("coordinator", WithAgentModel(model), WithAgentTools(specialist.AsTool()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Step(ctx, "draft", func(sctx *Context) (AgentResult, error) {
+		return coordinator.Run(sctx, AgentInput{Message: "go"})
+	})
+	if err == nil {
+		t.Error("the step succeeded without a recorded start for its specialist")
+	}
+	if len(model.told) != 0 {
+		t.Errorf("the model was told %q", model.told)
+	}
+	if len(specialistLM.asked) != 0 {
+		t.Error("the specialist ran")
+	}
+}
