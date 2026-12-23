@@ -191,7 +191,7 @@ func TestReportPullCapacityCarriesTheContainersMemoryUse(t *testing.T) {
 	go worker.reportPullCapacity(
 		ctx,
 		client,
-		"session-1",
+		newPullSession("session-1", nil),
 		pullSlotConfig{minSlots: 1, maxSlots: 1},
 		&openPollSlots,
 		&activeSlots,

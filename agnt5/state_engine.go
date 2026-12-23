@@ -11,6 +11,7 @@ import (
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -36,6 +37,7 @@ type stateWriteAuthority struct {
 	runID           string
 	workerID        string
 	workerSessionID string
+	session         *pullSession // nil when the job didn't come from a poll
 	leaseID         string
 	attempt         uint32
 	operationID     string
@@ -123,6 +125,12 @@ func (s *engineStateStore) update(ctx context.Context, scope StateScope, namespa
 				request.OperationId = authority.operationID
 			}
 		}
+		// The worker may have moved to a new session since this write began. The
+		// runtime knows a repeated write by its operation ID, not its session.
+		if session := authority.session; session != nil && session.current() != request.GetWorkerSessionId() {
+			request = proto.Clone(request).(*pb.PutEntityStateRequest)
+			request.WorkerSessionId = session.current()
+		}
 		resp, err := s.client.PutEntityState(ctx, request)
 		if err == nil {
 			s.storeCached(scope, namespace, request.StateJson, resp.GetNewVersion())
@@ -134,6 +142,10 @@ func (s *engineStateStore) update(ctx context.Context, scope StateScope, namespa
 			// This attempt definitely wrote nothing. Refresh before rebasing.
 			s.expireCached(scope, namespace)
 			request = nil
+		} else if authority.session != nil && isExpiredSessionRefusal(err) {
+			// Refused before anything was written. If this write is the first to
+			// notice, get the new session here, as a completion does.
+			_ = authority.session.refresh(ctx, request.GetWorkerSessionId())
 		} else {
 			// An accepted response may have been lost. Retry the same operation,
 			// payload, expected version and fence even if later routing fails.
@@ -163,7 +175,16 @@ func stateWriteAuthorityFromContext(ctx context.Context, scope StateScope, names
 		return stateWriteAuthority{}, errors.New("agnt5: run-scoped state namespace does not match the active run")
 	}
 	workerID := runCtx.Metadata("worker_id")
+	// Unlike a durable step, a state write needs the session to be active, so
+	// it names the one the worker holds now, not the one the job came on.
 	workerSessionID := runCtx.Metadata("worker_session_id")
+	session := pullSessionFromContext(ctx)
+	if workerSessionID == "" {
+		session = nil
+	}
+	if session != nil {
+		workerSessionID = session.current()
+	}
 	if workerID == "" || workerSessionID == "" || runCtx.LeaseID() == "" {
 		return stateWriteAuthority{}, errors.New("agnt5: run-scoped state write is missing parked-poll authority")
 	}
@@ -176,6 +197,7 @@ func stateWriteAuthorityFromContext(ctx context.Context, scope StateScope, names
 		runID:           runCtx.RunID(),
 		workerID:        workerID,
 		workerSessionID: workerSessionID,
+		session:         session,
 		leaseID:         runCtx.LeaseID(),
 		attempt:         uint32(runCtx.invocation.Attempt),
 		operationID:     newCorrelationID("state"),

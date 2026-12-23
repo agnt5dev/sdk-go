@@ -46,7 +46,7 @@ type pullSlotConfig struct {
 	maxSlots       uint32
 	claimTimeoutMS int64
 	rampThrottle   time.Duration
-	activeLeases   *sync.Map // pullLease -> cancellation callback, scoped to one worker session
+	activeLeases   *sync.Map // pullLease -> cancellation callback
 }
 
 type serverSlotScalingHint struct {
@@ -110,30 +110,23 @@ func (w *Worker) runPullWorker(ctx context.Context, client pb.EngineServiceClien
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	config := w.pullSlotConfig()
-	session, err := client.RegisterWorkerSession(runCtx, w.registerWorkerSessionRequest(config))
+	registration, err := w.registerPullSession(runCtx, client, config)
 	if err != nil {
-		return fmt.Errorf("agnt5: register pull worker session: %w", err)
-	}
-	sessionID := session.GetWorkerSessionId()
-	if sessionID == "" {
-		return fmt.Errorf("agnt5: register pull worker session returned empty session id")
-	}
-	if err := w.applyProtocolNegotiation(
-		session.GetSupportedProtocolCapabilities(),
-		session.GetRequiredProtocolCapabilities(),
-	); err != nil {
 		return err
 	}
-	if stringSliceContains(session.GetSupportedProtocolCapabilities(), leaseRevocationsV1Capability) {
-		config.activeLeases = new(sync.Map)
-	}
+	requested := config
+	session := newPullSession("", func(ctx context.Context) (*pb.RegisterWorkerSessionResponse, error) {
+		return w.registerPullSession(ctx, client, requested)
+	})
+	session.adopt(registration)
+	config.activeLeases = new(sync.Map)
 	w.printConnected()
 	if w.externalSession != nil {
 		fmt.Printf("AGNT5 worker registered (deployment=%s)\n", w.deploymentID)
 	}
 	w.writeHealthMarker()
 	defer w.removeHealthMarker()
-	if policy := session.GetEffectiveSlotPolicy(); policy != nil {
+	if policy := registration.GetEffectiveSlotPolicy(); policy != nil {
 		if policy.GetMinSlots() > 0 {
 			config.minSlots = clampUint32(policy.GetMinSlots(), 1, config.maxSlots)
 		}
@@ -154,7 +147,7 @@ func (w *Worker) runPullWorker(ctx context.Context, client pb.EngineServiceClien
 	sessionTasks.Add(1)
 	go func() {
 		defer sessionTasks.Done()
-		w.reportPullCapacity(runCtx, client, sessionID, config, &openPollSlots, &activeSlots, &totalSlots, defaultCapacityEvery, sessionFailures)
+		w.reportPullCapacity(runCtx, client, session, config, &openPollSlots, &activeSlots, &totalSlots, defaultCapacityEvery, sessionFailures)
 	}()
 
 	slotEvents := make(chan pullSlotEvent, config.maxSlots*2)
@@ -164,13 +157,12 @@ func (w *Worker) runPullWorker(ctx context.Context, client pb.EngineServiceClien
 			w.launchPullSlot(
 				runCtx,
 				client,
-				sessionID,
+				session,
 				config,
 				nextSlot,
 				&openPollSlots,
 				&activeSlots,
 				&totalSlots,
-				sessionFailures,
 				slotEvents,
 				&sessionTasks,
 			)
@@ -332,12 +324,12 @@ func tryRetirePullSlot(totalSlots, activeSlots *atomic.Uint32, minSlots uint32) 
 	}
 }
 
-func (w *Worker) launchPullSlot(ctx context.Context, client pb.EngineServiceClient, sessionID string, config pullSlotConfig, slot uint32, openPollSlots, activeSlots, totalSlots *atomic.Uint32, sessionFailures chan<- error, slotEvents chan<- pullSlotEvent, sessionTasks *sync.WaitGroup) {
+func (w *Worker) launchPullSlot(ctx context.Context, client pb.EngineServiceClient, session *pullSession, config pullSlotConfig, slot uint32, openPollSlots, activeSlots, totalSlots *atomic.Uint32, slotEvents chan<- pullSlotEvent, sessionTasks *sync.WaitGroup) {
 	totalSlots.Add(1)
 	sessionTasks.Add(1)
 	go func() {
 		defer sessionTasks.Done()
-		retired, err := w.runPullSlot(ctx, client, sessionID, config, slot, openPollSlots, activeSlots, totalSlots, sessionFailures, slotEvents)
+		retired, err := w.runPullSlot(ctx, client, session, config, slot, openPollSlots, activeSlots, totalSlots, slotEvents)
 		if !retired {
 			totalSlots.Add(^uint32(0))
 		}
@@ -348,7 +340,7 @@ func (w *Worker) launchPullSlot(ctx context.Context, client pb.EngineServiceClie
 	}()
 }
 
-func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient, sessionID string, config pullSlotConfig, slot uint32, openPollSlots, activeSlots, totalSlots *atomic.Uint32, sessionFailures chan<- error, slotEvents chan<- pullSlotEvent) (bool, error) {
+func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient, session *pullSession, config pullSlotConfig, slot uint32, openPollSlots, activeSlots, totalSlots *atomic.Uint32, slotEvents chan<- pullSlotEvent) (bool, error) {
 	pollBackoff := defaultPollErrorBackoff
 	consecutiveSessionRejects := 0
 	consecutiveEmptyPolls := 0
@@ -357,6 +349,7 @@ func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient,
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
+		sessionID := session.current()
 		openPollSlots.Add(1)
 		pollResp, err := client.PollJob(ctx, &pb.PollJobRequest{
 			WorkerId:        w.workerID,
@@ -372,7 +365,17 @@ func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient,
 			if code := status.Code(err); code == codes.PermissionDenied || code == codes.Unauthenticated {
 				consecutiveSessionRejects++
 				if consecutiveSessionRejects >= sessionRejectThreshold {
-					return false, fmt.Errorf("agnt5: pull worker session rejected: %w", err)
+					// Ending the slot ends every job this worker is running,
+					// so do that only when a new session can't be had here.
+					refreshErr := session.refresh(ctx, sessionID)
+					if refreshErr == nil {
+						consecutiveSessionRejects = 0
+						pollBackoff = defaultPollErrorBackoff
+						continue
+					}
+					if !isTransientSessionRefreshFailure(refreshErr) {
+						return false, fmt.Errorf("agnt5: pull worker session rejected: %w", err)
+					}
 				}
 				if sleepErr := sleepContext(ctx, pollBackoff); sleepErr != nil {
 					return false, sleepErr
@@ -391,7 +394,7 @@ func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient,
 		pollBackoff = defaultPollErrorBackoff
 		slotScaling := negotiatedServerSlotScalingHint(w.serverSlotScalingEnabled(), pollResp.GetSlotScaling())
 		job := pollResp.GetJob()
-		if config.activeLeases != nil && len(pollResp.GetRevokedRuns()) != 0 {
+		if config.activeLeases != nil && session.offersLeaseRevocations() && len(pollResp.GetRevokedRuns()) != 0 {
 			assignmentRevoked := false
 			for _, revoked := range pollResp.GetRevokedRuns() {
 				lease := pullLease{runID: revoked.GetRunId(), leaseID: revoked.GetLeaseId()}
@@ -437,7 +440,7 @@ func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient,
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-			return w.executePolledJob(executionCtx, client, sessionID, config.claimTimeoutMS, job, sessionFailures, config.activeLeases)
+			return w.executePolledJob(executionCtx, client, session, sessionID, config.claimTimeoutMS, job, config.activeLeases)
 		}()
 		activeSlots.Add(^uint32(0))
 		if isDefinitiveCompletionRejection(err) {
@@ -449,14 +452,17 @@ func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient,
 	}
 }
 
-func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceClient, sessionID string, claimTimeoutMS int64, job *pb.JobAssignment, sessionFailures chan<- error, activeLeases *sync.Map) error {
+// executePolledJob runs a job granted to grantedSessionID, which its durable
+// steps keep naming. Renewals and the completion use the session held when
+// they are sent.
+func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceClient, session *pullSession, grantedSessionID string, claimTimeoutMS int64, job *pb.JobAssignment, activeLeases *sync.Map) error {
 	if err := validatePolledJobAssignment(job); err != nil {
 		return err
 	}
 	req := dispatchRequestFromJob(job, w.serviceName)
 	req.Metadata["worker_id"] = w.workerID
-	req.Metadata["worker_session_id"] = sessionID
-	jobCtx, cancelJob := context.WithCancelCause(ctx)
+	req.Metadata["worker_session_id"] = grantedSessionID
+	jobCtx, cancelJob := context.WithCancelCause(withPullSession(ctx, session))
 	defer cancelJob(nil)
 	var authorityLost atomic.Bool
 	if activeLeases != nil {
@@ -467,12 +473,9 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		})
 		defer activeLeases.Delete(lease)
 	}
-	stopRenewal := w.startLeaseRenewal(jobCtx, client, sessionID, job, claimTimeoutMS, func(outcome pb.LeaseRenewalOutcome) {
+	stopRenewal := w.startLeaseRenewal(jobCtx, client, session, job, claimTimeoutMS, func(pb.LeaseRenewalOutcome) {
 		authorityLost.Store(true)
 		cancelJob(nil)
-		if outcome == pb.LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE {
-			signalSessionFailure(sessionFailures, "renew pull lease", fmt.Errorf("worker session is not active"))
-		}
 	})
 	defer stopRenewal()
 
@@ -535,7 +538,7 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		_ = w.flushStreamEvents(flushCtx)
 		cancel()
 	}
-	err := w.completePolledJob(jobCtx, client, sessionID, job, terminal, held)
+	err := w.completePolledJob(jobCtx, client, session, job, terminal, held)
 	if authorityLost.Load() {
 		return nil
 	}
@@ -666,8 +669,8 @@ func validatePolledJobAssignment(job *pb.JobAssignment) error {
 	return nil
 }
 
-func (w *Worker) completePolledJob(ctx context.Context, client pb.EngineServiceClient, sessionID string, job *pb.JobAssignment, resp *pb.DispatchComponentResponse, held []journalEvent) error {
-	request, err := w.polledJobCompletionRequest(sessionID, job, resp)
+func (w *Worker) completePolledJob(ctx context.Context, client pb.EngineServiceClient, session *pullSession, job *pb.JobAssignment, resp *pb.DispatchComponentResponse, held []journalEvent) error {
+	request, err := w.polledJobCompletionRequest(session.current(), job, resp)
 	if err != nil {
 		return err
 	}
@@ -678,7 +681,7 @@ func (w *Worker) completePolledJob(ctx context.Context, client pb.EngineServiceC
 			return err
 		}
 	}
-	return w.completePolledJobRequestWithRetry(ctx, client, request, defaultCompleteJobTimeout, defaultCompleteJobAttempts, defaultCompleteJobBackoff)
+	return w.completePolledJobRequestWithRetry(ctx, client, session, request, defaultCompleteJobTimeout, defaultCompleteJobAttempts, defaultCompleteJobBackoff)
 }
 
 func (w *Worker) completePolledJobWithin(ctx context.Context, client pb.EngineServiceClient, sessionID string, job *pb.JobAssignment, resp *pb.DispatchComponentResponse, timeout time.Duration) error {
@@ -718,12 +721,14 @@ func (w *Worker) polledJobCompletionRequest(sessionID string, job *pb.JobAssignm
 	}, nil
 }
 
-func (w *Worker) completePolledJobRequestWithRetry(ctx context.Context, client pb.EngineServiceClient, request *pb.CompleteJobRequest, timeout time.Duration, attempts int, backoff time.Duration) error {
+func (w *Worker) completePolledJobRequestWithRetry(ctx context.Context, client pb.EngineServiceClient, session *pullSession, request *pb.CompleteJobRequest, timeout time.Duration, attempts int, backoff time.Duration) error {
 	if attempts < 1 {
 		attempts = 1
 	}
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
+		// The session can be replaced between two tries.
+		request.WorkerSessionId = session.current()
 		if err := w.completePolledJobRequestWithin(ctx, client, request, timeout); err == nil {
 			return nil
 		} else {
@@ -736,10 +741,18 @@ func (w *Worker) completePolledJobRequestWithRetry(ctx context.Context, client p
 			return ctx.Err()
 		}
 		if attempt+1 < attempts {
+			if isExpiredSessionRefusal(lastErr) && session.refresh(ctx, request.GetWorkerSessionId()) == nil {
+				continue
+			}
 			if err := sleepContext(ctx, backoff); err != nil {
 				return err
 			}
 		}
+	}
+	if isSessionRegistrationRejection(lastErr) {
+		// The runtime won't take this job from this worker. Its lease runs
+		// out; the worker's other jobs are not affected.
+		return &definitiveCompletionRejection{err: lastErr}
 	}
 	return lastErr
 }
@@ -767,7 +780,7 @@ func (w *Worker) completePolledJobRequestWithin(ctx context.Context, client pb.E
 	return nil
 }
 
-func (w *Worker) startLeaseRenewal(ctx context.Context, client pb.EngineServiceClient, sessionID string, job *pb.JobAssignment, fallbackLeaseTimeoutMS int64, onAuthorityLost func(pb.LeaseRenewalOutcome)) func() {
+func (w *Worker) startLeaseRenewal(ctx context.Context, client pb.EngineServiceClient, session *pullSession, job *pb.JobAssignment, fallbackLeaseTimeoutMS int64, onAuthorityLost func(pb.LeaseRenewalOutcome)) func() {
 	if job.GetLeaseId() == "" || job.GetRunId() == "" {
 		return func() {}
 	}
@@ -782,7 +795,7 @@ func (w *Worker) startLeaseRenewal(ctx context.Context, client pb.EngineServiceC
 	}
 	return startExecutionLeaseRenewal(ctx, client, executionLeaseAuthority{
 		workerID:       w.workerID,
-		workerSession:  sessionID,
+		pullSession:    session,
 		projectID:      w.projectID,
 		deploymentID:   w.deploymentID,
 		runID:          job.GetRunId(),
@@ -794,13 +807,14 @@ func (w *Worker) startLeaseRenewal(ctx context.Context, client pb.EngineServiceC
 	}, onAuthorityLost)
 }
 
-func (w *Worker) reportPullCapacity(ctx context.Context, client pb.EngineServiceClient, sessionID string, config pullSlotConfig, openPollSlots, activeSlots, desiredSlots *atomic.Uint32, reportEvery time.Duration, sessionFailures chan<- error) {
+func (w *Worker) reportPullCapacity(ctx context.Context, client pb.EngineServiceClient, session *pullSession, config pullSlotConfig, openPollSlots, activeSlots, desiredSlots *atomic.Uint32, reportEvery time.Duration, sessionFailures chan<- error) {
 	consecutiveSessionRejects := 0
 	// One sampler for the reporter's life: CPU use is measured from one
 	// report to the next.
 	resources := newResourceSampler()
 	report := func() bool {
 		w.coreMetrics.configured(config.maxSlots)
+		sessionID := session.current()
 		_, err := client.ReportWorkerCapacity(ctx, &pb.ReportWorkerCapacityRequest{
 			WorkerId:          w.workerID,
 			WorkerSessionId:   sessionID,
@@ -819,6 +833,14 @@ func (w *Worker) reportPullCapacity(ctx context.Context, client pb.EngineService
 		if isSessionRegistrationRejection(err) {
 			consecutiveSessionRejects++
 			if consecutiveSessionRejects >= sessionRejectThreshold {
+				refreshErr := session.refresh(ctx, sessionID)
+				if refreshErr == nil {
+					consecutiveSessionRejects = 0
+					return true
+				}
+				if ctx.Err() != nil || isTransientSessionRefreshFailure(refreshErr) {
+					return true
+				}
 				signalSessionFailure(sessionFailures, "report pull capacity", err)
 				return false
 			}
