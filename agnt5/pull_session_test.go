@@ -282,3 +282,82 @@ func TestLeaseRenewalStopsAJobWhoseSessionRefreshStalls(t *testing.T) {
 		})
 	}
 }
+
+// stateSessionClient takes state writes only from the live session, and can
+// lose the answer to the first one it takes.
+type stateSessionClient struct {
+	pb.EngineServiceClient
+	live       string
+	loseAnswer func()
+	writes     []*pb.PutEntityStateRequest
+}
+
+func (c *stateSessionClient) GetEntityState(context.Context, *pb.GetEntityStateRequest, ...grpc.CallOption) (*pb.GetEntityStateResponse, error) {
+	return &pb.GetEntityStateResponse{}, nil
+}
+
+func (c *stateSessionClient) PutEntityState(_ context.Context, req *pb.PutEntityStateRequest, _ ...grpc.CallOption) (*pb.PutEntityStateResponse, error) {
+	c.writes = append(c.writes, req)
+	if req.GetWorkerSessionId() != c.live {
+		return nil, status.Error(codes.PermissionDenied, "worker session is not active")
+	}
+	if lose := c.loseAnswer; lose != nil {
+		c.loseAnswer = nil
+		lose()
+		return nil, status.Error(codes.Unavailable, "connection reset")
+	}
+	return &pb.PutEntityStateResponse{NewVersion: 1}, nil
+}
+
+func TestRunScopedStateWritesOutliveTheirSession(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// prepare sets up how the session ends and returns the registrations
+		// the write itself should ask for.
+		prepare func(*stateSessionClient, *pullSession) int
+	}{
+		{"another caller replaces it between tries", func(c *stateSessionClient, s *pullSession) int {
+			c.live = "session-1"
+			c.loseAnswer = func() {
+				c.live = "session-2"
+				s.adopt(&pb.RegisterWorkerSessionResponse{WorkerSessionId: "session-2"})
+			}
+			return 0
+		}},
+		{"the write is the first to notice", func(c *stateSessionClient, _ *pullSession) int {
+			c.live = "session-2"
+			return 1
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &stateSessionClient{}
+			registrations := 0
+			session := newPullSession("session-1", func(context.Context) (*pb.RegisterWorkerSessionResponse, error) {
+				registrations++
+				return &pb.RegisterWorkerSessionResponse{WorkerSessionId: "session-2"}, nil
+			})
+			want := tc.prepare(client, session)
+			ctx := newContext(withPullSession(context.Background(), session), Invocation{
+				ID: "run", RunID: "run", LeaseID: "lease",
+				Metadata: map[string]string{"worker_id": "worker", "worker_session_id": "session-1"},
+			}, nil, "proj-1")
+			if err := newEngineStateStore(client, "proj-1").Set(ctx, StateScopeRun, "run", "key", "value"); err != nil {
+				t.Fatal(err)
+			}
+			if registrations != want {
+				t.Fatalf("registrations = %d, want %d", registrations, want)
+			}
+			if len(client.writes) != 2 {
+				t.Fatalf("writes = %d, want the first and its resend", len(client.writes))
+			}
+			first, second := client.writes[0], client.writes[1]
+			if first.GetWorkerSessionId() != "session-1" || second.GetWorkerSessionId() != "session-2" {
+				t.Fatalf("sessions = %q then %q", first.GetWorkerSessionId(), second.GetWorkerSessionId())
+			}
+			if first.GetOperationId() != second.GetOperationId() || string(first.GetStateJson()) != string(second.GetStateJson()) ||
+				first.GetExpectedVersion() != second.GetExpectedVersion() || first.GetLeaseId() != second.GetLeaseId() {
+				t.Fatalf("the resend changed the write: %v then %v", first, second)
+			}
+		})
+	}
+}
