@@ -3,6 +3,7 @@ package agnt5
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -250,5 +251,34 @@ func TestRunScopedStateWritesNameTheSessionTheWorkerHoldsNow(t *testing.T) {
 	}
 	if got := ctx.Metadata("worker_session_id"); got != "session-1" {
 		t.Fatalf("job metadata session = %q, want the session the job was granted to", got)
+	}
+}
+
+// Registering a new session can stall for longer than the lease has left, in
+// the job's own refresh or in another one it is waiting for.
+func TestLeaseRenewalStopsAJobWhoseSessionRefreshStalls(t *testing.T) {
+	stalled := func(ctx context.Context) (*pb.RegisterWorkerSessionResponse, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	for _, waitingForAnother := range []bool{false, true} {
+		t.Run(fmt.Sprintf("waiting for another=%t", waitingForAnother), func(t *testing.T) {
+			client := newTestEngineClient(t, &expiringSessionEngine{live: "someone-else"})
+			session := newPullSession("session-1", stalled)
+			if waitingForAnother {
+				session.refreshing <- struct{}{}
+			}
+			lost := make(chan struct{})
+			stop := startExecutionLeaseRenewal(context.Background(), client, executionLeaseAuthority{
+				pullSession: session, runID: "run", leaseID: "lease",
+				mode: pb.WorkerMode_WORKER_MODE_PULL, leaseTimeout: 300 * time.Millisecond,
+			}, func(pb.LeaseRenewalOutcome) { close(lost) })
+			defer stop()
+			select {
+			case <-lost:
+			case <-time.After(2 * time.Second):
+				t.Fatal("the job kept running past the end of its lease")
+			}
+		})
 	}
 }

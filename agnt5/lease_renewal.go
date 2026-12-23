@@ -157,7 +157,11 @@ func startExecutionLeaseRenewal(
 				response.GetOutcome() == pb.LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE)
 			if sessionRefused && authority.pullSession != nil {
 				delay = activeLeaseDangerRetry(authority.leaseTimeout)
-				refreshErr := authority.pullSession.refresh(renewCtx, request.GetWorkerSessionId())
+				// A registration that stalls, here or in another job waiting
+				// for one, must not keep this job running past its lease.
+				refreshCtx, refreshCancel := context.WithDeadline(renewCtx, authority.leaseExpiresAt)
+				refreshErr := authority.pullSession.refresh(refreshCtx, request.GetWorkerSessionId())
+				refreshCancel()
 				// Go again at once under a new session, but only once: a
 				// runtime that refuses that one too, say before it can route
 				// to it, must not be asked for sessions without a pause.
