@@ -52,7 +52,10 @@ type testEngine struct {
 	statePuts      chan *pb.PutEntityStateRequest
 	statePutErrs   []error
 	// appendBatch answers AppendBatch instead of accepting every record.
-	appendBatch       func(context.Context, *pb.AppendBatchRequest) error
+	appendBatch func(context.Context, *pb.AppendBatchRequest) error
+	// runEnded accepts appends without writing them, as the runtime does with
+	// a start that comes after its run's outcome.
+	runEnded          bool
 	completeWait      bool
 	registerIDs       []string
 	registerCall      int
@@ -152,10 +155,11 @@ func (s *testEngine) AppendBatch(ctx context.Context, req *pb.AppendBatchRequest
 	for i := range offsets {
 		offsets[i] = uint64(i)
 	}
-	return &pb.AppendBatchResponse{
-		Offsets:      offsets,
-		WrittenCount: int32(len(req.GetRecords())),
-	}, nil
+	written := len(offsets)
+	if s.runEnded {
+		written = 0
+	}
+	return &pb.AppendBatchResponse{Offsets: offsets, WrittenCount: int32(written)}, nil
 }
 
 func (s *testEngine) EventStream(stream grpc.ClientStreamingServer[pb.EventStreamMessage, pb.EventStreamAck]) error {

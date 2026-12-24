@@ -154,6 +154,10 @@ func (w *Worker) protocolRegistrationCapabilities() (supported, required []strin
 	if w.durableActivationMode != DurableActivationDisabled && activationWritesAdvertised() {
 		supported = append(supported, activationWritesV1Capability)
 	}
+	// Only pulled jobs commit their start.
+	if w.workerMode == WorkerModePull {
+		supported = append(supported, runStartAdvertised(runStartModeFromEnv(), runStartedOnReceiptCapability)...)
+	}
 	return supported, required
 }
 

@@ -1,10 +1,14 @@
 package agnt5
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +42,18 @@ func TestRunStartNegotiation(t *testing.T) {
 	}
 }
 
+func TestRunStartSwitch(t *testing.T) {
+	for value, want := range map[string]runStartMode{
+		"enabled": runStartEnabled, " Enabled ": runStartEnabled, "DISABLED": runStartDisabled,
+		"true": runStartNegotiated, "": runStartNegotiated,
+	} {
+		t.Setenv(envRunStartedOnReceipt, value)
+		if got := runStartModeFromEnv(); got != want {
+			t.Errorf("%q = %v, want %v", value, got, want)
+		}
+	}
+}
+
 // runStartHarness runs a pull worker against an engine that hands out jobs in
 // turn, and keeps what happened in order.
 type runStartHarness struct {
@@ -45,6 +61,8 @@ type runStartHarness struct {
 	mu     sync.Mutex
 	log    []string
 	starts []*pb.Record
+	// stop ends the worker and waits for it.
+	stop func()
 }
 
 func (h *runStartHarness) note(entry string) {
@@ -81,6 +99,11 @@ func runStartJob(lease string, attempt int32, metadata map[string]string) *pb.Jo
 // number of the try. Nil accepts them all.
 func startRunStartWorker(t *testing.T, caps []string, answer func(context.Context, int) error, jobs ...*pb.JobAssignment) *runStartHarness {
 	t.Helper()
+	return startRunStartWorkerWith(t, caps, answer, nil, jobs...)
+}
+
+func startRunStartWorkerWith(t *testing.T, caps []string, answer func(context.Context, int) error, setUp func(*testEngine), jobs ...*pb.JobAssignment) *runStartHarness {
+	t.Helper()
 	// Without a collector to send to, telemetry holds up each worker's stop.
 	t.Setenv("OTEL_SDK_DISABLED", "true")
 	h := &runStartHarness{}
@@ -110,6 +133,9 @@ func startRunStartWorker(t *testing.T, caps []string, answer func(context.Contex
 		}
 		return nil
 	}
+	if setUp != nil {
+		setUp(h.server)
+	}
 	listener := newTestEngineListener(t, h.server)
 	worker := NewWorker("svc",
 		WithWorkerID("worker-1"),
@@ -129,12 +155,13 @@ func startRunStartWorker(t *testing.T, caps []string, answer func(context.Contex
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- worker.Run(ctx) }()
-	t.Cleanup(func() {
+	h.stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Errorf("worker run: %v", err)
 		}
 	})
+	t.Cleanup(h.stop)
 	return h
 }
 
@@ -279,7 +306,16 @@ func TestRunStartFallsBackOnAnOlderRuntime(t *testing.T) {
 	}
 }
 
-func TestRunStartIsOffByDefault(t *testing.T) {
+func TestRunStartIsOffUnlessEnabled(t *testing.T) {
+	for _, value := range []string{"", "disabled"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(envRunStartedOnReceipt, value)
+			runStartIsOff(t)
+		})
+	}
+}
+
+func runStartIsOff(t *testing.T) {
 	h := startRunStartWorker(t, []string{pullCompletionLifecycleV1Capability}, nil, runStartJob("lease-1", 0, nil))
 	want := []string{"run.started", "workflow.started", "workflow.completed"}
 	if got := recordTypes(h.completion(t).GetLifecycleRecords()); !reflect.DeepEqual(got, want) {
@@ -290,84 +326,396 @@ func TestRunStartIsOffByDefault(t *testing.T) {
 	}
 }
 
-// appendOnlyClient answers AppendBatch and nothing else.
-type appendOnlyClient struct {
-	pb.EngineServiceClient
-	appendBatch func(context.Context, *pb.Record) error
+// holdRunStarts answers no start until the test ends or its caller gives up.
+func holdRunStarts(entered chan<- struct{}) func(context.Context, int) error {
+	return func(ctx context.Context, _ int) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return status.FromContextError(ctx.Err()).Err()
+	}
 }
 
-func (c *appendOnlyClient) AppendBatch(ctx context.Context, req *pb.AppendBatchRequest, _ ...grpc.CallOption) (*pb.AppendBatchResponse, error) {
-	if err := c.appendBatch(ctx, req.GetRecords()[0]); err != nil {
-		return nil, err
+func TestRunStartOfAnEndedRunRunsNothing(t *testing.T) {
+	t.Setenv(envRunStartedOnReceipt, "enabled")
+	h := startRunStartWorkerWith(t, nil, nil, func(server *testEngine) {
+		server.runEnded = true
+		server.polled = make(chan *pb.PollJobRequest, 16)
+	}, runStartJob("lease-1", 0, nil))
+	// The slot polls again once it has dropped the job.
+	<-h.server.polled
+	<-h.server.polled
+	if got := h.entries(); !reflect.DeepEqual(got, []string{"start lease-1"}) {
+		t.Fatalf("order = %v", got)
+	}
+	if len(h.server.completed) != 0 {
+		t.Fatal("completed a run that had ended")
+	}
+}
+
+// The worker forgets a dropped job, and stops renewing its lease.
+func TestDroppedRunStartLeavesNothingBehind(t *testing.T) {
+	t.Setenv(envRunStartedOnReceipt, "enabled")
+	held := new(sync.Map)
+	count := func() (jobs int) {
+		held.Range(func(any, any) bool { jobs++; return true })
+		return jobs
+	}
+	script := &runStartScript{ended: true}
+	script.answer = func(context.Context, int) error {
+		if count() != 1 {
+			t.Error("a cancel could not reach the waiting job")
+		}
+		return nil
+	}
+	var renewals atomic.Int32
+	script.renew = func() *pb.RenewJobLeaseResponse {
+		renewals.Add(1)
+		return &pb.RenewJobLeaseResponse{Renewed: true, LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}
+	}
+	worker := NewWorker("svc", WithWorkerID("worker-1"), WithProjectID("proj-1"))
+	session := newPullSession("session-1", nil)
+	session.adopt(&pb.RegisterWorkerSessionResponse{WorkerSessionId: "session-1"})
+	// Renewals come every 100 ms.
+	err := worker.executePolledJob(context.Background(), script, session, "session-1", 200, runStartJob("lease-1", 0, nil), held)
+	if err != nil || len(script.sent) != 1 {
+		t.Fatalf("err = %v after %d starts", err, len(script.sent))
+	}
+	if count() != 0 {
+		t.Fatal("the worker still counts the job as held")
+	}
+	before := renewals.Load()
+	time.Sleep(300 * time.Millisecond)
+	if after := renewals.Load(); after != before {
+		t.Fatalf("renewed the lease of a dropped job %d times", after-before)
+	}
+}
+
+// A run cancelled while its start waits stops at once.
+func TestCancelReachesAWaitingRunStart(t *testing.T) {
+	t.Setenv(envRunStartedOnReceipt, "enabled")
+	t.Setenv(envClaimTimeoutMS, "400")
+	entered := make(chan struct{}, 1)
+	job := runStartJob("lease-1", 0, nil)
+	h := startRunStartWorkerWith(t, nil, holdRunStarts(entered), func(server *testEngine) {
+		server.polled = make(chan *pb.PollJobRequest, 16)
+		server.renewed = make(chan *pb.RenewJobLeaseRequest, 64)
+		server.renewResults = []*pb.RenewJobLeaseResponse{{
+			Outcome: pb.LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_TERMINAL,
+		}}
+	}, job)
+	<-entered
+	<-h.server.polled
+	select {
+	case <-h.server.polled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the slot never came back")
+	}
+	if got := h.entries(); len(got) != 0 {
+		t.Fatalf("order = %v", got)
+	}
+	time.Sleep(600 * time.Millisecond)
+	if got := len(h.server.renewed); got != 1 {
+		t.Fatalf("%d renewals, want only the one that said the run was over", got)
+	}
+}
+
+func TestRunStartLeaseIsRenewedWhileItWaits(t *testing.T) {
+	t.Setenv(envRunStartedOnReceipt, "enabled")
+	t.Setenv(envClaimTimeoutMS, "400")
+	job := runStartJob("lease-1", 0, nil)
+	job.LeaseExpiresAtMs = time.Now().Add(400 * time.Millisecond).UnixMilli()
+	h := startRunStartWorker(t, nil, func(ctx context.Context, _ int) error {
+		// Well past the expiry the job came with.
+		return sleepContext(ctx, time.Until(time.UnixMilli(job.GetLeaseExpiresAtMs()))+400*time.Millisecond)
+	}, job)
+	h.completion(t)
+	// The try that was under way when the first lease ran out gave up with it.
+	if got := h.entries(); got[len(got)-1] != "run lease-1" {
+		t.Fatalf("order = %v", got)
+	}
+}
+
+func TestStoppingTheWorkerEndsAWaitingRunStart(t *testing.T) {
+	t.Setenv(envRunStartedOnReceipt, "enabled")
+	entered := make(chan struct{}, 1)
+	h := startRunStartWorker(t, nil, holdRunStarts(entered), runStartJob("lease-1", 0, nil))
+	<-entered
+	began := time.Now()
+	h.stop()
+	if took := time.Since(began); took > 4*time.Second {
+		t.Fatalf("the worker took %v to stop", took)
+	}
+	if got := h.entries(); len(got) != 0 {
+		t.Fatalf("order = %v", got)
+	}
+}
+
+// runStartScript answers the starts of one job.
+type runStartScript struct {
+	pb.EngineServiceClient
+	answer func(ctx context.Context, try int) error
+	ended  bool
+	sent   []*pb.Record
+	renew  func() *pb.RenewJobLeaseResponse
+	renews int
+}
+
+func (c *runStartScript) AppendBatch(ctx context.Context, req *pb.AppendBatchRequest, _ ...grpc.CallOption) (*pb.AppendBatchResponse, error) {
+	c.sent = append(c.sent, proto.Clone(req.GetRecords()[0]).(*pb.Record))
+	if c.answer != nil {
+		if err := c.answer(ctx, len(c.sent)); err != nil {
+			return nil, err
+		}
+	}
+	if c.ended {
+		return &pb.AppendBatchResponse{Offsets: []uint64{1}}, nil
 	}
 	return &pb.AppendBatchResponse{Offsets: []uint64{1}, WrittenCount: 1}, nil
 }
 
-func commitOneRunStart(ctx context.Context, session *pullSession, lease time.Duration, answer func(context.Context, *pb.Record) error) runStartOutcome {
-	worker := NewWorker("svc", WithWorkerID("worker-1"), WithProjectID("proj-1"))
-	return worker.commitRunStart(ctx, &appendOnlyClient{appendBatch: answer}, session,
-		Invocation{RunID: "0123456789", ComponentName: "flow", LeaseID: "lease-1"}, time.Now().Add(lease))
+func (c *runStartScript) RenewJobLease(context.Context, *pb.RenewJobLeaseRequest, ...grpc.CallOption) (*pb.RenewJobLeaseResponse, error) {
+	c.renews++
+	return c.renew(), nil
 }
 
-func TestRunStartGivesUpWhenItsLeaseEnds(t *testing.T) {
-	for name, answer := range map[string]func(context.Context, *pb.Record) error{
-		"unavailable": func(context.Context, *pb.Record) error { return status.Error(codes.Unavailable, "down") },
-		"silent": func(ctx context.Context, _ *pb.Record) error {
-			<-ctx.Done()
-			return status.FromContextError(ctx.Err()).Err()
-		},
+func (c *runStartScript) sessions() []string {
+	var sessions []string
+	for _, record := range c.sent {
+		sessions = append(sessions, record.GetMetadata()["worker_session_id"])
+	}
+	return sessions
+}
+
+// commitOne sends the start of a job granted to session-1. It returns what
+// became of it and what was logged.
+func (c *runStartScript) commitOne(t *testing.T, ctx context.Context, wait runStartWait) (runStartOutcome, string) {
+	t.Helper()
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(previous)
+	wait.grantedSession = "session-1"
+	if wait.session == nil {
+		wait.session = newPullSession("session-1", nil)
+	}
+	if wait.lease == nil {
+		wait.lease = runStartLeaseOf(time.Minute)
+	}
+	worker := NewWorker("svc", WithWorkerID("worker-1"), WithProjectID("proj-1"))
+	outcome := worker.commitRunStart(ctx, c, Invocation{RunID: "0123456789", ComponentName: "flow", LeaseID: "lease-1", Attempt: 3}, wait)
+	dropped := 0
+	if outcome == runStartDropped {
+		dropped = 1
+	}
+	if got := strings.Count(logged.String(), "dropping a job"); got != dropped {
+		t.Fatalf("%d lines say the job was dropped, want %d: %s", got, dropped, logged.String())
+	}
+	return outcome, logged.String()
+}
+
+func runStartLeaseOf(d time.Duration) *startLease {
+	return newStartLease(&pb.JobAssignment{LeaseExpiresAtMs: time.Now().Add(d).UnixMilli()}, 0)
+}
+
+func runStartRefusal(code codes.Code, message string) func(context.Context, int) error {
+	return func(context.Context, int) error { return status.Error(code, message) }
+}
+
+const staleRunStart = "worker lifecycle mutation rejected: authority_stale"
+
+func TestDroppedRunStartSaysWhyOnce(t *testing.T) {
+	script := &runStartScript{answer: func(_ context.Context, try int) error {
+		if try <= 3 {
+			return status.Error(codes.Unavailable, "no leader")
+		}
+		return status.Error(codes.PermissionDenied, "token is not valid for this project")
+	}}
+	outcome, logged := script.commitOne(t, context.Background(), runStartWait{session: newPullSession("session-1", func(context.Context) (*pb.RegisterWorkerSessionResponse, error) {
+		t.Error("asked for a new session")
+		return nil, errors.New("no")
+	})})
+	// It stops at the refusal, which no later try would get past.
+	if outcome != runStartDropped || len(script.sent) != 4 {
+		t.Fatalf("outcome = %v after %d tries", outcome, len(script.sent))
+	}
+	if got := strings.Count(logged, "was not committed; retrying"); got != 1 {
+		t.Fatalf("%d retry warnings: %s", got, logged)
+	}
+	for _, want := range []string{
+		"run_id=0123456789", "lease_id=lease-1", "attempt=3", "reason=not_permitted", "token is not valid for this project",
+	} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("%q missing: %s", want, logged)
+		}
+	}
+}
+
+func TestRunStartIsDroppedAsItsLeaseEnds(t *testing.T) {
+	for name, answer := range map[string]func(context.Context, int) error{
+		"unavailable": runStartRefusal(codes.Unavailable, "down"),
+		"silent":      holdRunStarts(nil),
 	} {
 		t.Run(name, func(t *testing.T) {
+			script := &runStartScript{answer: answer}
 			began := time.Now()
-			got := commitOneRunStart(context.Background(), newPullSession("session-1", nil), 200*time.Millisecond, answer)
-			if got != runStartNotOurs {
-				t.Fatalf("outcome = %v", got)
+			outcome, logged := script.commitOne(t, context.Background(), runStartWait{lease: runStartLeaseOf(300 * time.Millisecond)})
+			if outcome != runStartDropped || !strings.Contains(logged, "reason=lease_ended") {
+				t.Fatalf("outcome = %v: %s", outcome, logged)
 			}
-			if took := time.Since(began); took < 150*time.Millisecond || took > 2*time.Second {
-				t.Fatalf("gave up after %v", took)
+			if took := time.Since(began); took < 290*time.Millisecond || took > time.Second {
+				t.Fatalf("dropped after %v", took)
 			}
 		})
 	}
 }
 
-func TestRunStartOfACancelledRunDoesNotRun(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	got := commitOneRunStart(ctx, newPullSession("session-1", nil), time.Minute, func(context.Context, *pb.Record) error {
-		cancel()
+func TestRunStartTryIsGivenFiveSeconds(t *testing.T) {
+	var given time.Duration
+	script := &runStartScript{answer: func(ctx context.Context, _ int) error {
+		deadline, _ := ctx.Deadline()
+		given = time.Until(deadline)
 		return nil
-	})
-	if got != runStartNotOurs {
-		t.Fatalf("outcome = %v", got)
+	}}
+	script.commitOne(t, context.Background(), runStartWait{})
+	if given < 4*time.Second || given > 5*time.Second {
+		t.Fatalf("a try had %v", given)
 	}
 }
 
-func TestRunStartFollowsAReplacedSession(t *testing.T) {
-	register := func(context.Context) (*pb.RegisterWorkerSessionResponse, error) {
-		return &pb.RegisterWorkerSessionResponse{WorkerSessionId: "session-2"}, nil
+func TestRenewedLeaseLengthensTheRunStartWaitAndThenRunsOut(t *testing.T) {
+	expires := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+	script := &runStartScript{renew: func() *pb.RenewJobLeaseResponse {
+		return &pb.RenewJobLeaseResponse{Renewed: true, LeaseExpiresAtMs: expires.UnixMilli()}
+	}}
+	lease := runStartLeaseOf(time.Minute)
+	client := startLeaseClient{script, lease}
+	if _, err := client.RenewJobLease(context.Background(), nil); err != nil {
+		t.Fatal(err)
 	}
-	t.Run("expired", func(t *testing.T) {
-		var sent []string
-		got := commitOneRunStart(context.Background(), newPullSession("session-1", register), time.Minute, func(_ context.Context, record *pb.Record) error {
-			sent = append(sent, record.GetMetadata()["worker_session_id"])
-			if len(sent) == 1 {
-				return status.Error(codes.PermissionDenied, "worker session is not active")
+	if !lease.endsAt().Equal(expires) {
+		t.Fatalf("the wait ends at %v, want %v", lease.endsAt(), expires)
+	}
+	// A minute on, the worker stops extending a lease it can't use.
+	if bound := time.Until(lease.renewsUntil); bound < 59*time.Second || bound > time.Minute {
+		t.Fatalf("renews for %v", bound)
+	}
+	lease.renewsUntil = time.Now()
+	if _, err := client.RenewJobLease(context.Background(), nil); err == nil || script.renews != 1 {
+		t.Fatalf("err = %v after %d renewals", err, script.renews)
+	}
+	// Once the run executes, it is renewed for as long as it does.
+	lease.started()
+	if _, err := client.RenewJobLease(context.Background(), nil); err != nil || script.renews != 2 {
+		t.Fatalf("err = %v after %d renewals", err, script.renews)
+	}
+}
+
+func TestCommittedRunStartKeepsItsLeaseRenewed(t *testing.T) {
+	lease := runStartLeaseOf(time.Minute)
+	if outcome, _ := (&runStartScript{}).commitOne(t, context.Background(), runStartWait{lease: lease}); outcome != runStartCommitted {
+		t.Fatalf("outcome = %v", outcome)
+	}
+	if !lease.renewsUntil.IsZero() {
+		t.Fatal("the running job's lease would stop being renewed")
+	}
+}
+
+func TestRunStartEndsWithACancelOrAStop(t *testing.T) {
+	for _, stops := range []bool{false, true} {
+		// The answer arrives, but the run may no longer start.
+		ctx, cancel := context.WithCancel(context.Background())
+		script := &runStartScript{answer: func(context.Context, int) error { cancel(); return nil }}
+		outcome, logged := script.commitOne(t, ctx, runStartWait{stopping: func() bool { return stops && ctx.Err() != nil }})
+		want := "reason=" + runStartReasonRevoked
+		if stops {
+			want = "reason=" + runStartReasonStopping
+		}
+		if outcome != runStartDropped || !strings.Contains(logged, want) {
+			t.Fatalf("outcome = %v: %s", outcome, logged)
+		}
+	}
+}
+
+func TestOnlyARuntimeThatNeverOfferedRunStartsMayGoWithoutOne(t *testing.T) {
+	for _, negotiated := range []bool{false, true} {
+		script := &runStartScript{answer: runStartRefusal(codes.Unimplemented, "no")}
+		want := runStartUnsupported
+		if negotiated {
+			want = runStartDropped
+		}
+		if got, _ := script.commitOne(t, context.Background(), runStartWait{negotiated: negotiated}); got != want {
+			t.Fatalf("negotiated %v: outcome = %v, want %v", negotiated, got, want)
+		}
+	}
+}
+
+func TestRunStartSessions(t *testing.T) {
+	registers := func(id string) func(context.Context) (*pb.RegisterWorkerSessionResponse, error) {
+		return func(context.Context) (*pb.RegisterWorkerSessionResponse, error) {
+			return &pb.RegisterWorkerSessionResponse{WorkerSessionId: id}, nil
+		}
+	}
+	stale := status.Error(codes.FailedPrecondition, staleRunStart)
+	expired := status.Error(codes.PermissionDenied, "worker session is not active")
+	for _, tc := range []struct {
+		name     string
+		held     string
+		register func(context.Context) (*pb.RegisterWorkerSessionResponse, error)
+		refusals []error
+		// replacedAt is the try during which another job registers session-3.
+		replacedAt int
+		want       runStartOutcome
+		sessions   []string
+	}{
+		// The worker registered twice since, and the node that answers may not
+		// know the new sessions.
+		{name: "the granting session goes first", held: "session-3", want: runStartCommitted, sessions: []string{"session-1"}},
+		{name: "a refused session gives way to each newer one", held: "session-2", refusals: []error{stale, stale}, replacedAt: 2,
+			want: runStartCommitted, sessions: []string{"session-1", "session-2", "session-3"}},
+		{name: "an expired granting session gives way to the current one", held: "session-2", refusals: []error{expired},
+			want: runStartCommitted, sessions: []string{"session-1", "session-2"}},
+		{name: "an expired session is replaced", held: "session-1", register: registers("session-2"), refusals: []error{expired},
+			want: runStartCommitted, sessions: []string{"session-1", "session-2"}},
+		{name: "the newest session settles it", held: "session-2", refusals: []error{stale, stale},
+			want: runStartDropped, sessions: []string{"session-1", "session-2"}},
+		{name: "no newer session to ask under", held: "session-1", register: registers("session-2"), refusals: []error{stale},
+			want: runStartDropped, sessions: []string{"session-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := newPullSession(tc.held, tc.register)
+			script := &runStartScript{}
+			script.answer = func(_ context.Context, try int) error {
+				if try == tc.replacedAt {
+					session.adopt(&pb.RegisterWorkerSessionResponse{WorkerSessionId: "session-3"})
+				}
+				if try <= len(tc.refusals) {
+					return tc.refusals[try-1]
+				}
+				return nil
 			}
-			return nil
+			got, logged := script.commitOne(t, context.Background(), runStartWait{session: session})
+			if got != tc.want || !reflect.DeepEqual(script.sessions(), tc.sessions) {
+				t.Fatalf("outcome = %v, sessions = %v: %s", got, script.sessions(), logged)
+			}
 		})
-		if got != runStartCommitted || !reflect.DeepEqual(sent, []string{"session-1", "session-2"}) {
-			t.Fatalf("outcome = %v, sessions = %v", got, sent)
-		}
+	}
+}
+
+func TestRunStartReportsWhyItGotNoNewSession(t *testing.T) {
+	script := &runStartScript{answer: runStartRefusal(codes.PermissionDenied, "worker session is not active")}
+	_, logged := script.commitOne(t, context.Background(), runStartWait{
+		lease: runStartLeaseOf(200 * time.Millisecond),
+		session: newPullSession("session-1", func(context.Context) (*pb.RegisterWorkerSessionResponse, error) {
+			return nil, errors.New("registration is closed")
+		}),
 	})
-	t.Run("replaced by another job", func(t *testing.T) {
-		var sent []string
-		session := newPullSession("session-1", register)
-		got := commitOneRunStart(context.Background(), session, time.Minute, func(ctx context.Context, record *pb.Record) error {
-			sent = append(sent, record.GetMetadata()["worker_session_id"])
-			_ = session.refresh(ctx, "session-1")
-			return status.Error(codes.FailedPrecondition, "worker lifecycle mutation rejected: authority_stale")
-		})
-		if got != runStartNotOurs || !reflect.DeepEqual(sent, []string{"session-1", "session-2"}) {
-			t.Fatalf("outcome = %v, sessions = %v", got, sent)
+	dropped := logged[strings.Index(logged, "dropping a job"):]
+	for _, want := range []string{"worker session is not active", "registration is closed"} {
+		if !strings.Contains(dropped, want) {
+			t.Fatalf("%q missing: %s", want, dropped)
 		}
-	})
+	}
 }
