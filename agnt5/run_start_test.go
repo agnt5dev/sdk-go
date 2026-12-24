@@ -3,6 +3,7 @@ package agnt5
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"reflect"
@@ -698,6 +699,38 @@ func TestRunStartSessions(t *testing.T) {
 				t.Fatalf("outcome = %v, sessions = %v: %s", got, script.sessions(), logged)
 			}
 		})
+	}
+}
+
+func TestRunStartKeepsHTMLInputItsSize(t *testing.T) {
+	html := strings.Repeat(`<p class='a'>1 < 2 && 3 > 2</p>`, 10_000)
+	input := []byte(`{"pages":[{"body":"` + html + `","<key>":"&"}]}`)
+	script := &runStartScript{}
+	worker := NewWorker("svc", WithWorkerID("worker-1"), WithProjectID("proj-1"))
+	outcome := worker.commitRunStart(context.Background(), script, Invocation{
+		RunID: "0123456789", ComponentName: "flow", LeaseID: "lease-1", Input: input,
+	}, runStartWait{
+		session: newPullSession("session-1", nil), grantedSession: "session-1", lease: runStartLeaseOf(time.Minute),
+	})
+	if outcome != runStartCommitted || len(script.sent) != 1 {
+		t.Fatalf("outcome = %v after %d starts", outcome, len(script.sent))
+	}
+	data := script.sent[0].GetData()
+	if extra := len(data) - len(input); extra > 1024 {
+		t.Fatalf("the start is %d bytes larger than its %d byte input", extra, len(input))
+	}
+	if bytes.HasSuffix(data, []byte("\n")) {
+		t.Fatal("the start ends with a newline")
+	}
+	var sent struct {
+		Input any `json:"input_data"`
+	}
+	var want any
+	if err := errors.Join(json.Unmarshal(data, &sent), json.Unmarshal(input, &want)); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sent.Input, want) {
+		t.Fatal("the start carries a different input")
 	}
 }
 

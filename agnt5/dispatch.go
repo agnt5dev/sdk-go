@@ -323,13 +323,13 @@ func (w *Worker) runStartedEvent(inv Invocation, metadata map[string]string, cor
 		ParentCorrelationID: "",
 		SourceTimestampNS:   timestampNS,
 		Metadata:            metadata,
-		Data: lifecycleEventData(eventType, inv.ComponentName, ComponentTypeRun, timestampNS, map[string]any{
+		Data: runStartedData(lifecycleEventFields(eventType, inv.ComponentName, ComponentTypeRun, timestampNS, map[string]any{
 			"correlation_id":        correlationID,
 			"parent_correlation_id": "",
 			"input_data":            jsonValueFromBytes(inv.Input),
 			"input_type":            "json",
 			"attempt":               inv.Attempt,
-		}),
+		})),
 	}
 }
 

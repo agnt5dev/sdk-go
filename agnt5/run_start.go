@@ -1,7 +1,9 @@
 package agnt5
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -288,6 +290,20 @@ func sendRunStart(ctx context.Context, client pb.EngineServiceClient, record *pb
 		_ = sleepContext(ctx, min(pause, max(time.Until(wait.lease.endsAt()), 0)))
 		backoff = nextBackoff(backoff, runStartBackoffMax)
 	}
+}
+
+// runStartedData encodes run.started, which carries the run's input. By default
+// encoding/json writes each <, > and & as six bytes, so an input full of HTML
+// could make the start larger than the runtime takes.
+func runStartedData(fields map[string]any) []byte {
+	var data bytes.Buffer
+	encoder := json.NewEncoder(&data)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(fields); err != nil {
+		return []byte(`{}`)
+	}
+	// Encode ends with a newline, which json.Marshal doesn't.
+	return bytes.TrimSuffix(data.Bytes(), []byte("\n"))
 }
 
 // appendRunStart reports false if the runtime answered without writing the
