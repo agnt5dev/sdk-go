@@ -96,7 +96,8 @@ func runStartJob(lease string, attempt int32, metadata map[string]string) *pb.Jo
 }
 
 // startRunStartWorker answers each run.started with answer, which gets the
-// number of the try. Nil accepts them all.
+// number of the try. Nil accepts them all. The runtime offers
+// runStartedOnReceiptCapability besides caps.
 func startRunStartWorker(t *testing.T, caps []string, answer func(context.Context, int) error, jobs ...*pb.JobAssignment) *runStartHarness {
 	t.Helper()
 	return startRunStartWorkerWith(t, caps, answer, nil, jobs...)
@@ -110,7 +111,7 @@ func startRunStartWorkerWith(t *testing.T, caps []string, answer func(context.Co
 	h.server = &testEngine{
 		jobs:         jobs,
 		jobPolled:    true,
-		protocolCaps: caps,
+		protocolCaps: append([]string{runStartedOnReceiptCapability}, caps...),
 		registered:   make(chan *pb.RegisterWorkerSessionRequest, 4),
 		completed:    make(chan *pb.CompleteJobRequest, 8),
 		capacity:     make(chan *pb.ReportWorkerCapacityRequest, 64),
@@ -185,7 +186,6 @@ func recordTypes(records []*pb.Record) []string {
 }
 
 func TestRunStartCommitsBeforeUserCode(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
 	entered, release := make(chan struct{}), make(chan struct{})
 	h := startRunStartWorker(t, []string{pullCompletionLifecycleV1Capability}, func(context.Context, int) error {
 		close(entered)
@@ -220,7 +220,6 @@ func TestRunStartCommitsBeforeUserCode(t *testing.T) {
 }
 
 func TestEveryAttemptCommitsOneRunStart(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
 	resume := map[string]string{
 		"pause_reason": "user_input_required", "user_response": "yes", "workflow_correlation_id": "wf-1",
 	}
@@ -245,7 +244,6 @@ func TestEveryAttemptCommitsOneRunStart(t *testing.T) {
 }
 
 func TestRefusedRunStartRunsNothingAndKeepsTheSlot(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
 	h := startRunStartWorker(t, nil, func(_ context.Context, try int) error {
 		if try == 1 {
 			return status.Error(codes.FailedPrecondition, "worker lifecycle mutation rejected: lease_expired")
@@ -261,7 +259,6 @@ func TestRefusedRunStartRunsNothingAndKeepsTheSlot(t *testing.T) {
 }
 
 func TestRunStartIsResentUnchangedUntilAnswered(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
 	answers := []error{
 		status.Error(codes.Unavailable, "worker assignment is not yet committed"),
 		status.Error(codes.Internal, "overloaded"),
@@ -288,41 +285,44 @@ func TestRunStartIsResentUnchangedUntilAnswered(t *testing.T) {
 	}
 }
 
-func TestRunStartFallsBackOnAnOlderRuntime(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
-	for _, code := range []codes.Code{codes.Unimplemented, codes.InvalidArgument, codes.OutOfRange} {
-		t.Run(code.String(), func(t *testing.T) {
-			h := startRunStartWorker(t, []string{pullCompletionLifecycleV1Capability}, func(context.Context, int) error {
-				return status.Error(code, "no")
+// The runtime has the last word: a session it didn't offer this to, or a worker
+// that switched it off, sends exactly what a worker without it sends.
+func TestRunStartNeedsTheRuntimesOffer(t *testing.T) {
+	for _, tc := range []struct {
+		name, env       string
+		offers, commits bool
+	}{
+		{name: "offered", offers: true, commits: true},
+		{name: "not offered"},
+		{name: "not offered and enabled", env: "enabled"},
+		{name: "offered and disabled", env: "disabled", offers: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envRunStartedOnReceipt, tc.env)
+			h := startRunStartWorkerWith(t, nil, nil, func(server *testEngine) {
+				server.protocolCaps = []string{pullCompletionLifecycleV1Capability}
+				if tc.offers {
+					server.protocolCaps = append(server.protocolCaps, "run_started_on_receipt_v1")
+				}
 			}, runStartJob("lease-1", 0, nil))
-			want := []string{"run.started", "workflow.started", "workflow.completed"}
-			if got := recordTypes(h.completion(t).GetLifecycleRecords()); !reflect.DeepEqual(got, want) {
-				t.Fatalf("CompleteJob carried %v", got)
+			registered := <-h.server.registered
+			if got := stringSliceContains(registered.GetSupportedProtocolCapabilities(), "run_started_on_receipt_v1"); got != (tc.env != "disabled") {
+				t.Fatalf("the worker offers it = %v", got)
 			}
-			if got := h.entries(); !reflect.DeepEqual(got, []string{"run lease-1"}) {
-				t.Fatalf("order = %v", got)
+			if stringSliceContains(registered.GetRequiredProtocolCapabilities(), "run_started_on_receipt_v1") {
+				t.Fatal("the worker refuses a runtime without it")
+			}
+			records, order := []string{"run.started", "workflow.started", "workflow.completed"}, []string{"run lease-1"}
+			if tc.commits {
+				records, order = records[1:], []string{"start lease-1", "run lease-1"}
+			}
+			if got := recordTypes(h.completion(t).GetLifecycleRecords()); !reflect.DeepEqual(got, records) {
+				t.Fatalf("CompleteJob carried %v, want %v", got, records)
+			}
+			if got := h.entries(); !reflect.DeepEqual(got, order) {
+				t.Fatalf("order = %v, want %v", got, order)
 			}
 		})
-	}
-}
-
-func TestRunStartIsOffUnlessEnabled(t *testing.T) {
-	for _, value := range []string{"", "disabled"} {
-		t.Run(value, func(t *testing.T) {
-			t.Setenv(envRunStartedOnReceipt, value)
-			runStartIsOff(t)
-		})
-	}
-}
-
-func runStartIsOff(t *testing.T) {
-	h := startRunStartWorker(t, []string{pullCompletionLifecycleV1Capability}, nil, runStartJob("lease-1", 0, nil))
-	want := []string{"run.started", "workflow.started", "workflow.completed"}
-	if got := recordTypes(h.completion(t).GetLifecycleRecords()); !reflect.DeepEqual(got, want) {
-		t.Fatalf("CompleteJob carried %v", got)
-	}
-	if len(h.starts) != 0 {
-		t.Fatalf("sent %d starts", len(h.starts))
 	}
 }
 
@@ -339,7 +339,6 @@ func holdRunStarts(entered chan<- struct{}) func(context.Context, int) error {
 }
 
 func TestRunStartOfAnEndedRunRunsNothing(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
 	h := startRunStartWorkerWith(t, nil, nil, func(server *testEngine) {
 		server.runEnded = true
 		server.polled = make(chan *pb.PollJobRequest, 16)
@@ -357,7 +356,6 @@ func TestRunStartOfAnEndedRunRunsNothing(t *testing.T) {
 
 // The worker forgets a dropped job, and stops renewing its lease.
 func TestDroppedRunStartLeavesNothingBehind(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
 	held := new(sync.Map)
 	count := func() (jobs int) {
 		held.Range(func(any, any) bool { jobs++; return true })
@@ -377,7 +375,9 @@ func TestDroppedRunStartLeavesNothingBehind(t *testing.T) {
 	}
 	worker := NewWorker("svc", WithWorkerID("worker-1"), WithProjectID("proj-1"))
 	session := newPullSession("session-1", nil)
-	session.adopt(&pb.RegisterWorkerSessionResponse{WorkerSessionId: "session-1"})
+	session.adopt(&pb.RegisterWorkerSessionResponse{
+		WorkerSessionId: "session-1", SupportedProtocolCapabilities: []string{runStartedOnReceiptCapability},
+	})
 	// Renewals come every 100 ms.
 	err := worker.executePolledJob(context.Background(), script, session, "session-1", 200, runStartJob("lease-1", 0, nil), held)
 	if err != nil || len(script.sent) != 1 {
@@ -395,7 +395,6 @@ func TestDroppedRunStartLeavesNothingBehind(t *testing.T) {
 
 // A run cancelled while its start waits stops at once.
 func TestCancelReachesAWaitingRunStart(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
 	t.Setenv(envClaimTimeoutMS, "400")
 	entered := make(chan struct{}, 1)
 	job := runStartJob("lease-1", 0, nil)
@@ -423,7 +422,6 @@ func TestCancelReachesAWaitingRunStart(t *testing.T) {
 }
 
 func TestRunStartLeaseIsRenewedWhileItWaits(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
 	t.Setenv(envClaimTimeoutMS, "400")
 	job := runStartJob("lease-1", 0, nil)
 	job.LeaseExpiresAtMs = time.Now().Add(400 * time.Millisecond).UnixMilli()
@@ -439,7 +437,6 @@ func TestRunStartLeaseIsRenewedWhileItWaits(t *testing.T) {
 }
 
 func TestStoppingTheWorkerEndsAWaitingRunStart(t *testing.T) {
-	t.Setenv(envRunStartedOnReceipt, "enabled")
 	entered := make(chan struct{}, 1)
 	h := startRunStartWorker(t, nil, holdRunStarts(entered), runStartJob("lease-1", 0, nil))
 	<-entered

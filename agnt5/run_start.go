@@ -19,13 +19,13 @@ import (
 
 // runStartedOnReceiptCapability names the worker committing run.started for
 // each assignment before user code runs, so a runtime that negotiated it can
-// expect the start soon after the grant. The protocol hasn't settled on a name
-// yet, so nothing is advertised. Naming it here is all it takes to offer it
-// and to commit only for sessions that negotiated it.
-const runStartedOnReceiptCapability = ""
+// expect the start soon after the grant. Optional: a runtime without it gets
+// the start in the usual batch.
+const runStartedOnReceiptCapability = "run_started_on_receipt_v1"
 
-// envRunStartedOnReceipt turns the start on ("enabled") for tests and trials
-// while the capability has no name, and off ("disabled") once it has one.
+// envRunStartedOnReceipt turns the start off ("disabled"). "enabled" turned it
+// on for trials before the capability had a name; it can't force it on a
+// runtime that doesn't offer it.
 const envRunStartedOnReceipt = "AGNT5_RUN_STARTED_ON_RECEIPT"
 
 const (
