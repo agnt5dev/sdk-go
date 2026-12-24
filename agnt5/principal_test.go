@@ -295,3 +295,23 @@ func TestPrincipalCallsStopForTheCallersContext(t *testing.T) {
 		}
 	}
 }
+
+func TestPrincipalCallsSendOnlyADeploymentTheCallerChose(t *testing.T) {
+	t.Setenv(envDeploymentID, "ambient-deployment")
+	for name, call := range principalCalls {
+		gateway := newPrincipalGateway(t, http.StatusBadRequest, `{}`)
+		_ = call(context.Background(), gateway.Principal("u_sam"))
+		if got := gateway.sent[0].header.Get("X-DEPLOYMENT-ID"); got != "" {
+			t.Errorf("%s sent the deployment this code runs in: %q", name, got)
+		}
+
+		chosen, err := NewClient(gateway.gatewayURL.String(), WithAPIKey("agnt5_sk_test"), WithClientDeploymentID("chosen-deployment"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = call(context.Background(), chosen.Principal("u_sam"))
+		if got := gateway.sent[1].header.Get("X-DEPLOYMENT-ID"); got != "chosen-deployment" {
+			t.Errorf("%s sent deployment %q, want the client's own", name, got)
+		}
+	}
+}

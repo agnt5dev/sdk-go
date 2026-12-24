@@ -249,7 +249,13 @@ func (p *PrincipalProxy) do(ctx context.Context, method, resource, what string, 
 		return ErrUserIDRequired
 	}
 	path := []string{"v1", "principals", escapePathSegment(p.userID), resource}
-	status, raw, endpoint, err := p.client.doJSON(ctx, method, path, body, p.client.requestHeaders("", "", "", nil), 0)
+	headers := p.client.requestHeaders("", "", "", nil)
+	if p.client.ambientDeployment {
+		// A person's accounts belong to the key's environment, not to the
+		// deployment this code runs in.
+		headers.Del("X-DEPLOYMENT-ID")
+	}
+	status, raw, endpoint, err := p.client.doJSON(ctx, method, path, body, headers, 0)
 	if err != nil {
 		return err
 	}
