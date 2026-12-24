@@ -39,8 +39,10 @@ func (w *Worker) dispatchInvocationMessages(ctx context.Context, req *pb.Dispatc
 		// acknowledged batch for streaming or legacy runs, and one held pair
 		// for a run whose lifecycle rides in CompleteJob.
 		started := []journalEvent{
-			w.runStartedEvent(invocation, metadata, runCorrelationID, startedAtNS),
 			componentStartedEvent(invocation, metadata, componentCorrelationID, runCorrelationID, startedAtNS),
+		}
+		if !invocation.runStartCommitted {
+			started = append([]journalEvent{w.runStartedEvent(invocation, metadata, runCorrelationID, startedAtNS)}, started...)
 		}
 		if err := w.writeEvents(ctx, started); err != nil {
 			telemetryErr = err
@@ -321,13 +323,13 @@ func (w *Worker) runStartedEvent(inv Invocation, metadata map[string]string, cor
 		ParentCorrelationID: "",
 		SourceTimestampNS:   timestampNS,
 		Metadata:            metadata,
-		Data: lifecycleEventData(eventType, inv.ComponentName, ComponentTypeRun, timestampNS, map[string]any{
+		Data: runStartedData(lifecycleEventFields(eventType, inv.ComponentName, ComponentTypeRun, timestampNS, map[string]any{
 			"correlation_id":        correlationID,
 			"parent_correlation_id": "",
 			"input_data":            jsonValueFromBytes(inv.Input),
 			"input_type":            "json",
 			"attempt":               inv.Attempt,
-		}),
+		})),
 	}
 }
 

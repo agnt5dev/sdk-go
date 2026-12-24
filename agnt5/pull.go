@@ -469,18 +469,42 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	defer cancelJob(nil)
 	var authorityLost atomic.Bool
 	if activeLeases != nil {
-		lease := pullLease{runID: job.GetRunId(), leaseID: job.GetLeaseId()}
-		activeLeases.Store(lease, func() {
+		held := pullLease{runID: job.GetRunId(), leaseID: job.GetLeaseId()}
+		activeLeases.Store(held, func() {
 			authorityLost.Store(true)
 			cancelJob(errPullLeaseRevoked)
 		})
-		defer activeLeases.Delete(lease)
+		defer activeLeases.Delete(held)
 	}
-	stopRenewal := w.startLeaseRenewal(jobCtx, client, session, job, claimTimeoutMS, func(pb.LeaseRenewalOutcome) {
+	commitsStart := session.commitsRunStarts()
+	lease := newStartLease(job, claimTimeoutMS)
+	if !commitsStart {
+		lease.started()
+	}
+	stopRenewal := w.startLeaseRenewal(jobCtx, startLeaseClient{client, lease}, session, job, claimTimeoutMS, func(pb.LeaseRenewalOutcome) {
 		authorityLost.Store(true)
 		cancelJob(nil)
 	})
 	defer stopRenewal()
+
+	// Made before the wait below, because the run's clock counts from here.
+	invocation := polledInvocation(req, job)
+	if commitsStart {
+		switch w.commitRunStart(jobCtx, client, invocation, runStartWait{
+			session:        session,
+			grantedSession: grantedSessionID,
+			lease:          lease,
+			negotiated:     runStartedOnReceiptCapability != "",
+			stopping:       func() bool { return ctx.Err() != nil },
+		}) {
+		case runStartCommitted:
+			invocation.runStartCommitted = true
+		case runStartDropped:
+			// Nothing ran, so there is nothing to report.
+			return nil
+		case runStartUnsupported:
+		}
+	}
 
 	// Hold lifecycle events so CompleteJob can carry them. Streaming jobs keep
 	// per-event delivery so SSE viewers see boundaries live.
@@ -491,7 +515,7 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	messages := func() []*pb.ServiceMessage {
 		executionMetrics(jobCtx).event("started")
 		defer executionMetrics(jobCtx).event("handler_finished")
-		return w.dispatchInvocationMessages(jobCtx, req, polledInvocation(req, job))
+		return w.dispatchInvocationMessages(jobCtx, req, invocation)
 	}()
 	held := w.endLifecycleFold(runID)
 	if authorityLost.Load() {
