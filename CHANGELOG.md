@@ -14,6 +14,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Claude keeps its reasoning between the steps of an agent's tool loop. Its thinking now goes back with the result of the call it led to. Before, it was dropped, so Claude started each step without the reasoning behind its last call. The earlier reasoning counts as input tokens. A run started on an older version resumes as it would have there.
+- `ReasoningEffort` reaches the Claude models that take it. It was dropped before. `none` and `minimal` are sent as `low`, Claude's lowest level.
 - Session, user and global state writes no longer fail on a runtime that checks worker sign-in. They are refused there unless they name the run they belong to.
 - A pull worker's running jobs carry on when its session expires, which happens once an hour. The worker registers a new session on the same connection, and lease renewals, completions and run-scoped state writes use it. Before, the worker cancelled every running job and reconnected, and each of those runs waited for its lease to expire before it ran again.
 - A job whose completion the runtime refuses with a permission error no longer cancels the worker's other jobs.
