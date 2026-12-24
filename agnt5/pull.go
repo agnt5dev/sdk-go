@@ -221,6 +221,7 @@ run:
 func (w *Worker) registerWorkerSessionRequest(config pullSlotConfig) *pb.RegisterWorkerSessionRequest {
 	components := append(w.Components(), builtInScorerComponentInfos()...)
 	supportedProtocols, requiredProtocols := w.protocolRegistrationCapabilities()
+	supportedProtocols = append(supportedProtocols, runStartAdvertised(runStartModeFromEnv(), runStartedOnReceiptCapability)...)
 	sort.Slice(components, func(i, j int) bool { return components[i].Name < components[j].Name })
 	return &pb.RegisterWorkerSessionRequest{
 		WorkerId:     w.workerID,
@@ -482,6 +483,19 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	})
 	defer stopRenewal()
 
+	invocation := polledInvocation(req, job)
+	if session.commitsRunStarts() {
+		switch w.commitRunStart(jobCtx, client, session, invocation, pullLeaseEnds(job, claimTimeoutMS)) {
+		case runStartCommitted:
+			invocation.runStartCommitted = true
+		case runStartNotOurs:
+			// The run is another worker's now, or was cancelled. Nothing ran,
+			// so there is nothing to report.
+			return nil
+		case runStartUnsupported:
+		}
+	}
+
 	// Hold lifecycle events so CompleteJob can carry them. Streaming jobs keep
 	// per-event delivery so SSE viewers see boundaries live.
 	runID := job.GetRunId()
@@ -491,7 +505,7 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	messages := func() []*pb.ServiceMessage {
 		executionMetrics(jobCtx).event("started")
 		defer executionMetrics(jobCtx).event("handler_finished")
-		return w.dispatchInvocationMessages(jobCtx, req, polledInvocation(req, job))
+		return w.dispatchInvocationMessages(jobCtx, req, invocation)
 	}()
 	held := w.endLifecycleFold(runID)
 	if authorityLost.Load() {

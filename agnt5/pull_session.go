@@ -30,6 +30,7 @@ type pullSession struct {
 	mu               sync.RWMutex
 	id               string
 	leaseRevocations bool
+	commitsRunStart  bool
 }
 
 func newPullSession(id string, register func(context.Context) (*pb.RegisterWorkerSessionResponse, error)) *pullSession {
@@ -50,11 +51,20 @@ func (s *pullSession) offersLeaseRevocations() bool {
 	return s.leaseRevocations
 }
 
+// commitsRunStarts reports whether jobs under this session commit their
+// run.started before user code runs.
+func (s *pullSession) commitsRunStarts() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.commitsRunStart
+}
+
 func (s *pullSession) adopt(response *pb.RegisterWorkerSessionResponse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.id = response.GetWorkerSessionId()
 	s.leaseRevocations = stringSliceContains(response.GetSupportedProtocolCapabilities(), leaseRevocationsV1Capability)
+	s.commitsRunStart = runStartCommits(runStartModeFromEnv(), runStartedOnReceiptCapability, response.GetSupportedProtocolCapabilities())
 }
 
 // refresh replaces observed, the session the runtime refused, unless another

@@ -11,6 +11,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - `(*Context).Now` returns the run's current time and records it, so a replay reads the same time.
 - Workers name their run when they read state, and when they write session, user and global state. A runtime that keeps a dev session's saved state apart from production's needs this. Workers announce it as `saved_data_environment_v1`.
+- A pull worker can commit `run.started` as soon as it receives a run, and run your code only after the runtime has it. It does so for every attempt, resumed workflows included, with one extra durable append per attempt. The start is sent again, unchanged, until the runtime answers or the assignment's lease ends. If the lease has moved or ended, the worker drops the job without running your code. If the runtime doesn't take the record, the run goes on as before. This is off by default; `AGNT5_RUN_STARTED_ON_RECEIPT=enabled` turns it on while the protocol capability that negotiates it is being settled. Push and serverless workers are unchanged.
 
 ### Fixed
 

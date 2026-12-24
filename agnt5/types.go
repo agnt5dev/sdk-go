@@ -62,6 +62,9 @@ type Invocation struct {
 	// arrivedAt is when the worker received the invocation, which is when the
 	// time the runtime sent with it was the run's.
 	arrivedAt time.Time
+	// runStartCommitted is set once this attempt's run.started is on the
+	// journal, so the dispatch doesn't write another.
+	runStartCommitted bool
 }
 
 // InvocationResult is the language-local result of executing a component.
