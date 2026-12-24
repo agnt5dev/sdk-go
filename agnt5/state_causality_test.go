@@ -181,8 +181,8 @@ func TestCausalStateOwnsSnapshotsAndRejectsOlderReceipts(t *testing.T) {
 			t.Fatal("read result aliases cached snapshot")
 		}
 		store := ctx.stateStore.(*engineStateStore)
-		store.storeCached(StateScopeRun, ctx.RunID(), []byte(`{"stage":"newer"}`), 3)
-		store.storeCached(StateScopeRun, ctx.RunID(), []byte(`{"stage":"older"}`), 2)
+		store.storeCached(ctx, StateScopeRun, ctx.RunID(), []byte(`{"stage":"newer"}`), 3)
+		store.storeCached(ctx, StateScopeRun, ctx.RunID(), []byte(`{"stage":"older"}`), 2)
 		value, err = ctx.State().Get(ctx, "stage")
 		if err != nil || value != "newer" {
 			t.Fatal("late receipt regressed state")

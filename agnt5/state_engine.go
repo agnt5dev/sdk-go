@@ -17,6 +17,10 @@ import (
 const (
 	stateEntityType = "state"
 	stateEntityKey  = "kv"
+
+	// The runtime sets this on a run: "project", or the id of an environment
+	// that keeps its own saved data.
+	savedDataMetadataKey = "agnt5.saved_data"
 )
 
 type engineStateStore struct {
@@ -133,14 +137,14 @@ func (s *engineStateStore) update(ctx context.Context, scope StateScope, namespa
 		}
 		resp, err := s.client.PutEntityState(ctx, request)
 		if err == nil {
-			s.storeCached(scope, namespace, request.StateJson, resp.GetNewVersion())
+			s.storeCached(ctx, scope, namespace, request.StateJson, resp.GetNewVersion())
 			return nil
 		}
 		lastErr = err
 		if !ambiguous && status.Code(err) == codes.FailedPrecondition &&
 			strings.HasPrefix(status.Convert(err).Message(), "version conflict:") {
 			// This attempt definitely wrote nothing. Refresh before rebasing.
-			s.expireCached(scope, namespace)
+			s.expireCached(ctx, scope, namespace)
 			request = nil
 		} else if authority.session != nil && isExpiredSessionRefusal(err) {
 			// Refused before anything was written. If this write is the first to
@@ -163,19 +167,24 @@ func (s *engineStateStore) update(ctx context.Context, scope StateScope, namespa
 	return lastErr
 }
 
-func stateWriteAuthorityFromContext(ctx context.Context, scope StateScope, namespace string) (stateWriteAuthority, error) {
-	if scope != StateScopeRun || ctx == nil {
-		return stateWriteAuthority{}, nil
+func stateRunFromContext(ctx context.Context) *Context {
+	if ctx == nil {
+		return nil
 	}
 	runCtx, _ := ctx.Value(stateAuthorityContextKey).(*Context)
+	return runCtx
+}
+
+// stateAuthorityFromContext names the run ctx belongs to and the worker's
+// claim on it. ok is false when the job carries no complete claim, such as one
+// that didn't come from a poll.
+func stateAuthorityFromContext(ctx context.Context) (authority stateWriteAuthority, ok bool) {
+	runCtx := stateRunFromContext(ctx)
 	if runCtx == nil {
-		return stateWriteAuthority{}, nil
-	}
-	if namespace == "" || runCtx.RunID() != namespace {
-		return stateWriteAuthority{}, errors.New("agnt5: run-scoped state namespace does not match the active run")
+		return stateWriteAuthority{}, false
 	}
 	workerID := runCtx.Metadata("worker_id")
-	// Unlike a durable step, a state write needs the session to be active, so
+	// Unlike a durable step, a state call needs the session to be active, so
 	// it names the one the worker holds now, not the one the job came on.
 	workerSessionID := runCtx.Metadata("worker_session_id")
 	session := pullSessionFromContext(ctx)
@@ -185,13 +194,11 @@ func stateWriteAuthorityFromContext(ctx context.Context, scope StateScope, names
 	if session != nil {
 		workerSessionID = session.current()
 	}
-	if workerID == "" || workerSessionID == "" || runCtx.LeaseID() == "" {
-		return stateWriteAuthority{}, errors.New("agnt5: run-scoped state write is missing parked-poll authority")
-	}
 	// State authority belongs to the run lease, independently of a nested
 	// handler's activation retry attempt.
-	if runCtx.invocation.Attempt < 0 {
-		return stateWriteAuthority{}, errors.New("agnt5: run-scoped state write has a negative attempt")
+	if runCtx.RunID() == "" || workerID == "" || workerSessionID == "" ||
+		runCtx.LeaseID() == "" || runCtx.invocation.Attempt < 0 {
+		return stateWriteAuthority{}, false
 	}
 	return stateWriteAuthority{
 		runID:           runCtx.RunID(),
@@ -200,8 +207,61 @@ func stateWriteAuthorityFromContext(ctx context.Context, scope StateScope, names
 		session:         session,
 		leaseID:         runCtx.LeaseID(),
 		attempt:         uint32(runCtx.invocation.Attempt),
-		operationID:     newCorrelationID("state"),
-	}, nil
+	}, true
+}
+
+func stateWriteAuthorityFromContext(ctx context.Context, scope StateScope, namespace string) (stateWriteAuthority, error) {
+	runCtx := stateRunFromContext(ctx)
+	if runCtx == nil {
+		return stateWriteAuthority{}, nil
+	}
+	if scope == StateScopeRun && (namespace == "" || runCtx.RunID() != namespace) {
+		return stateWriteAuthority{}, errors.New("agnt5: run-scoped state namespace does not match the active run")
+	}
+	authority, ok := stateAuthorityFromContext(ctx)
+	if !ok {
+		if scope != StateScopeRun {
+			// Without a claim to show, write as before and let the runtime decide.
+			return stateWriteAuthority{}, nil
+		}
+		if runCtx.invocation.Attempt < 0 {
+			return stateWriteAuthority{}, errors.New("agnt5: run-scoped state write has a negative attempt")
+		}
+		return stateWriteAuthority{}, errors.New("agnt5: run-scoped state write is missing parked-poll authority")
+	}
+	authority.operationID = newCorrelationID("state")
+	return authority, nil
+}
+
+// fetch reads the stored state, naming the run it is for. An older runtime
+// ignores the run.
+func (s *engineStateStore) fetch(ctx context.Context, scope StateScope, namespace string) (*pb.GetEntityStateResponse, error) {
+	request := &pb.GetEntityStateRequest{
+		ProjectId:  s.projectID,
+		EntityType: stateEntityType,
+		EntityKey:  stateEntityKey,
+		Scope:      string(scope),
+		ScopeId:    namespace,
+	}
+	authority, ok := stateAuthorityFromContext(ctx)
+	if ok {
+		request.RunId = authority.runID
+		request.WorkerId = authority.workerID
+		request.WorkerSessionId = authority.workerSessionID
+		request.LeaseId = authority.leaseID
+		request.Attempt = &authority.attempt
+	}
+	resp, err := s.client.GetEntityState(ctx, request)
+	if err != nil && authority.session != nil && isExpiredSessionRefusal(err) {
+		// The session ended while the job ran. Read once more on the new one.
+		if authority.session.refresh(ctx, request.GetWorkerSessionId()) != nil {
+			return nil, err
+		}
+		request = proto.Clone(request).(*pb.GetEntityStateRequest)
+		request.WorkerSessionId = authority.session.current()
+		resp, err = s.client.GetEntityState(ctx, request)
+	}
+	return resp, err
 }
 
 func (s *engineStateStore) load(ctx context.Context, scope StateScope, namespace string) (map[string]any, int64, error) {
@@ -211,16 +271,10 @@ func (s *engineStateStore) load(ctx context.Context, scope StateScope, namespace
 	if s.projectID == "" {
 		return nil, 0, errors.New("agnt5: project id is required for runtime-backed state")
 	}
-	if values, version, ok, err := s.loadCached(scope, namespace); ok || err != nil {
+	if values, version, ok, err := s.loadCached(ctx, scope, namespace); ok || err != nil {
 		return values, version, err
 	}
-	resp, err := s.client.GetEntityState(ctx, &pb.GetEntityStateRequest{
-		ProjectId:  s.projectID,
-		EntityType: stateEntityType,
-		EntityKey:  stateEntityKey,
-		Scope:      string(scope),
-		ScopeId:    namespace,
-	})
+	resp, err := s.fetch(ctx, scope, namespace)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -228,10 +282,10 @@ func (s *engineStateStore) load(ctx context.Context, scope StateScope, namespace
 		// Expiry asks the projection for fresh state; it cannot revoke evidence
 		// of a newer state already acknowledged or observed in this invocation.
 		s.mu.Lock()
-		entry, ok := s.cache[stateStoreKey(scope, namespace, "")]
+		entry, ok := s.cache[stateCacheKey(ctx, scope, namespace)]
 		s.mu.Unlock()
 		if ok && entry.version > resp.GetVersion() {
-			s.storeCached(scope, namespace, entry.stateJSON, entry.version)
+			s.storeCached(ctx, scope, namespace, entry.stateJSON, entry.version)
 			values, err := decodeStateValues(entry.stateJSON)
 			return values, entry.version, err
 		}
@@ -245,9 +299,19 @@ func (s *engineStateStore) load(ctx context.Context, scope StateScope, namespace
 		return nil, 0, err
 	}
 	if s.causal {
-		s.storeCached(scope, namespace, payload, resp.GetVersion())
+		s.storeCached(ctx, scope, namespace, payload, resp.GetVersion())
 	}
 	return values, resp.GetVersion(), nil
+}
+
+// stateCacheKey keeps environments apart in a store that outlives one run. A
+// reset gives the same worker's next run a new, empty environment.
+func stateCacheKey(ctx context.Context, scope StateScope, namespace string) string {
+	environment := ""
+	if runCtx := stateRunFromContext(ctx); runCtx != nil {
+		environment = runCtx.Metadata(savedDataMetadataKey)
+	}
+	return stateStoreKey(scope, namespace, environment)
 }
 
 func decodeStateValues(payload []byte) (map[string]any, error) {
@@ -261,22 +325,22 @@ func decodeStateValues(payload []byte) (map[string]any, error) {
 	return values, nil
 }
 
-func (s *engineStateStore) expireCached(scope StateScope, namespace string) {
+func (s *engineStateStore) expireCached(ctx context.Context, scope StateScope, namespace string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := stateStoreKey(scope, namespace, "")
+	key := stateCacheKey(ctx, scope, namespace)
 	if entry, ok := s.cache[key]; ok {
 		entry.expires = time.Time{}
 		s.cache[key] = entry
 	}
 }
 
-func (s *engineStateStore) loadCached(scope StateScope, namespace string) (map[string]any, int64, bool, error) {
+func (s *engineStateStore) loadCached(ctx context.Context, scope StateScope, namespace string) (map[string]any, int64, bool, error) {
 	s.mu.Lock()
-	entry, ok := s.cache[stateStoreKey(scope, namespace, "")]
+	entry, ok := s.cache[stateCacheKey(ctx, scope, namespace)]
 	if !ok || time.Now().After(entry.expires) {
 		if !s.causal {
-			delete(s.cache, stateStoreKey(scope, namespace, ""))
+			delete(s.cache, stateCacheKey(ctx, scope, namespace))
 		}
 		s.mu.Unlock()
 		return nil, 0, false, nil
@@ -286,13 +350,13 @@ func (s *engineStateStore) loadCached(scope StateScope, namespace string) (map[s
 	return values, entry.version, true, err
 }
 
-func (s *engineStateStore) storeCached(scope StateScope, namespace string, payload []byte, version int64) {
+func (s *engineStateStore) storeCached(ctx context.Context, scope StateScope, namespace string, payload []byte, version int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if current, ok := s.cache[stateStoreKey(scope, namespace, "")]; ok && current.version > version {
+	if current, ok := s.cache[stateCacheKey(ctx, scope, namespace)]; ok && current.version > version {
 		return
 	}
-	s.cache[stateStoreKey(scope, namespace, "")] = engineStateCacheEntry{
+	s.cache[stateCacheKey(ctx, scope, namespace)] = engineStateCacheEntry{
 		stateJSON: cloneBytes(payload), version: version, expires: time.Now().Add(engineStateReadYourWriteTTL),
 	}
 }

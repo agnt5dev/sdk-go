@@ -150,7 +150,7 @@ func (w *Worker) protocolRegistrationCapabilities() (supported, required []strin
 	if pullCompletionLifecycleAdvertised() {
 		supported = append(supported, pullCompletionLifecycleV1Capability)
 	}
-	supported = append(supported, serverSlotScalingV1Capability, leaseRevocationsV1Capability)
+	supported = append(supported, serverSlotScalingV1Capability, leaseRevocationsV1Capability, savedDataEnvironmentV1Capability)
 	if w.durableActivationMode != DurableActivationDisabled && activationWritesAdvertised() {
 		supported = append(supported, activationWritesV1Capability)
 	}
