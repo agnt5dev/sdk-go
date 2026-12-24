@@ -63,6 +63,8 @@ type GenerateRequest struct {
 	// ReasoningEffort is sent to OpenAI-compatible models as
 	// `reasoning_effort`: "none", "minimal", "low", "medium" or "high". gpt-6
 	// accepts none/low/medium/high; gpt-5 accepts minimal/low/medium/high.
+	// Claude is sent it as its effort, with "none" and "minimal" as "low", its
+	// lowest. Claude models without an effort setting are called without it.
 	ReasoningEffort string       `json:"reasoning_effort,omitempty"`
 	Cache           *PromptCache `json:"cache,omitempty"`
 	// Deprecated compatibility aliases. Prefer Cache.
@@ -470,14 +472,49 @@ func (m *AnthropicModel) Generate(ctx context.Context, request GenerateRequest) 
 	if request.Temperature != nil && !claudeRejectsSamplingParams(model) {
 		payload["temperature"] = *request.Temperature
 	}
-	body, err := json.Marshal(payload)
+	if effort := strings.TrimSpace(request.ReasoningEffort); effort != "" && claudeAcceptsEffort(model) {
+		if effort == "none" || effort == "minimal" {
+			effort = "low"
+		}
+		payload["output_config"] = map[string]any{"effort": effort}
+	}
+	decoded, status, err := m.send(ctx, payload)
+	if status == http.StatusBadRequest && strings.Contains(strings.ToLower(err.Error()), "thinking") {
+		// Claude refuses the thinking of earlier steps when the conversation
+		// before it changed, as when old messages are trimmed. It has no error
+		// code of its own for that. The run goes on without the thinking.
+		if without, had := messagesWithoutThinking(messages); had {
+			payload["messages"] = anthropicMessages(without)
+			decoded, _, err = m.send(ctx, payload)
+		}
+	}
 	if err != nil {
 		return GenerateResponse{}, err
+	}
+	content, toolCalls := parseAnthropicContent(decoded["content"])
+	response := GenerateResponse{
+		ID:           firstString(decoded, "id"),
+		Model:        firstString(decoded, "model"),
+		Content:      content,
+		Usage:        parseAnthropicUsage(decoded["usage"]),
+		FinishReason: firstString(decoded, "stop_reason"),
+		ToolCalls:    toolCalls,
+		Metadata:     decoded,
+	}
+	keepAnthropicThinking(&response, decoded["content"])
+	return response, nil
+}
+
+// send posts one Messages request. The status is 0 when no response arrived.
+func (m *AnthropicModel) send(ctx context.Context, payload map[string]any) (map[string]any, int, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, 0, err
 	}
 	endpoint := strings.TrimRight(m.config.BaseURL, "/") + "/v1/messages"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return GenerateResponse{}, err
+		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("anthropic-version", m.config.Version)
@@ -486,22 +523,10 @@ func (m *AnthropicModel) Generate(ctx context.Context, request GenerateRequest) 
 	}
 	resp, err := sendModelRequest(m.config.HTTPClient, "anthropic", req)
 	if err != nil {
-		return GenerateResponse{}, err
+		return nil, 0, err
 	}
 	decoded, err := decodeModelResponse(resp, "anthropic")
-	if err != nil {
-		return GenerateResponse{}, err
-	}
-	content, toolCalls := parseAnthropicContent(decoded["content"])
-	return GenerateResponse{
-		ID:           firstString(decoded, "id"),
-		Model:        firstString(decoded, "model"),
-		Content:      content,
-		Usage:        parseAnthropicUsage(decoded["usage"]),
-		FinishReason: firstString(decoded, "stop_reason"),
-		ToolCalls:    toolCalls,
-		Metadata:     decoded,
-	}, nil
+	return decoded, resp.StatusCode, err
 }
 
 // GoogleConfig configures Google Gemini API access.
@@ -902,7 +927,7 @@ func (c *Context) Generate(model LanguageModel, request GenerateRequest) (resp G
 				"total_tokens":   resp.Usage.TotalTokens,
 				"cached_tokens":  resp.Usage.CachedTokens,
 				"duration_ms":    time.Since(startedAt).Milliseconds(),
-				"output_data":    map[string]any{"output": resp.Content, "tool_calls": resp.ToolCalls},
+				"output_data":    map[string]any{"output": resp.Content, "tool_calls": callsWithoutThinking(resp.ToolCalls)},
 			},
 		))
 	}
@@ -1265,7 +1290,9 @@ func anthropicMessages(messages []Message) []map[string]any {
 		if len(message.Parts) > 0 {
 			item["content"] = anthropicParts(message.Parts)
 		}
-		if len(message.ToolCalls) > 0 {
+		if blocks, ok := anthropicContentWithThinking(message); ok {
+			item["content"] = blocks
+		} else if len(message.ToolCalls) > 0 {
 			blocks := make([]map[string]any, 0, len(message.ToolCalls)+len(message.Parts)+1)
 			if len(message.Parts) > 0 {
 				blocks = append(blocks, anthropicParts(message.Parts)...)
@@ -1273,12 +1300,7 @@ func anthropicMessages(messages []Message) []map[string]any {
 				blocks = append(blocks, map[string]any{"type": "text", "text": message.Content})
 			}
 			for _, call := range message.ToolCalls {
-				blocks = append(blocks, map[string]any{
-					"type":  "tool_use",
-					"id":    call.ID,
-					"name":  call.Name,
-					"input": call.Arguments,
-				})
+				blocks = append(blocks, anthropicToolUse(call))
 			}
 			item["content"] = blocks
 		}
