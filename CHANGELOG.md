@@ -10,9 +10,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 
 - `(*Context).Now` returns the run's current time and records it, so a replay reads the same time.
+- Workers name their run when they read state, and when they write session, user and global state. A runtime that keeps a dev session's saved state apart from production's needs this. Workers announce it as `saved_data_environment_v1`.
 
 ### Fixed
 
+- Session, user and global state writes no longer fail on a runtime that checks worker sign-in. They are refused there unless they name the run they belong to.
 - A pull worker's running jobs carry on when its session expires, which happens once an hour. The worker registers a new session on the same connection, and lease renewals, completions and run-scoped state writes use it. Before, the worker cancelled every running job and reconnected, and each of those runs waited for its lease to expire before it ran again.
 - A job whose completion the runtime refuses with a permission error no longer cancels the worker's other jobs.
 - A step no longer fails when a runtime node hangs while recording it. The coordinator answers such a call with `CANCELLED` once its own timeout passes. The SDK took that for a cancellation and failed the step with `ErrActivationCancelled`. It now sends the same request again, for a step write and for `BeginActivation`, `CompleteActivation` and `FailActivation`, as the Python and TypeScript SDKs do, without running the step's function again. A cancellation of the caller's own context still ends the step at once. If the runtime never answers, the error is now `ErrActivationUnknownOutcome`, because the record may have been written.
