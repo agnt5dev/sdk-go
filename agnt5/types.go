@@ -1,5 +1,7 @@
 package agnt5
 
+import "time"
+
 // ComponentType identifies the kind of component registered with a worker.
 type ComponentType string
 
@@ -57,6 +59,9 @@ type Invocation struct {
 	// marked as having no activation recorded. Metadata can't set it: a
 	// pushed request's metadata is the caller's own.
 	nothingRecorded bool
+	// arrivedAt is when the worker received the invocation, which is when the
+	// time the runtime sent with it was the run's.
+	arrivedAt time.Time
 }
 
 // InvocationResult is the language-local result of executing a component.

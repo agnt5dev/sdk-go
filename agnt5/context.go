@@ -46,6 +46,7 @@ type Context struct {
 	// durable tool call or delegated agent. Pausing there would leave that
 	// activation open, and the resumed run would wait on it.
 	cannotPause *ToolCannotPauseError
+	nowReads    *nowReads
 }
 
 type contextShared struct {
@@ -66,6 +67,8 @@ type contextShared struct {
 	// runtimeRecorded holds the completedSteps keys whose result the runtime
 	// recorded as an activation, so a resumed run replays them from there.
 	runtimeRecorded map[string]bool
+
+	clock *runClock
 
 	activity *activationActivity
 	writes   activationWriteState
@@ -96,11 +99,13 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 			runtimeRecorded: make(map[string]bool),
 			userResponses:   make(map[int]*string),
 			activity:        newActivationActivity(),
+			clock:           newRunClock(inv),
 		},
 		projectID:        projectID,
 		runCID:           runCorrelationIDFromRunID(inv.RunID),
 		stateStore:       stateStore,
 		checkpointWriter: checkpointWriter,
+		nowReads:         &nowReads{},
 	}
 	if writer, ok := checkpointWriter.(stepActivationWriter); ok {
 		ctx.activationWriter = &trackingActivationWriter{stepActivationWriter: writer, activity: ctx.shared.activity}
@@ -313,6 +318,7 @@ func (c *Context) withParentCorrelationID(correlationID string) *Context {
 
 		enclosingActivations: c.enclosingActivations,
 		cannotPause:          c.cannotPause,
+		nowReads:             c.nowReads,
 	}
 	child.logger = &Logger{ctx: child}
 	return child
@@ -342,6 +348,7 @@ func (c *Context) withActivationExecution(execution ActivationExecution) *Contex
 	// call hangs off the tool, not off the iteration that described the tool.
 	child.displayParentCID = ""
 	child.enclosingActivations = append(slices.Clip(c.enclosingActivations), execution.ActivationID)
+	child.nowReads = &nowReads{}
 	return child
 }
 
