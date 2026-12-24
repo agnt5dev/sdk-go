@@ -178,6 +178,25 @@ if err := response.DecodeOutput(&output); err != nil {
 The client also supports submission and polling, SSE streams, batches,
 cancellation, workflow resume, chat, and evaluation.
 
+## Connect a user's accounts (preview)
+
+Your backend can ask for a link where one of your users connects their own
+account at a provider, and list what they connected. Both calls need an API key
+with the `accounts` scope.
+
+```go
+sam := client.Principal("u_sam")
+
+link, err := sam.ConnectLink(ctx, "github",
+	agnt5.WithConnectLinkReturnTo("https://app.example.com/settings"))
+if errors.Is(err, agnt5.ErrConnectLink) {
+	// The *agnt5.CredentialBrokerError says why in its ConnectLink field.
+}
+// Send Sam to link.URL. It is a secret for Sam alone, so don't log it.
+
+accounts, err := sam.Accounts().List(ctx)
+```
+
 ## Evaluate components
 
 Single and concurrent batch evaluation use the same scorer specs as the Python
