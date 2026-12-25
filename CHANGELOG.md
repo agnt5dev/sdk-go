@@ -9,6 +9,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- `client.Principal(userID)` (preview) names one of your own users. `ConnectLink(ctx, "github", WithConnectLinkReturnTo(...))` makes a one-time link where that person connects their account at a provider, and `Accounts().List(ctx)` lists the accounts they connected, with each one's state and scopes and never a token. Both need an API key with the new `accounts` scope. The link's `URL` is a secret for that person, so `fmt` and `slog` print it as `<redacted>`; `json.Marshal` doesn't. An empty user ID returns `ErrUserIDRequired`.
+- `client.Principal(userID).Accounts().Revoke(ctx, connectedAccountID)` (preview) disconnects one of a person's accounts. AGNT5 stops using it within 30 seconds, deletes its copy of the token and asks the provider to revoke it. A key the person pasted keeps working at its provider until they delete it there. Revoking twice changes nothing, and an id the person has no account with matches `ErrConnectedAccountNotFound`.
+- `Accounts().List` (preview) says why an account can't be used: `Reason`, such as `ReasonAccessRemoved` or `ReasonPermissionMissing`, `ReasonSince` and `MissingScopes`. An account that lacks a scope one agent needs stays active, because it still works for the others.
+- `CredentialBrokerError`, with a `Code` and `Retryable`, for a refused call: `Code` is `"scope_required"` for a key without the `accounts` scope. One that matches `ErrConnectLink` has why a link can't be made in `ConnectLink`: `ConnectLinkProviderNotSupported`, `ConnectLinkNoOAuthApp` or `ConnectLinkReturnToNotAllowed`.
 - `(*Context).Now` returns the run's current time and records it, so a replay reads the same time.
 - Workers name their run when they read state, and when they write session, user and global state. A runtime that keeps a dev session's saved state apart from production's needs this. Workers announce it as `saved_data_environment_v1`.
 

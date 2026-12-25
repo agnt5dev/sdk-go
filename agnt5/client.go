@@ -29,7 +29,10 @@ type Client struct {
 	apiKey       string
 	tenantID     string
 	deploymentID string
-	httpClient   *http.Client
+	// ambientDeployment is set when deploymentID came from the environment and
+	// not from the caller.
+	ambientDeployment bool
+	httpClient        *http.Client
 }
 
 type clientConfig struct {
@@ -135,11 +138,12 @@ func NewClient(gatewayURL string, opts ...ClientOption) (*Client, error) {
 	}
 
 	return &Client{
-		gatewayURL:   parsed,
-		apiKey:       apiKey,
-		tenantID:     tenantID,
-		deploymentID: deploymentID,
-		httpClient:   httpClient,
+		gatewayURL:        parsed,
+		apiKey:            apiKey,
+		tenantID:          tenantID,
+		deploymentID:      deploymentID,
+		ambientDeployment: config.deploymentID == nil,
+		httpClient:        httpClient,
 	}, nil
 }
 
