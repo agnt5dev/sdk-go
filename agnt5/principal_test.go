@@ -57,7 +57,7 @@ func newPrincipalGateway(t *testing.T, status int, body string) *principalGatewa
 	return gateway
 }
 
-// principalCalls are both calls on a principal, returning only their error.
+// principalCalls are the calls on a principal, returning only their error.
 var principalCalls = map[string]func(context.Context, *PrincipalProxy) error{
 	"ConnectLink": func(ctx context.Context, p *PrincipalProxy) error {
 		_, err := p.ConnectLink(ctx, "github")
@@ -66,6 +66,9 @@ var principalCalls = map[string]func(context.Context, *PrincipalProxy) error{
 	"Accounts.List": func(ctx context.Context, p *PrincipalProxy) error {
 		_, err := p.Accounts().List(ctx)
 		return err
+	},
+	"Accounts.Revoke": func(ctx context.Context, p *PrincipalProxy) error {
+		return p.Accounts().Revoke(ctx, "account-1")
 	},
 }
 
@@ -137,6 +140,30 @@ func TestAccountsListOfNoneAndOfWhatANewerRuntimeAdds(t *testing.T) {
 	}
 }
 
+func TestRevokeEndsOneAccount(t *testing.T) {
+	gateway := newPrincipalGateway(t, http.StatusOK, `{"connected_account_id":"a/b","state":"revoked","key_still_valid":true}`)
+	accounts := gateway.Principal("u_sam").Accounts()
+	if err := accounts.Revoke(context.Background(), " a/b "); err != nil {
+		t.Fatal(err)
+	}
+	if sent := gateway.sent[0]; sent.method != http.MethodDelete || sent.path != "/v1/principals/u_sam/accounts/a%2Fb" || sent.body != "" || sent.header.Get("X-API-KEY") != "agnt5_sk_test" {
+		t.Errorf("sent %+v", sent)
+	}
+
+	gateway.status, gateway.body = http.StatusNotFound, `{"error":"No such account.","error_code":"CONNECTED_ACCOUNT_NOT_FOUND"}`
+	for id, sent := range map[string]int{"someone-elses": 2, " ": 2} {
+		err := accounts.Revoke(context.Background(), id)
+		var refused *CredentialBrokerError
+		if !errors.Is(err, ErrConnectedAccountNotFound) || errors.Is(err, ErrConnectLink) || !errors.As(err, &refused) ||
+			refused.Code != "connected_account_not_found" || refused.Retryable || refused.ConnectedAccountID != strings.TrimSpace(id) {
+			t.Errorf("%q: %+v", id, err)
+		}
+		if len(gateway.sent) > sent {
+			t.Errorf("%q: %d requests", id, len(gateway.sent))
+		}
+	}
+}
+
 func TestPrincipalsUserIDIsOneEncodedPathSegment(t *testing.T) {
 	for userID, segment := range map[string]string{
 		"u/sam":       "u%2Fsam",
@@ -150,12 +177,12 @@ func TestPrincipalsUserIDIsOneEncodedPathSegment(t *testing.T) {
 		"  u_sam\n":   "u_sam",
 		"//evil.test": "%2F%2Fevil.test",
 	} {
-		gateway := newPrincipalGateway(t, http.StatusOK, `{"accounts":[],`+principalTestLink[1:])
+		gateway := newPrincipalGateway(t, http.StatusOK, `{"accounts":[],"state":"revoked",`+principalTestLink[1:])
 		for name, call := range principalCalls {
 			if err := call(context.Background(), gateway.Principal(userID)); err != nil {
 				t.Fatalf("%s for %q: %v", name, userID, err)
 			}
-			want := "/v1/principals/" + segment + map[string]string{"ConnectLink": "/connect-links", "Accounts.List": "/accounts"}[name]
+			want := "/v1/principals/" + segment + map[string]string{"ConnectLink": "/connect-links", "Accounts.List": "/accounts", "Accounts.Revoke": "/accounts/account-1"}[name]
 			if got := gateway.sent[len(gateway.sent)-1].path; got != want {
 				t.Errorf("%s for %q went to %s, want %s", name, userID, got, want)
 			}
@@ -268,7 +295,8 @@ func TestAnUnreadableAnswerIsAnErrorThatDoesntShowIt(t *testing.T) {
 	bodies := map[string][]string{
 		"ConnectLink": {principalTestLink[:len(principalTestLink)-1], principalTestURL, `{"url":"` + principalTestURL + `"}`, `{"url":"` + principalTestURL + `","expires_at":"` + principalTestSecret + `"}`,
 			`{"url":["` + principalTestURL + `"],"expires_at":"2026-12-23T18:15:00Z"}`, `{"url":"","expires_at":"2026-12-23T18:15:00Z"}`, `null`},
-		"Accounts.List": {`{`, `{}`, `{"accounts":["x"]}`, `{"accounts":[{"connected_account_id":"a","provider":"github","state":"active","connected_at":null}]}`},
+		"Accounts.List":   {`{`, `{}`, `{"accounts":["x"]}`, `{"accounts":[{"connected_account_id":"a","provider":"github","state":"active","connected_at":null}]}`},
+		"Accounts.Revoke": {`{`, `{}`, `{"state":"active"}`, `[]`},
 	}
 	for name, call := range principalCalls {
 		for _, body := range bodies[name] {

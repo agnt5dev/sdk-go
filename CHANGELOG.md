@@ -10,6 +10,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 
 - `client.Principal(userID)` (preview) names one of your own users. `ConnectLink(ctx, "github", WithConnectLinkReturnTo(...))` makes a one-time link where that person connects their account at a provider, and `Accounts().List(ctx)` lists the accounts they connected, with each one's state and scopes and never a token. Both need an API key with the new `accounts` scope. The link's `URL` is a secret for that person, so `fmt` and `slog` print it as `<redacted>`; `json.Marshal` doesn't. An empty user ID returns `ErrUserIDRequired`.
+- `client.Principal(userID).Accounts().Revoke(ctx, connectedAccountID)` (preview) disconnects one of a person's accounts. AGNT5 stops using it within 30 seconds, deletes its copy of the token and asks the provider to revoke it. A key the person pasted keeps working at its provider until they delete it there. Revoking twice changes nothing, and an id the person has no account with matches `ErrConnectedAccountNotFound`.
 - `CredentialBrokerError`, with a `Code` and `Retryable`, for a refused call: `Code` is `"scope_required"` for a key without the `accounts` scope. One that matches `ErrConnectLink` has why a link can't be made in `ConnectLink`: `ConnectLinkProviderNotSupported`, `ConnectLinkNoOAuthApp` or `ConnectLinkReturnToNotAllowed`.
 
 ### Fixed

@@ -18,6 +18,9 @@ var (
 	// ErrConnectLink means a connect link can't be made. The
 	// *CredentialBrokerError it matches says why in ConnectLink.
 	ErrConnectLink = errors.New("agnt5: connect link refused")
+	// ErrConnectedAccountNotFound means a person has no connected account with
+	// an id.
+	ErrConnectedAccountNotFound = errors.New("agnt5: connected account not found")
 )
 
 // The API's codes that the SDK gives a meaning of its own.
@@ -25,6 +28,7 @@ const (
 	codeConnectLinkRefused           = "CONNECT_LINK_REFUSED"
 	codeInsufficientScopes           = "INSUFFICIENT_SCOPES"
 	codeConnectedAccountsUnsupported = "CONNECTED_ACCOUNTS_NOT_ENABLED"
+	codeConnectedAccountNotFound     = "CONNECTED_ACCOUNT_NOT_FOUND"
 )
 
 // CredentialBrokerError is a refused call on a principal's handle (preview).
@@ -40,6 +44,9 @@ type CredentialBrokerError struct {
 	Provider string
 	// ConnectLink is why a connect link was refused, for ErrConnectLink.
 	ConnectLink ConnectLinkProblem
+	// ConnectedAccountID is the id that names no account, for
+	// ErrConnectedAccountNotFound.
+	ConnectedAccountID string
 	// Cause is the gateway's answer, as a *ClientError. It is nil for an
 	// answer that can't be read.
 	Cause error
@@ -61,8 +68,16 @@ func (e *CredentialBrokerError) Unwrap() error { return e.Cause }
 
 // Is matches the sentinel for the error's Code.
 func (e *CredentialBrokerError) Is(target error) bool {
-	return e != nil && target == ErrConnectLink && e.Code == codeConnectLinkRefused
+	if e == nil {
+		return false
+	}
+	return target == ErrConnectLink && e.Code == codeConnectLinkRefused ||
+		target == ErrConnectedAccountNotFound && e.Code == notFoundCode
 }
+
+// notFoundCode is the Code of every ErrConnectedAccountNotFound, as in the
+// other SDKs.
+const notFoundCode = "connected_account_not_found"
 
 // ConnectLinkProblem is why a connect link can't be made. A newer runtime can
 // answer other values.
@@ -242,6 +257,37 @@ func (a *PrincipalAccounts) List(ctx context.Context) ([]ConnectedAccountInfo, e
 	return accounts, nil
 }
 
+// Revoke disconnects one of the person's accounts, by its id from List.
+//
+// AGNT5 stops using the account within 30 seconds, in runs under way too,
+// deletes its copy of the token and asks the provider to revoke it. A key the
+// person pasted keeps working at its provider until they delete it there.
+// Revoking a revoked account changes nothing, and connecting again makes a new
+// account with a new id.
+//
+// The error matches ErrConnectedAccountNotFound when the person has no
+// connected account with this id. Any other refusal is a
+// *CredentialBrokerError.
+func (a *PrincipalAccounts) Revoke(ctx context.Context, connectedAccountID string) error {
+	const what = "revoking the connected account"
+	id := strings.TrimSpace(connectedAccountID)
+	if id == "" && a.principal.userID != "" {
+		return &CredentialBrokerError{Code: notFoundCode, message: "a connected account's id is required"}
+	}
+	var answer struct {
+		State ConnectedAccountState `json:"state"`
+	}
+	err := a.principal.do(ctx, http.MethodDelete, "accounts/"+escapePathSegment(id), what, nil, &answer)
+	var refused *CredentialBrokerError
+	if errors.As(err, &refused) && refused.Code == notFoundCode {
+		refused.ConnectedAccountID = id
+	}
+	if err == nil && answer.State != ConnectedAccountStateRevoked {
+		return unreadableAnswer(what)
+	}
+	return err
+}
+
 // do makes one call on the principal and reads its answer into answer. what
 // names the call in errors.
 func (p *PrincipalProxy) do(ctx context.Context, method, resource, what string, body, answer any) error {
@@ -295,9 +341,11 @@ func principalRefusal(answer *ClientError, what string) error {
 	case codeConnectLinkRefused:
 		refusal.Provider = text("provider")
 		refusal.ConnectLink = ConnectLinkProblem(text("reason"))
+	case codeConnectedAccountNotFound:
+		refusal.Code = notFoundCode
 	case codeInsufficientScopes:
 		refusal.Code = "scope_required"
-		refusal.message = "this API key can't make connect links or list connected accounts; use a key with the `accounts` scope"
+		refusal.message = "this API key can't make connect links, or list or revoke connected accounts; use a key with the `accounts` scope"
 		return refusal
 	case "":
 		refusal.Code = fmt.Sprintf("http_%d", answer.StatusCode)
