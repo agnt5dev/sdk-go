@@ -134,6 +134,29 @@ const (
 	ConnectedAccountStateRevoked        ConnectedAccountState = "revoked"
 )
 
+// Why a connected account can't be used.
+const (
+	// ReasonNotConnected: the person has connected no account.
+	ReasonNotConnected = "not_connected"
+	// ReasonAccessRemoved: the provider no longer accepts the account. The
+	// person has to connect it again.
+	ReasonAccessRemoved = "access_removed"
+	// ReasonAccessLost: AGNT5 can no longer renew the account. The person has to
+	// connect it again.
+	ReasonAccessLost = "access_lost"
+	// ReasonPermissionMissing: the account lacks a scope an agent declares, which
+	// connecting again can add.
+	ReasonPermissionMissing = "permission_missing"
+	// ReasonRevoked: your backend disconnected the account.
+	ReasonRevoked = "revoked"
+	// ReasonSetupBroken: your own OAuth app has to be fixed in Studio first.
+	ReasonSetupBroken = "setup_broken"
+	// ReasonProviderUnavailable: the provider is down.
+	ReasonProviderUnavailable = "provider_unavailable"
+	// ReasonAGNT5Unavailable: AGNT5 is down.
+	ReasonAGNT5Unavailable = "agnt5_unavailable"
+)
+
 // ConnectedAccountInfo is an account a person connected. It never holds a
 // token or a key.
 type ConnectedAccountInfo struct {
@@ -151,6 +174,15 @@ type ConnectedAccountInfo struct {
 	ProviderAccountID string
 	// ConnectedAt is when the person last connected it.
 	ConnectedAt time.Time
+	// Reason is why it can't be used now, such as ReasonAccessRemoved, or
+	// empty. An active account can have one: with ReasonPermissionMissing it
+	// still works for agents that need less. A newer runtime can answer others.
+	Reason string
+	// ReasonSince is when that began; zero when Reason is empty.
+	ReasonSince time.Time
+	// MissingScopes are the scopes your agents need and the person hasn't
+	// granted, for ReasonPermissionMissing.
+	MissingScopes []string
 }
 
 // PrincipalProxy is one of your users (preview). Get it from Client.Principal.
@@ -238,6 +270,9 @@ func (a *PrincipalAccounts) List(ctx context.Context) ([]ConnectedAccountInfo, e
 			Scopes             []string              `json:"scopes"`
 			ProviderAccountID  string                `json:"provider_account_id"`
 			ConnectedAt        time.Time             `json:"connected_at"`
+			Reason             string                `json:"reason"`
+			ReasonSince        time.Time             `json:"reason_since"`
+			MissingScopes      []string              `json:"missing_scopes"`
 		} `json:"accounts"`
 	}
 	const what = "the list of connected accounts"

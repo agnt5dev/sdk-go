@@ -128,6 +128,24 @@ func TestAccountsListReturnsThePrincipalsAccounts(t *testing.T) {
 	}
 }
 
+func TestAccountsListSaysWhyAnAccountCantBeUsed(t *testing.T) {
+	with := func(fields string) string { return strings.TrimSuffix(principalTestGitHub, "}") + fields + "}" }
+	gateway := newPrincipalGateway(t, http.StatusOK, `{"accounts":[`+
+		with(`,"reason":"permission_missing","reason_since":"2026-12-24T09:30:00Z","missing_scopes":["gist"]`)+`,`+
+		with(`,"reason":null,"reason_since":null,"missing_scopes":[]`)+`]}`)
+	accounts, err := gateway.Principal("u_sam").Accounts().List(context.Background())
+	if err != nil || len(accounts) != 2 {
+		t.Fatalf("got %v, %v", accounts, err)
+	}
+	if got := accounts[0]; got.State != ConnectedAccountStateActive || got.Reason != ReasonPermissionMissing ||
+		!got.ReasonSince.Equal(time.Date(2026, 12, 24, 9, 30, 0, 0, time.UTC)) || !reflect.DeepEqual(got.MissingScopes, []string{"gist"}) {
+		t.Errorf("got %+v", got)
+	}
+	if got := accounts[1]; got.Reason != "" || !got.ReasonSince.IsZero() || len(got.MissingScopes) != 0 {
+		t.Errorf("got %+v, want no reason", got)
+	}
+}
+
 func TestAccountsListOfNoneAndOfWhatANewerRuntimeAdds(t *testing.T) {
 	gateway := newPrincipalGateway(t, http.StatusOK, `{"accounts":[]}`)
 	if accounts, err := gateway.Principal("u_sam").Accounts().List(context.Background()); err != nil || len(accounts) != 0 {
