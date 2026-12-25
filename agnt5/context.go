@@ -47,6 +47,12 @@ type Context struct {
 	// activation open, and the resumed run would wait on it.
 	cannotPause *ToolCannotPauseError
 	nowReads    *nowReads
+	// ownSandbox replaces the run's shared sandbox for an agent that runs
+	// beside other tool calls.
+	ownSandbox *sandboxSlot
+	// childReservation is for the child agent started on this context itself,
+	// so contexts made from it don't carry it.
+	childReservation *childReservation
 }
 
 type contextShared struct {
@@ -211,6 +217,10 @@ func (c *Context) Memory() *MemoryAccessor {
 func (c *Context) SetSandbox(sandbox SandboxRunner) {
 	c.shared.stateMu.Lock()
 	defer c.shared.stateMu.Unlock()
+	if c.ownSandbox != nil {
+		c.ownSandbox.sandbox = sandbox
+		return
+	}
 	c.shared.sandbox = sandbox
 }
 
@@ -218,6 +228,9 @@ func (c *Context) SetSandbox(sandbox SandboxRunner) {
 func (c *Context) Sandbox() SandboxRunner {
 	c.shared.stateMu.Lock()
 	defer c.shared.stateMu.Unlock()
+	if c.ownSandbox != nil {
+		return c.ownSandbox.sandbox
+	}
 	return c.shared.sandbox
 }
 
@@ -319,6 +332,7 @@ func (c *Context) withParentCorrelationID(correlationID string) *Context {
 		enclosingActivations: c.enclosingActivations,
 		cannotPause:          c.cannotPause,
 		nowReads:             c.nowReads,
+		ownSandbox:           c.ownSandbox,
 	}
 	child.logger = &Logger{ctx: child}
 	return child

@@ -87,7 +87,7 @@ func runChildAgent(
 		return AgentResult{}, err
 	}
 	inputDigest := sha256.Sum256(canonicalInput)
-	stableKey := ctx.nextActivationKey("child", target.Name)
+	stableKey := ctx.childActivationKey(target)
 	parentID := parentActivationID(ctx)
 	expectedID := activationID(
 		ctx.projectID,

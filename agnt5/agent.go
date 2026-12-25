@@ -410,64 +410,47 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 			return result, nil
 		}
 
-		for callIndex, call := range resp.ToolCalls {
-			if call.ID == "" {
-				call.ID = fmt.Sprintf("call_%d_%d", iteration, callIndex+1)
+		calls := append([]ToolCall(nil), resp.ToolCalls...)
+		for callIndex := range calls {
+			if calls[callIndex].ID == "" {
+				calls[callIndex].ID = fmt.Sprintf("call_%d_%d", iteration, callIndex+1)
 			}
-			record := AgentToolCall{
-				ID:        call.ID,
-				Name:      call.Name,
-				Arguments: cloneAnyMap(call.Arguments),
-				Iteration: iteration,
-			}
-			toolCorrelationID := newCorrelationID("tool")
-			toolStartedAt := time.Now()
-			handoff, isHandoff := handoffsByTool[call.Name]
-			tool, toolFound := a.lookupTool(call.Name)
-			// When the call is journaled as a TOOL (or CHILD) activation the
-			// record is the tool_call boundary and the SDK emits no
-			// decorative tool_call.* events of its own.
-			durableToolCall := false
-			if isHandoff {
-				durableToolCall = iterationContext.Metadata(durableActivationV1Capability) == "true"
-			} else if toolFound && tool.Handler != nil {
-				durableToolCall = toolTakesDurablePath(iterationContext, tool)
-			}
-			if !durableToolCall {
-				_ = iterationContext.Emit(lifecycleEvent(
-					"tool_call.started",
-					call.Name,
-					"agent",
-					toolCorrelationID,
-					iterationCorrelationID,
-					map[string]any{
-						"agent_name":   a.Name,
-						"operation":    "tool_call",
-						"tool_name":    call.Name,
-						"tool_call_id": call.ID,
-						"input_data":   cloneAnyMap(call.Arguments),
-						"tool_call":    record,
-					},
-				))
+		}
+		for _, group := range a.groupToolCalls(iterationContext, calls, handoffsByTool) {
+			// A group's calls run together. Each is announced in the order the
+			// model made them.
+			for _, run := range group {
+				run.record = AgentToolCall{
+					ID:        run.call.ID,
+					Name:      run.call.Name,
+					Arguments: cloneAnyMap(run.call.Arguments),
+					Iteration: iteration,
+				}
+				run.correlationID = newCorrelationID("tool")
+				run.startedAt = time.Now()
+				a.emitToolCall(iterationContext, "tool_call.started", run, map[string]any{
+					"input_data": cloneAnyMap(run.call.Arguments),
+				})
 			}
 
-			if isHandoff {
+			if handoff, isHandoff := handoffsByTool[group[0].call.Name]; isHandoff {
+				run := group[0]
 				result, err := a.runHandoff(
 					iterationContext,
 					handoff,
 					input,
 					messages,
-					call,
-					record,
+					run.call,
+					run.record,
 					toolCalls,
 					iteration,
 					agentCorrelationID,
 					agentParentCorrelationID,
 					iterationCorrelationID,
-					toolCorrelationID,
-					toolStartedAt,
+					run.correlationID,
+					run.startedAt,
 					iterationStartedAt,
-					!durableToolCall,
+					!run.recorded,
 				)
 				if err != nil {
 					return AgentResult{}, err
@@ -475,70 +458,32 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 				return result, nil
 			}
 
-			if !toolFound || tool.Handler == nil {
-				err := fmt.Errorf("%w: %s", ErrToolNotFound, call.Name)
-				record.Error = err.Error()
-				toolCalls = append(toolCalls, record)
-				_ = iterationContext.Emit(lifecycleEvent(
-					"tool_call.failed",
-					call.Name,
-					"agent",
-					toolCorrelationID,
-					iterationCorrelationID,
-					map[string]any{
-						"agent_name":   a.Name,
-						"operation":    "tool_call",
-						"tool_name":    call.Name,
-						"tool_call_id": call.ID,
-						"error":        err.Error(),
-						"tool_call":    record,
-						"duration_ms":  time.Since(toolStartedAt).Milliseconds(),
-					},
-				))
-				messages = append(messages, Message{
-					Role:       MessageRoleTool,
-					Name:       call.Name,
-					ToolCallID: call.ID,
-					Content:    "Error: " + err.Error(),
-				})
-				continue
-			}
-
-			var recordedOutput []byte
-			output, err := invokeAgentToolWithOptions(iterationContext, tool, call.ID, call.Arguments, agentToolCallOptions{
-				toolCallID:      call.ID,
-				iteration:       iteration,
-				recordedOutput:  &recordedOutput,
-				failureIsResult: true,
-			})
-			// A pause isn't a failed call: the run stops here, and the tool
-			// is called again for its answer when the run resumes.
-			if IsWaitingForUserInput(err) {
-				return AgentResult{}, err
-			}
-			if err != nil {
-				record.Error = err.Error()
-				toolCalls = append(toolCalls, record)
-				if !durableToolCall {
-					_ = iterationContext.Emit(lifecycleEvent(
-						"tool_call.failed",
-						call.Name,
-						"agent",
-						toolCorrelationID,
-						iterationCorrelationID,
-						map[string]any{
-							"agent_name":   a.Name,
-							"operation":    "tool_call",
-							"tool_name":    call.Name,
-							"tool_call_id": call.ID,
-							"error":        err.Error(),
-							"tool_call":    record,
-							"duration_ms":  time.Since(toolStartedAt).Milliseconds(),
-						},
-					))
+			runToolCalls(iterationContext, group, func(run *toolCallRun) {
+				if !run.found {
+					run.err = fmt.Errorf("%w: %s", ErrToolNotFound, run.call.Name)
 				}
-				var unrecorded *unrecordedToolCallError
-				if errors.Is(err, ErrToolCannotPause) || errors.As(err, &unrecorded) {
+				// A pause isn't a failed call: the run stops here, and the tool
+				// is called again for its answer when the run resumes.
+				if IsWaitingForUserInput(run.err) {
+					return
+				}
+				if run.err != nil {
+					run.record.Error = run.err.Error()
+					a.emitToolCall(iterationContext, "tool_call.failed", run, map[string]any{
+						"error":       run.err.Error(),
+						"duration_ms": run.duration.Milliseconds(),
+					})
+					return
+				}
+				run.record.Result = run.output
+				a.emitToolCall(iterationContext, "tool_call.completed", run, map[string]any{
+					"output_data": run.output,
+					"duration_ms": run.duration.Milliseconds(),
+				})
+			})
+
+			if stop := firstToolCallStop(group); stop != nil {
+				if !IsWaitingForUserInput(stop.err) {
 					a.emitLifecycle(ctx, lifecycleEvent(
 						"agent.failed",
 						a.Name,
@@ -548,53 +493,36 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 						map[string]any{
 							"agent_name": a.Name,
 							"iterations": iteration - 1,
-							"error":      err.Error(),
+							"error":      stop.err.Error(),
 						},
 					))
-					return AgentResult{}, err
+				}
+				return AgentResult{}, stop.err
+			}
+
+			// The model reads the results in the order it made the calls,
+			// whichever finished first.
+			for _, run := range group {
+				toolCalls = append(toolCalls, run.record)
+				content := ""
+				switch {
+				case run.err != nil:
+					content = "Error: " + run.err.Error()
+				case run.recordedOutput != nil:
+					// A replayed output is decoded JSON: a struct comes back as a
+					// map and a large integer as a float, which read differently.
+					// The model must see the same text both times, or its next
+					// call doesn't match the recorded one and the run fails.
+					content = agentTextFromJSON(run.recordedOutput)
+				default:
+					content = serializeAgentValue(run.output)
 				}
 				messages = append(messages, Message{
 					Role:       MessageRoleTool,
-					Name:       call.Name,
-					ToolCallID: call.ID,
-					Content:    "Error: " + err.Error(),
+					Name:       run.call.Name,
+					ToolCallID: run.call.ID,
+					Content:    content,
 				})
-				continue
-			}
-
-			record.Result = output
-			toolCalls = append(toolCalls, record)
-			// A replayed output is decoded JSON: a struct comes back as a map and
-			// a large integer as a float, which read differently. The model must
-			// see the same text both times, or its next call doesn't match the
-			// recorded one and the run fails.
-			content := serializeAgentValue(output)
-			if recordedOutput != nil {
-				content = agentTextFromJSON(recordedOutput)
-			}
-			messages = append(messages, Message{
-				Role:       MessageRoleTool,
-				Name:       call.Name,
-				ToolCallID: call.ID,
-				Content:    content,
-			})
-			if !durableToolCall {
-				_ = iterationContext.Emit(lifecycleEvent(
-					"tool_call.completed",
-					call.Name,
-					"agent",
-					toolCorrelationID,
-					iterationCorrelationID,
-					map[string]any{
-						"agent_name":   a.Name,
-						"operation":    "tool_call",
-						"tool_name":    call.Name,
-						"tool_call_id": call.ID,
-						"output_data":  output,
-						"tool_call":    record,
-						"duration_ms":  time.Since(toolStartedAt).Milliseconds(),
-					},
-				))
 			}
 		}
 
@@ -625,6 +553,20 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 		map[string]any{"agent_name": a.Name, "iterations": maxTurns, "error": err.Error()},
 	))
 	return AgentResult{}, err
+}
+
+// emitToolCall sends one tool_call event for run. The runtime sends its own for
+// a call it records.
+func (a *Agent) emitToolCall(ctx *Context, eventType string, run *toolCallRun, data map[string]any) {
+	if run.recorded {
+		return
+	}
+	data["agent_name"] = a.Name
+	data["operation"] = "tool_call"
+	data["tool_name"] = run.call.Name
+	data["tool_call_id"] = run.call.ID
+	data["tool_call"] = run.record
+	_ = ctx.Emit(lifecycleEvent(eventType, run.call.Name, "agent", run.correlationID, ctx.parentCorrelationID(), data))
 }
 
 // RegisterAgent registers an Agent as a worker component.

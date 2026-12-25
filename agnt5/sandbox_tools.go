@@ -131,6 +131,8 @@ func SandboxTools(sandbox SandboxRunner) ([]Tool, error) {
 		if err != nil {
 			return nil, err
 		}
+		// What these change, the calls after them may read.
+		tool.runsInOrder = tool.Name == "sandbox_execute_code" || tool.Name == "sandbox_write_file"
 		tools = append(tools, tool)
 	}
 	return tools, nil

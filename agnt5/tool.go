@@ -26,6 +26,14 @@ type Tool struct {
 	RecoveryPolicy           RecoveryPolicy `json:"recovery_policy,omitempty"`
 	DisableDurableActivation bool           `json:"-"`
 	Handler                  ToolHandler    `json:"-"`
+
+	// agent is the agent the tool runs, when AsTool made it.
+	agent *Agent
+	// runsInOrder keeps the tool's calls in their place in the model's reply,
+	// whose calls otherwise run together. A tool that changes files the other
+	// calls read needs it: "write the file" then "run it" only works in that
+	// order.
+	runsInOrder bool
 }
 
 // ToolOption mutates Tool construction.
