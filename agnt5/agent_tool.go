@@ -49,6 +49,7 @@ func (a *Agent) AsTool(opts ...ToolOption) Tool {
 	}
 	// The child agent's own record makes the call durable.
 	tool.DisableDurableActivation = true
+	tool.agent = a
 	tool.Handler = func(ctx context.Context, input map[string]any) (any, error) {
 		message, err := requiredToolText(input, "message")
 		if err != nil {

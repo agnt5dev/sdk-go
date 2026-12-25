@@ -12,6 +12,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `(*Context).Now` returns the run's current time and records it, so a replay reads the same time.
 - Workers name their run when they read state, and when they write session, user and global state. A runtime that keeps a dev session's saved state apart from production's needs this. Workers announce it as `saved_data_environment_v1`.
 
+### Changed
+
+- An agent runs the tool calls of one model reply together instead of one after another. Three lookups that take 2 s each take about 2 s, not 6. The model still gets the results in the order it made the calls, and a resumed run replays the finished calls and runs only the others.
+  - These keep their place in the reply, with nothing running beside them: a tool that has `WithoutDurableToolActivation`, as `AskUserTool` and `RequestApprovalTool` do; a handoff; and the sandbox tools that run code or write files.
+  - Two calls to agents that work in the same sandbox run one after the other. Handlers of one run can now be called from several goroutines at once.
+  - In a hosted run whose runtime doesn't record each tool call, calls still run one at a time.
+  - When one call fails, the others finish. An error that stops the run is raised once they have.
+  - A tool that relies on an earlier call of the same reply being done, such as "click" then "type" on one page, may now start before it. Do both in one tool call.
+
 ### Fixed
 
 - Session, user and global state writes no longer fail on a runtime that checks worker sign-in. They are refused there unless they name the run they belong to.
