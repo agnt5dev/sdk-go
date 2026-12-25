@@ -291,7 +291,7 @@ func runLegacyStep[T any](ctx *Context, name, stepKey string, fn func(context.Co
 	}
 
 	startedAt := time.Now()
-	out, err := fn(ctx, stepCorrelationID)
+	out, err := fn(ctx.withKeyedStep(stepKey), stepCorrelationID)
 	if err != nil {
 		if ctx.checkpointWriter != nil && ctx.projectID != "" {
 			_, _ = ctx.checkpointWriter.Checkpoint(ctx, &pb.CheckpointRequest{

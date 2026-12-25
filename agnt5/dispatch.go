@@ -153,6 +153,7 @@ func invocationFromDispatch(req *pb.DispatchComponentRequest) Invocation {
 		LeaseID:        req.GetLeaseId(),
 		IsStreaming:    req.GetIsStreaming(),
 		StreamFallback: true,
+		arrivedAt:      time.Now(),
 	}
 }
 

@@ -32,6 +32,9 @@ const (
 	defaultSlotRampThrottle       = time.Second
 	serverSlotScalingV1Capability = "server_slot_scaling_v1"
 	leaseRevocationsV1Capability  = "lease_revocations_v1"
+	// The worker names its run on every read and write of saved state, so the
+	// runtime can keep a development environment's apart from production's.
+	savedDataEnvironmentV1Capability = "saved_data_environment_v1"
 )
 
 var errPullLeaseRevoked = errors.New("agnt5: runtime revoked the pull lease")

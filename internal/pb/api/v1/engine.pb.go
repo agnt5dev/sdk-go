@@ -3470,14 +3470,21 @@ func (x *TransferLeadershipResponse) GetError() string {
 }
 
 type GetEntityStateRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	EntityType    string                 `protobuf:"bytes,2,opt,name=entity_type,json=entityType,proto3" json:"entity_type,omitempty"`
-	EntityKey     string                 `protobuf:"bytes,3,opt,name=entity_key,json=entityKey,proto3" json:"entity_key,omitempty"`
-	Scope         string                 `protobuf:"bytes,4,opt,name=scope,proto3" json:"scope,omitempty"`                    // "global", "run", "session", "user"
-	ScopeId       string                 `protobuf:"bytes,5,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"` // run_id, session_id, user_id (empty for global)
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId  string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	EntityType string                 `protobuf:"bytes,2,opt,name=entity_type,json=entityType,proto3" json:"entity_type,omitempty"`
+	EntityKey  string                 `protobuf:"bytes,3,opt,name=entity_key,json=entityKey,proto3" json:"entity_key,omitempty"`
+	Scope      string                 `protobuf:"bytes,4,opt,name=scope,proto3" json:"scope,omitempty"`                    // "global", "run", "session", "user"
+	ScopeId    string                 `protobuf:"bytes,5,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"` // run_id, session_id, user_id (empty for global)
+	// The run this read is for, and the worker's authority over it. A runtime
+	// that keeps environments' saved data apart reads the run's environment.
+	RunId           string  `protobuf:"bytes,6,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	WorkerId        string  `protobuf:"bytes,7,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	WorkerSessionId string  `protobuf:"bytes,8,opt,name=worker_session_id,json=workerSessionId,proto3" json:"worker_session_id,omitempty"`
+	LeaseId         string  `protobuf:"bytes,9,opt,name=lease_id,json=leaseId,proto3" json:"lease_id,omitempty"`
+	Attempt         *uint32 `protobuf:"varint,10,opt,name=attempt,proto3,oneof" json:"attempt,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetEntityStateRequest) Reset() {
@@ -3543,6 +3550,41 @@ func (x *GetEntityStateRequest) GetScopeId() string {
 		return x.ScopeId
 	}
 	return ""
+}
+
+func (x *GetEntityStateRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *GetEntityStateRequest) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *GetEntityStateRequest) GetWorkerSessionId() string {
+	if x != nil {
+		return x.WorkerSessionId
+	}
+	return ""
+}
+
+func (x *GetEntityStateRequest) GetLeaseId() string {
+	if x != nil {
+		return x.LeaseId
+	}
+	return ""
+}
+
+func (x *GetEntityStateRequest) GetAttempt() uint32 {
+	if x != nil && x.Attempt != nil {
+		return *x.Attempt
+	}
+	return 0
 }
 
 type GetEntityStateResponse struct {
@@ -11564,7 +11606,7 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\x0etarget_node_id\x18\x02 \x01(\tR\ftargetNodeId\"L\n" +
 	"\x1aTransferLeadershipResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x14\n" +
-	"\x05error\x18\x02 \x01(\tR\x05error\"\xa7\x01\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"\xcd\x02\n" +
 	"\x15GetEntityStateRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1f\n" +
@@ -11573,7 +11615,15 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\n" +
 	"entity_key\x18\x03 \x01(\tR\tentityKey\x12\x14\n" +
 	"\x05scope\x18\x04 \x01(\tR\x05scope\x12\x19\n" +
-	"\bscope_id\x18\x05 \x01(\tR\ascopeId\"g\n" +
+	"\bscope_id\x18\x05 \x01(\tR\ascopeId\x12\x15\n" +
+	"\x06run_id\x18\x06 \x01(\tR\x05runId\x12\x1b\n" +
+	"\tworker_id\x18\a \x01(\tR\bworkerId\x12*\n" +
+	"\x11worker_session_id\x18\b \x01(\tR\x0fworkerSessionId\x12\x19\n" +
+	"\blease_id\x18\t \x01(\tR\aleaseId\x12\x1d\n" +
+	"\aattempt\x18\n" +
+	" \x01(\rH\x00R\aattempt\x88\x01\x01B\n" +
+	"\n" +
+	"\b_attempt\"g\n" +
 	"\x16GetEntityStateResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12\x1d\n" +
 	"\n" +
@@ -12923,6 +12973,7 @@ func file_api_v1_engine_proto_init() {
 	}
 	file_api_v1_common_proto_init()
 	file_api_v1_worker_coordinator_proto_init()
+	file_api_v1_engine_proto_msgTypes[40].OneofWrappers = []any{}
 	file_api_v1_engine_proto_msgTypes[42].OneofWrappers = []any{}
 	file_api_v1_engine_proto_msgTypes[83].OneofWrappers = []any{}
 	file_api_v1_engine_proto_msgTypes[84].OneofWrappers = []any{}
