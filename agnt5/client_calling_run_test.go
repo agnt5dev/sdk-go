@@ -2,8 +2,10 @@ package agnt5
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -95,5 +97,59 @@ func TestAParentTheCallerNamesWins(t *testing.T) {
 		if named != want[i] {
 			t.Errorf("call %d named %v, want %v", i, named, want[i])
 		}
+	}
+}
+
+func TestABatchItemsOwnParentLeavesTheOthersTheCallingRun(t *testing.T) {
+	var header http.Header
+	var body struct {
+		Items []struct {
+			Input    any               `json:"input"`
+			Metadata map[string]string `json:"metadata"`
+		} `json:"items"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"batch_id":"batch-1"}`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := newContext(context.Background(), Invocation{
+		ID: "run-1", RunID: "run-1", Metadata: map[string]string{"root_run_id": "run-0"},
+	}, nil, "")
+
+	kept := map[string]any{"input": "kept", "metadata": map[string]any{"tag": "a"}}
+	items := []any{
+		BatchItemInput{Input: "own", Metadata: map[string]string{"parent_run_id": "run-9"}},
+		kept,
+		map[string]any{"plain": true},
+	}
+	if _, err := client.Batch(ctx, "report", items, WithBatchRawItems()); err != nil {
+		t.Fatal(err)
+	}
+	if got := header.Get("X-Parent-Run-ID") + header.Get("X-Root-Run-ID"); got != "" {
+		t.Errorf("a header named %q, which wins over the item's own parent", got)
+	}
+	want := []map[string]string{
+		{"parent_run_id": "run-9"},
+		{"parent_run_id": "run-1", "root_run_id": "run-0", "tag": "a"},
+		{"parent_run_id": "run-1", "root_run_id": "run-0"},
+	}
+	for i, item := range body.Items {
+		if !reflect.DeepEqual(item.Metadata, want[i]) {
+			t.Errorf("item %d has %v, want %v", i, item.Metadata, want[i])
+		}
+	}
+	if !reflect.DeepEqual(body.Items[2].Input, map[string]any{"plain": true}) {
+		t.Errorf("a raw item's input became %v", body.Items[2].Input)
+	}
+	if !reflect.DeepEqual(kept["metadata"], map[string]any{"tag": "a"}) {
+		t.Errorf("the caller's item was changed to %v", kept)
 	}
 }

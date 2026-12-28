@@ -350,9 +350,7 @@ func (c *Client) Batch(ctx context.Context, component string, items any, opts ..
 		return nil, err
 	}
 	headers := c.requestHeaders("", "", config.tenant, nil)
-	if !batchNamesParent(config.metadata, normalized) {
-		nameCallingRun(ctx, headers)
-	}
+	nameBatchCallingRun(ctx, headers, config.metadata, normalized)
 	if config.idempotencyKey != nil {
 		headers.Set("Idempotency-Key", *config.idempotencyKey)
 	}
@@ -438,26 +436,69 @@ func batchRequestBody(config batchConfig, items []any) map[string]any {
 	return body
 }
 
-// batchNamesParent reports whether the caller named a parent in the batch's or
-// an item's metadata. A header would win over all of them.
-func batchNamesParent(metadata map[string]string, items []any) bool {
+// nameBatchCallingRun names the calling run as the parent of every item that
+// names none. A header would win over the parents the caller named, so when an
+// item names its own, the others carry the calling run in their metadata.
+func nameBatchCallingRun(ctx context.Context, headers http.Header, metadata map[string]string, items []any) {
 	if metadata["parent_run_id"] != "" {
-		return true
+		return
 	}
-	for _, item := range items {
-		envelope, _ := item.(map[string]any)
-		switch own := envelope["metadata"].(type) {
-		case map[string]string:
-			if own["parent_run_id"] != "" {
-				return true
-			}
-		case map[string]any:
-			if named, _ := own["parent_run_id"].(string); named != "" {
-				return true
-			}
+	parent, root := callingRun(ctx)
+	if parent == "" {
+		return
+	}
+	unnamed := make([]int, 0, len(items))
+	for i, item := range items {
+		if !batchItemNamesParent(item) {
+			unnamed = append(unnamed, i)
 		}
 	}
+	if len(unnamed) == len(items) {
+		nameCallingRun(ctx, headers)
+		return
+	}
+	for _, i := range unnamed {
+		items[i] = withBatchItemParent(items[i], i, parent, root)
+	}
+}
+
+func batchItemNamesParent(item any) bool {
+	envelope, _ := item.(map[string]any)
+	switch own := envelope["metadata"].(type) {
+	case map[string]string:
+		return own["parent_run_id"] != ""
+	case map[string]any:
+		named, _ := own["parent_run_id"].(string)
+		return named != ""
+	}
 	return false
+}
+
+// withBatchItemParent returns a copy, since a raw item is the caller's own map.
+func withBatchItemParent(item any, index int, parent, root string) any {
+	envelope, ok := item.(map[string]any)
+	if _, wrapped := envelope["input"]; !ok || !wrapped {
+		envelope = map[string]any{"input": item, "index": index}
+	}
+	named := make(map[string]any, len(envelope)+1)
+	for key, value := range envelope {
+		named[key] = value
+	}
+	metadata := map[string]any{}
+	switch own := envelope["metadata"].(type) {
+	case map[string]string:
+		for key, value := range own {
+			metadata[key] = value
+		}
+	case map[string]any:
+		for key, value := range own {
+			metadata[key] = value
+		}
+	}
+	metadata["parent_run_id"] = parent
+	metadata["root_run_id"] = root
+	named["metadata"] = metadata
+	return named
 }
 
 func normalizeBatchItems(items any, raw bool) ([]any, error) {

@@ -928,19 +928,28 @@ func (c *Client) requestHeaders(sessionID, userID, tenantOverride string, extra 
 // call that starts a run is made from inside one. The runtime then knows the
 // new run is its child. Headers the caller set win.
 func nameCallingRun(ctx context.Context, headers http.Header) {
+	parent, root := callingRun(ctx)
+	if parent == "" || headers.Get("X-Parent-Run-ID") != "" {
+		return
+	}
+	headers.Set("X-Parent-Run-ID", parent)
+	if headers.Get("X-Root-Run-ID") == "" {
+		headers.Set("X-Root-Run-ID", root)
+	}
+}
+
+// callingRun returns the run ctx belongs to and that run's root, or nothing
+// outside a run.
+func callingRun(ctx context.Context) (parent, root string) {
 	run := stateRunFromContext(ctx)
-	if run == nil || run.RunID() == "" || headers.Get("X-Parent-Run-ID") != "" {
-		return
+	if run == nil || run.RunID() == "" {
+		return "", ""
 	}
-	headers.Set("X-Parent-Run-ID", run.RunID())
-	if headers.Get("X-Root-Run-ID") != "" {
-		return
-	}
-	root := run.Metadata("root_run_id")
+	root = run.Metadata("root_run_id")
 	if root == "" {
 		root = run.RunID()
 	}
-	headers.Set("X-Root-Run-ID", root)
+	return run.RunID(), root
 }
 
 func componentCollection(componentType ComponentType) string {
