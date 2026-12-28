@@ -545,6 +545,7 @@ func WithSubmitIdempotencyKey(key string) SubmitOption {
 func (c *Client) Run(ctx context.Context, component string, input any, opts ...RunOption) (*RunResponse, error) {
 	config := newRunConfig(opts...)
 	headers := c.requestHeaders(config.sessionID, config.userID, config.tenant, config.headers)
+	nameCallingRun(ctx, headers)
 	if config.idempotencyKey != nil {
 		headers.Set("Idempotency-Key", *config.idempotencyKey)
 	}
@@ -586,6 +587,7 @@ func (c *Client) Submit(ctx context.Context, component string, input any, opts .
 		}
 	}
 	headers := c.requestHeaders("", "", config.tenant, nil)
+	nameCallingRun(ctx, headers)
 	if config.idempotencyKey != nil {
 		headers.Set("Idempotency-Key", *config.idempotencyKey)
 	}
@@ -724,6 +726,7 @@ func (c *Client) StreamEvents(ctx context.Context, component string, input any, 
 	}
 	config := newRunConfig(opts...)
 	headers := c.requestHeaders(config.sessionID, config.userID, config.tenant, config.headers)
+	nameCallingRun(ctx, headers)
 	if config.idempotencyKey != nil {
 		headers.Set("Idempotency-Key", *config.idempotencyKey)
 	}
@@ -919,6 +922,34 @@ func (c *Client) requestHeaders(sessionID, userID, tenantOverride string, extra 
 		headers.Set(key, value)
 	}
 	return headers
+}
+
+// nameCallingRun names the run ctx belongs to, and that run's root, when a
+// call that starts a run is made from inside one. The runtime then knows the
+// new run is its child. Headers the caller set win.
+func nameCallingRun(ctx context.Context, headers http.Header) {
+	parent, root := callingRun(ctx)
+	if parent == "" || headers.Get("X-Parent-Run-ID") != "" {
+		return
+	}
+	headers.Set("X-Parent-Run-ID", parent)
+	if headers.Get("X-Root-Run-ID") == "" {
+		headers.Set("X-Root-Run-ID", root)
+	}
+}
+
+// callingRun returns the run ctx belongs to and that run's root, or nothing
+// outside a run.
+func callingRun(ctx context.Context) (parent, root string) {
+	run := stateRunFromContext(ctx)
+	if run == nil || run.RunID() == "" {
+		return "", ""
+	}
+	root = run.Metadata("root_run_id")
+	if root == "" {
+		root = run.RunID()
+	}
+	return run.RunID(), root
 }
 
 func componentCollection(componentType ComponentType) string {
