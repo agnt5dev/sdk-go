@@ -350,6 +350,9 @@ func (c *Client) Batch(ctx context.Context, component string, items any, opts ..
 		return nil, err
 	}
 	headers := c.requestHeaders("", "", config.tenant, nil)
+	if !batchNamesParent(config.metadata, normalized) {
+		nameCallingRun(ctx, headers)
+	}
 	if config.idempotencyKey != nil {
 		headers.Set("Idempotency-Key", *config.idempotencyKey)
 	}
@@ -433,6 +436,28 @@ func batchRequestBody(config batchConfig, items []any) map[string]any {
 		body["metadata"] = config.metadata
 	}
 	return body
+}
+
+// batchNamesParent reports whether the caller named a parent in the batch's or
+// an item's metadata. A header would win over all of them.
+func batchNamesParent(metadata map[string]string, items []any) bool {
+	if metadata["parent_run_id"] != "" {
+		return true
+	}
+	for _, item := range items {
+		envelope, _ := item.(map[string]any)
+		switch own := envelope["metadata"].(type) {
+		case map[string]string:
+			if own["parent_run_id"] != "" {
+				return true
+			}
+		case map[string]any:
+			if named, _ := own["parent_run_id"].(string); named != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func normalizeBatchItems(items any, raw bool) ([]any, error) {
