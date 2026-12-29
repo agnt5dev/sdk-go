@@ -527,6 +527,17 @@ func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.Begi
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED:
 		return zero, true, newActivationError(ActivationErrorCancelled, "activation was cancelled", begin.GetActivationId(), begin.GetAttempt(), nil)
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME:
+		// The step's own error, so a workflow that reads it acts on it as it
+		// did when the step failed.
+		if recorded, ok := recordedFailureMessage(begin, stepFailedCode); ok {
+			return zero, true, newActivationError(
+				ActivationErrorUnknownOutcome,
+				"step failed earlier: "+stepFailedCode+": "+recorded,
+				begin.GetActivationId(),
+				begin.GetAttempt(),
+				errors.New(recorded),
+			)
+		}
 		message := "activation has an unknown external outcome"
 		if unknown := begin.GetUnknownOutcome(); unknown != nil && unknown.GetErrorCode() != "" {
 			message += ": " + unknown.GetErrorCode()
@@ -589,10 +600,12 @@ func stepRetryable(policy *StepConfig, attempt uint32, err error) bool {
 	return policy != nil && int(attempt) < policy.MaxAttempts && !permanentError(err)
 }
 
+const stepFailedCode = "STEP_FAILED"
+
 func stepFailureRequest(err error, retryable bool, startedAt time.Time) *pb.FailActivationRequest {
 	errorData, _ := json.Marshal(map[string]string{"message": err.Error(), "type": fmt.Sprintf("%T", err)})
 	return &pb.FailActivationRequest{
-		ErrorCode:                "STEP_FAILED",
+		ErrorCode:                stepFailedCode,
 		ErrorData:                inlineActivationPayload(errorData),
 		Retryable:                retryable,
 		ExternalOutcomeCertainty: pb.ActivationExternalOutcomeCertainty_ACTIVATION_EXTERNAL_OUTCOME_CERTAINTY_UNKNOWN,

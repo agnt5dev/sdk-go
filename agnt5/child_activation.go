@@ -29,20 +29,11 @@ func recordedChildFailure(begin *pb.BeginActivationResponse, targetName string) 
 	if receipt.GetErrorCode() == toolCannotPauseCode {
 		return delegatedAgentCannotPause(targetName)
 	}
-	if receipt.GetErrorCode() != childFailedCode {
+	message, ok := recordedFailureMessage(begin, childFailedCode)
+	if !ok || message == "" {
 		return nil
 	}
-	payload, err := inlineActivationBytes(receipt.GetErrorData())
-	if err != nil {
-		return nil
-	}
-	var recorded struct {
-		Message string `json:"message"`
-	}
-	if json.Unmarshal(payload, &recorded) != nil || recorded.Message == "" {
-		return nil
-	}
-	return errors.New(recorded.Message)
+	return errors.New(message)
 }
 
 // runChildAgent runs target as one durable child of the current run.

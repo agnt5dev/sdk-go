@@ -187,20 +187,32 @@ func (e *recordedToolError) Error() string { return e.message }
 // nil. Any other recorded code, such as a worker lost mid-call, means nobody
 // saw the tool fail, so its outcome stays unknown.
 func recordedToolFailure(begin *pb.BeginActivationResponse) error {
-	if begin.GetUnknownOutcome().GetErrorCode() != toolFailedCode {
+	message, ok := recordedFailureMessage(begin, toolFailedCode)
+	if !ok {
 		return nil
 	}
-	payload, err := inlineActivationBytes(begin.GetUnknownOutcome().GetErrorData())
+	return &recordedToolError{message: message}
+}
+
+// recordedFailureMessage returns the message of the error a call recorded
+// under code, its own failure code. ok is false when the record has no such
+// error.
+func recordedFailureMessage(begin *pb.BeginActivationResponse, code string) (message string, ok bool) {
+	receipt := begin.GetUnknownOutcome()
+	if receipt.GetErrorCode() != code {
+		return "", false
+	}
+	payload, err := inlineActivationBytes(receipt.GetErrorData())
 	if err != nil {
-		return nil
+		return "", false
 	}
 	var recorded struct {
 		Message *string `json:"message"`
 	}
 	if json.Unmarshal(payload, &recorded) != nil || recorded.Message == nil {
-		return nil
+		return "", false
 	}
-	return &recordedToolError{message: *recorded.Message}
+	return *recorded.Message, true
 }
 
 const toolFailedCode = "TOOL_FAILED"
