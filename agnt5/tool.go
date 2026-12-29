@@ -178,16 +178,22 @@ type agentToolCallOptions struct {
 	failureIsResult bool
 }
 
-// recordedToolError is the error a tool returned on an earlier attempt.
-type recordedToolError struct{ message string }
+// recordedError is the error a tool or a step returned on an earlier attempt.
+type recordedError struct{ message string }
 
-func (e *recordedToolError) Error() string { return e.message }
+func (e *recordedError) Error() string { return e.message }
 
 // recordedToolFailure returns the tool's own error from an earlier attempt, or
-// nil. Any other recorded code, such as a worker lost mid-call, means nobody
-// saw the tool fail, so its outcome stays unknown.
+// nil.
 func recordedToolFailure(begin *pb.BeginActivationResponse) error {
-	if begin.GetUnknownOutcome().GetErrorCode() != toolFailedCode {
+	return recordedFailure(begin, toolFailedCode)
+}
+
+// recordedFailure returns the error recorded under code by the call itself, or
+// nil. Any other recorded code, such as a worker lost mid-call, means nobody
+// saw the call fail, so its outcome stays unknown.
+func recordedFailure(begin *pb.BeginActivationResponse, code string) error {
+	if begin.GetUnknownOutcome().GetErrorCode() != code {
 		return nil
 	}
 	payload, err := inlineActivationBytes(begin.GetUnknownOutcome().GetErrorData())
@@ -200,7 +206,7 @@ func recordedToolFailure(begin *pb.BeginActivationResponse) error {
 	if json.Unmarshal(payload, &recorded) != nil || recorded.Message == nil {
 		return nil
 	}
-	return &recordedToolError{message: *recorded.Message}
+	return &recordedError{message: *recorded.Message}
 }
 
 const toolFailedCode = "TOOL_FAILED"

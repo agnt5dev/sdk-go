@@ -19,6 +19,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- A step that failed for good returns its recorded error when the run reads it again, on a retry of the run or in a replay. The `*ActivationError` now ends with the step's own message, and `errors.Unwrap` gives that error alone. Before, it said only that the outcome was unknown. It still matches `ErrActivationUnknownOutcome`.
 - Session, user and global state writes no longer fail on a runtime that checks worker sign-in. They are refused there unless they name the run they belong to.
 - A pull worker's running jobs carry on when its session expires, which happens once an hour. The worker registers a new session on the same connection, and lease renewals, completions and run-scoped state writes use it. Before, the worker cancelled every running job and reconnected, and each of those runs waited for its lease to expire before it ran again.
 - A job whose completion the runtime refuses with a permission error no longer cancels the worker's other jobs.
