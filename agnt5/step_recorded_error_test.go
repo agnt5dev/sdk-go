@@ -87,3 +87,48 @@ func TestReplayedStepFailureWithNoRecordedMessageKeepsItsText(t *testing.T) {
 		})
 	}
 }
+
+// A run that reads its own failed step again takes the branch it took first.
+// The record is the one the step wrote, not one made for the test.
+func TestWorkflowTakesTheSameBranchWhenItsFailedStepReplays(t *testing.T) {
+	journal := newReplayJournal()
+	calls := 0
+	workflow := func() string {
+		ctx := newActivationTestContext(&journal.recordingActivationWriter)
+		ctx.activationWriter = journal
+		_, err := Step(ctx, "charge", func(*Context) (string, error) {
+			calls++
+			return "", errors.New("card declined")
+		})
+		if err != nil && strings.Contains(err.Error(), "card declined") {
+			return "ask for another card"
+		}
+		return "give up"
+	}
+	first, second := workflow(), workflow()
+	if first != "ask for another card" || second != first {
+		t.Fatalf("branches = %q then %q, want the same one", first, second)
+	}
+	if calls != 1 {
+		t.Fatalf("the step ran %d times, want once", calls)
+	}
+}
+
+// A step write the runtime answers with the failure it already holds gives the
+// same error a begin does.
+func TestDecidedStepWriteHasTheRecordedMessage(t *testing.T) {
+	id := activationID("project-1", "run-1", "", pb.ActivationKind_ACTIVATION_KIND_STEP, "step:charge:0")
+	_, _, err := admitStepDecision[string](
+		newActivationTestContext(&recordingActivationWriter{}), "charge", "step:charge:0",
+		&pb.BeginActivationResponse{
+			Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME,
+			ActivationId: id,
+			UnknownOutcome: &pb.ActivationUnknownOutcomeReceipt{
+				ErrorCode: stepFailedCode, ErrorData: recordedErrorData(t, map[string]string{"message": "card declined"}),
+			},
+		}, id,
+	)
+	if err == nil || !strings.HasSuffix(err.Error(), ": STEP_FAILED: card declined") {
+		t.Fatalf("error = %v, want the recorded code and message", err)
+	}
+}
