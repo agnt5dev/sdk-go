@@ -531,7 +531,13 @@ func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.Begi
 		if unknown := begin.GetUnknownOutcome(); unknown != nil && unknown.GetErrorCode() != "" {
 			message += ": " + unknown.GetErrorCode()
 		}
-		return zero, true, newActivationError(ActivationErrorUnknownOutcome, message, begin.GetActivationId(), begin.GetAttempt(), nil)
+		// The step's own error, when it is what the record holds, so code that
+		// reads it takes the branch it took when the step first failed.
+		recorded := recordedFailure(begin, stepFailedCode)
+		if recorded != nil {
+			message += ": " + recorded.Error()
+		}
+		return zero, true, newActivationError(ActivationErrorUnknownOutcome, message, begin.GetActivationId(), begin.GetAttempt(), recorded)
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE:
 		if begin.GetAttempt() == 0 || len(begin.GetFenceToken()) == 0 {
 			return zero, true, newActivationError(ActivationErrorUnknownOutcome, "EXECUTE receipt is missing fenced authority", begin.GetActivationId(), begin.GetAttempt(), nil)
@@ -589,10 +595,12 @@ func stepRetryable(policy *StepConfig, attempt uint32, err error) bool {
 	return policy != nil && int(attempt) < policy.MaxAttempts && !permanentError(err)
 }
 
+const stepFailedCode = "STEP_FAILED"
+
 func stepFailureRequest(err error, retryable bool, startedAt time.Time) *pb.FailActivationRequest {
 	errorData, _ := json.Marshal(map[string]string{"message": err.Error(), "type": fmt.Sprintf("%T", err)})
 	return &pb.FailActivationRequest{
-		ErrorCode:                "STEP_FAILED",
+		ErrorCode:                stepFailedCode,
 		ErrorData:                inlineActivationPayload(errorData),
 		Retryable:                retryable,
 		ExternalOutcomeCertainty: pb.ActivationExternalOutcomeCertainty_ACTIVATION_EXTERNAL_OUTCOME_CERTAINTY_UNKNOWN,
