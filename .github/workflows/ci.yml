@@ -1,0 +1,53 @@
+name: SDK Go CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Apart from the release workflow, which may write to the repository to tag:
+# this one runs a downloaded binary.
+permissions:
+  contents: read
+
+env:
+  # The runtime the tests run against. Pinned to one release so a runtime
+  # change reaches this repository only when this line moves.
+  AGNT5_RUNTIME_IMAGE: ghcr.io/agnt5dev/agnt5-runtime:0.1.0
+
+jobs:
+  real-runtime:
+    name: Real runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Fetch the pinned agnt5-runtime
+        run: |
+          dir="$RUNNER_TEMP/agnt5-runtime"
+          mkdir -p "$dir"
+          container=$(docker create "$AGNT5_RUNTIME_IMAGE")
+          docker cp "$container:/usr/local/bin/agnt5-runtime" "$dir/"
+          docker cp "$container:/usr/local/share/agnt5/agnt5-runtime.sha256" "$dir/"
+          docker rm "$container" >/dev/null
+          (cd "$dir" && sha256sum -c agnt5-runtime.sha256)
+          echo "AGNT5_RUNTIME_BIN=$dir/agnt5-runtime" >> "$GITHUB_ENV"
+
+      - name: Run tests against the real runtime
+        # Fail rather than skip if the runtime binary is missing, so this step
+        # can't pass without running anything.
+        env:
+          AGNT5_REQUIRE_RUNTIME: "1"
+        run: go test ./agnt5 -count=1 -v -run '^(TestAPauseSurvivesAWorkerRestart|TestPausesInsideStepsOnARealRuntime)$'
