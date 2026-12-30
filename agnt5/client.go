@@ -649,6 +649,7 @@ func (c *Client) WaitForResult(ctx context.Context, runID string, timeout, pollI
 	if pollInterval <= 0 {
 		pollInterval = time.Second
 	}
+	endsAt := time.Now().Add(timeout)
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(pollInterval)
@@ -661,14 +662,20 @@ func (c *Client) WaitForResult(ctx context.Context, runID string, timeout, pollI
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
 		case <-deadline.C:
+		case <-ticker.C:
+		}
+		// After a slow request the next poll can be due along with the end, and
+		// select then picks either. The end has to win.
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !time.Now().Before(endsAt) {
 			response := timeoutRunResponse(runID, timeout)
 			if unavailable {
 				response.Error.Message += "; the server last answered 503"
 			}
 			return response, nil
-		case <-ticker.C:
 		}
 	}
 }

@@ -76,3 +76,28 @@ func TestClientWaitForResultStopsWithItsContextDuring503(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+// A request can outlast the timeout or the context. The next poll is then due
+// too, and must not win: each case runs often enough to catch a coin toss.
+func TestClientWaitForResultDoesNotTryAgainPastItsEnd(t *testing.T) {
+	for range 20 {
+		var calls atomic.Int32
+		client := newHTTPTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			time.Sleep(15 * time.Millisecond)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		result, err := client.WaitForResult(context.Background(), "run-5", 5*time.Millisecond, time.Millisecond)
+		if err != nil || result.Status != RunStatusTimeout || calls.Load() != 1 {
+			t.Fatalf("timeout: calls=%d result=%#v error=%v", calls.Load(), result, err)
+		}
+
+		calls.Store(0)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+		_, err = client.WaitForResult(ctx, "run-5", 5*time.Second, time.Millisecond)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || calls.Load() > 1 {
+			t.Fatalf("context: calls=%d error=%v", calls.Load(), err)
+		}
+	}
+}
