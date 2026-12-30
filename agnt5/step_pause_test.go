@@ -149,6 +149,7 @@ type pausingRun struct {
 	writes bool
 	// startsRefused is how many starts of a step the runtime can't record.
 	startsRefused int
+	onStart       func()
 }
 
 // workerCrash ends a dispatch as the loss of its worker does.
@@ -158,6 +159,8 @@ type workerCrash struct{}
 type oneWriteRuntime struct {
 	*pausingRuntime
 	startsRefused *int
+	// onStart runs before a start is recorded on its own.
+	onStart func()
 }
 
 func (r oneWriteRuntime) BeginActivation(ctx context.Context, request *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {
@@ -179,6 +182,9 @@ func (r oneWriteRuntime) WriteActivation(ctx context.Context, target activationW
 	request := write.GetBegin()
 	if *r.startsRefused > 0 && write.GetOutcome() == nil {
 		return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REFUSED, Attempt: write.GetAttempt()}, nil
+	}
+	if r.onStart != nil && write.GetOutcome() == nil {
+		r.onStart()
 	}
 	id := activationID(target.ProjectID, target.RunID, request.GetParentActivationId(), request.GetKind(), request.GetStableKey())
 	r.mu.Lock()
@@ -243,7 +249,7 @@ func (r *pausingRun) dispatch(t *testing.T, workflow func(*Context) error) (paus
 	var writer stepCheckpointWriter = r.runtime
 	if r.writes && len(r.runtime.statuses) == 0 {
 		invocation.Metadata[activationWritesV1Capability] = "true"
-		writer = oneWriteRuntime{r.runtime, &r.startsRefused}
+		writer = oneWriteRuntime{r.runtime, &r.startsRefused, r.onStart}
 	}
 	ctx := newContext(context.Background(), invocation, writer, "project-1")
 	invocation.Metadata = mergeDurableContinuation(r.metadata)

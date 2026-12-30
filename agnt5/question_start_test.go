@@ -67,6 +67,37 @@ func TestAPauseDoesntUseUpATry(t *testing.T) {
 	}
 }
 
+// A step that is recorded with one write reports its start when it runs for long.
+// A sleep can begin just then, and must know whether the runtime got the start.
+func TestASleepWaitsForAStartThatIsBeingRecorded(t *testing.T) {
+	due := make(chan time.Time)
+	close(due)
+	previous := lateBeginTimer
+	lateBeginTimer = func() (<-chan time.Time, func() bool) { return due, func() bool { return true } }
+	t.Cleanup(func() { lateBeginTimer = previous })
+	run := &triedRun{pausingRun: newPausingRun(), config: StepConfig{MaxAttempts: 2}, declare: true}
+	run.writes = true
+	sent := make(chan struct{})
+	run.onStart = func() { close(sent); time.Sleep(50 * time.Millisecond) }
+	failed := 0
+	err := run.finish(t, func(ctx *Context) error {
+		_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+			<-sent
+			if err := ctx.Sleep(time.Second); err != nil {
+				return "", err
+			}
+			if failed++; failed == 1 {
+				return "", errTry
+			}
+			return "charged", nil
+		})
+		return err
+	})
+	if err != nil || failed != 2 {
+		t.Fatalf("%d tries: %v", failed, err)
+	}
+}
+
 // The question can be asked when the run is tried again: that its step's start
 // couldn't be recorded says nothing about the step.
 func TestAStepWhoseQuestionCouldntBeAskedHasNoOutcome(t *testing.T) {

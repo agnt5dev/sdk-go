@@ -725,6 +725,17 @@ func (s *contextShared) recordStartOf(ctx *Context, activationID string) error {
 	return step.recordStartNow(ctx)
 }
 
+// settleStartOf makes startRecorded certain, before a pause that ends the attempt:
+// a start that is being recorded is waited for, and one that isn't is dropped.
+func (s *contextShared) settleStartOf(activationID string) {
+	s.writes.mu.Lock()
+	step := s.writes.unstarted[activationID]
+	s.writes.mu.Unlock()
+	if step != nil {
+		step.finish()
+	}
+}
+
 // startRecorded reports whether the runtime is known to have a step's start.
 func (s *contextShared) startRecorded(activationID string) bool {
 	s.writes.mu.Lock()
