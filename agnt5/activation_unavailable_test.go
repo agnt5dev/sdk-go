@@ -334,7 +334,14 @@ func (w *checkpointedRun) FindByStepKey(_ context.Context, request *pb.FindBySte
 func TestRunBegunWithoutDurableStepsKeepsItsResults(t *testing.T) {
 	retried := func(inv *Invocation) { inv.Attempt = 1 }
 	answered := func(inv *Invocation) { inv.Metadata["user_response"], inv.Metadata["pause_index"] = "yes", "0" }
-	for name, continued := range map[string]func(*Invocation){"after a crash": retried, "after an answer": answered} {
+	// The runtime drops the answer when a later sleep's timer fires, and the
+	// attempt is still the first one.
+	slept := func(inv *Invocation) {
+		inv.Metadata["timer_key"], inv.Metadata["activation_id"] = "sleep:0", "timer-1"
+	}
+	for name, continued := range map[string]func(*Invocation){
+		"after a crash": retried, "after an answer": answered, "after an answer and a sleep": slept,
+	} {
 		t.Run(name, func(t *testing.T) {
 			writer := &checkpointedRun{saved: checkpoints(
 				"now:clock:0", "1700000000000000000", "step:quote:0", "quoted before", "step:charge:0", "charged before")}
