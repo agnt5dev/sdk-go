@@ -192,7 +192,7 @@ func (c *Context) beginSleep(timerKey string, duration time.Duration) (*pb.Begin
 	request := &pb.BeginActivationRequest{
 		ProjectId:                  c.projectID,
 		RunId:                      c.RunID(),
-		ParentActivationId:         parentActivationID(c),
+		ParentActivationId:         c.stepParentID(),
 		Kind:                       pb.ActivationKind_ACTIVATION_KIND_TIMER,
 		StableKey:                  timerKey,
 		InputDigest:                inputDigest[:],

@@ -36,16 +36,16 @@ const (
 
 // sleepID is the activation of the pause that key names where c is.
 func (c *Context) sleepID(timerKey string) string {
-	return activationID(c.projectID, c.RunID(), parentActivationID(c), pb.ActivationKind_ACTIVATION_KIND_TIMER, timerKey)
+	return activationID(c.projectID, c.RunID(), c.stepParentID(), pb.ActivationKind_ACTIVATION_KIND_TIMER, timerKey)
 }
 
 func (c *Context) sleepUnnamed(duration time.Duration) error {
-	if execution, inside := c.Activation(); inside {
+	if _, inside := c.Activation(); inside {
 		finished, err := c.finishedOnEarlierVersion(duration)
 		if finished || err != nil {
 			return err
 		}
-		timerKey := stepSleepPrefix + execution.ActivationID + ":" + intString(c.nextCount(execution.ActivationID, stepSleepNamespace))
+		timerKey := stepSleepPrefix + c.stepParentID() + ":" + intString(c.nextNumber(stepSleepNamespace).number)
 		return c.sleepKeyed(timerKey, duration)
 	}
 	for {

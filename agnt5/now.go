@@ -159,5 +159,6 @@ func (r *nowReads) nextKey() string {
 func (c *Context) withKeyedStep(stepKey string) *Context {
 	child := c.withParentCorrelationID(c.parentCID)
 	child.nowReads = &nowReads{path: c.nowReads.path + intString(len(stepKey)) + ":" + stepKey + "/"}
+	child.body = c.shared.inside(c.body, child.nowReads.path, 0)
 	return child
 }

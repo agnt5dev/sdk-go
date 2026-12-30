@@ -322,6 +322,12 @@ func (c *Context) loadStepEvents(raw string) {
 			if idx, err := strconv.Atoi(number); isQuestion && err == nil && idx >= 0 && value != nil {
 				c.shared.questionIDs[idx] = *value
 			}
+			if first, isStep := strings.CutPrefix(key, againKeyPrefix); isStep && value != nil {
+				if times, err := strconv.Atoi(*value); err == nil && times > 0 {
+					c.shared.again[first] = innerAgain{times: times}
+				}
+			}
+			c.shared.triesCounted = c.shared.triesCounted || key == triesCountedKey
 		}
 		return
 	}
@@ -420,8 +426,27 @@ func (c *Context) userResponsesJSON() string {
 	for idx, response := range c.shared.userResponses {
 		out[strconv.Itoa(idx)] = response
 	}
+	counts := c.shared.triesCounted
 	for idx, id := range c.shared.questionIDs {
 		out[questionKeyPrefix+strconv.Itoa(idx)] = &id
+		// Also when the question was in a step that finishes before one with
+		// retries starts.
+		counts = counts || strings.Contains(id, ":")
+	}
+	c.shared.stepMu.Lock()
+	defer c.shared.stepMu.Unlock()
+	for _, tries := range c.shared.tries {
+		counts = counts || len(tries.calls) > 0
+	}
+	if counts {
+		counted := "true"
+		out[triesCountedKey] = &counted
+	}
+	for first, again := range c.shared.again {
+		if again.times > 0 {
+			times := intString(again.times)
+			out[againKeyPrefix+first] = &times
+		}
 	}
 	if len(out) == 0 {
 		return ""
