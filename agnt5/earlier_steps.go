@@ -348,11 +348,9 @@ func (s *contextShared) countsAsBefore(namespace string, nested bool) bool {
 	return !nested
 }
 
-// numberInRun is the number of the latest step of a name among all of the run's.
+// numberInRunLocked is the number of the latest step of a name among all of the run's.
 // Unnamed pauses counted as steps named "sleep".
-func (s *contextShared) numberInRun(namespace string) int {
-	s.stepMu.Lock()
-	defer s.stepMu.Unlock()
+func (s *contextShared) numberInRunLocked(namespace string) int {
 	number := -1
 	for counter, count := range s.stepCounts {
 		if counter.namespace == namespace || (namespace == rootSleepNamespace && counter.namespace == stepSleepNamespace) {
@@ -362,15 +360,10 @@ func (s *contextShared) numberInRun(namespace string) int {
 	return number
 }
 
-// stepsInside is how many numbered calls were made inside others so far.
+// stepsInside is how many numbered calls were made inside others so far, those
+// made again in a later try included.
 func (s *contextShared) stepsInside() int {
 	s.stepMu.Lock()
 	defer s.stepMu.Unlock()
-	inside := 0
-	for counter, count := range s.stepCounts {
-		if counter.parentID != "" {
-			inside += count
-		}
-	}
-	return inside
+	return s.callsInside
 }

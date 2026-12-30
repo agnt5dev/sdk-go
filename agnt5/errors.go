@@ -61,7 +61,21 @@ type ActivationError struct {
 	Attempt      uint32
 	Message      string
 	Cause        error
+
+	// recorded says what the runtime holds, when it is the error a step failed
+	// with, and triesAgain that the next try of the step around it runs it again.
+	recorded   recordedFailure
+	triesAgain bool
 }
+
+type recordedFailure uint8
+
+const (
+	notRecorded recordedFailure = iota
+	// recordedByCount is of a version whose later tries counted on.
+	recordedByCount
+	recordedWithTries
+)
 
 func (e *ActivationError) Error() string {
 	if e == nil {

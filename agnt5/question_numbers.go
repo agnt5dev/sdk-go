@@ -77,6 +77,7 @@ func (c *Context) answerTo(q question) (number int, answer *string, answered boo
 		}
 	}
 	answer, answered = c.shared.userResponses[number]
+	c.shared.latestAnswerRead = c.shared.latestAnswerRead || c.invocation.Metadata["pause_index"] == strconv.Itoa(number)
 	return number, answer, answered, nil
 }
 
@@ -152,6 +153,26 @@ func (c *Context) latestAnswerPlace(number int) (place string, known bool) {
 		return parent, true
 	}
 	return "", parent != "" && parent == metadata["workflow_correlation_id"]
+}
+
+// askedInLaterCall reports whether an earlier version asked the latest question in
+// a later call of a step that c is about to call. That can have been the same
+// call in a later try, which now has this call's number, so its answer would not
+// be read. A step on its first attempt had no other try.
+func (c *Context) askedInLaterCall(id func(later int) string) bool {
+	c.shared.hitlMu.Lock()
+	defer c.shared.hitlMu.Unlock()
+	number, err := strconv.Atoi(c.invocation.Metadata["pause_index"])
+	if err != nil || c.shared.triesCounted || c.shared.latestAnswerRead || c.body.tries.attempt == 1 {
+		return false
+	}
+	place, known := c.latestAnswerPlace(number)
+	for later := 1; known && place != "" && later <= earlierStepsAhead; later++ {
+		if id(later) == place {
+			return true
+		}
+	}
+	return false
 }
 
 // skippedStep notes a step whose body this attempt doesn't run. A question

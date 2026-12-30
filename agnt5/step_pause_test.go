@@ -54,7 +54,7 @@ func (r *pausingRuntime) BeginActivation(_ context.Context, request *pb.BeginAct
 		response.ReplayResult = inlineActivationPayload(r.outputs[id])
 	case pb.ActivationStatus_ACTIVATION_STATUS_FAILED:
 		response.Outcome = pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME
-		response.UnknownOutcome = &pb.ActivationUnknownOutcomeReceipt{ErrorCode: r.failures[id].GetErrorCode()}
+		response.UnknownOutcome = &pb.ActivationUnknownOutcomeReceipt{ErrorCode: r.failures[id].GetErrorCode(), ErrorData: r.failures[id].GetErrorData()}
 	default:
 		response.Outcome = pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT
 	}
@@ -126,6 +126,59 @@ type pausingRun struct {
 	// unhashed is a worker whose artifact hash isn't configured, so the run
 	// may have begun on a version that then used no durable steps.
 	unhashed bool
+	// writes records a step with one write on the run's first dispatch.
+	writes bool
+}
+
+// workerCrash ends a dispatch as the loss of its worker does.
+type workerCrash struct{}
+
+// oneWriteRuntime also takes a step as one write after the step has run.
+type oneWriteRuntime struct{ *pausingRuntime }
+
+func (r oneWriteRuntime) activationWritesAvailable() bool { return true }
+
+func (r oneWriteRuntime) queueActivationWrite(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) activationWriteWait {
+	result, err := r.WriteActivation(ctx, target, write)
+	return func() (*pb.ActivationWriteResult, error) { return result, err }
+}
+
+func (r oneWriteRuntime) WriteActivation(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
+	request := write.GetBegin()
+	id := activationID(target.ProjectID, target.RunID, request.GetParentActivationId(), request.GetKind(), request.GetStableKey())
+	r.mu.Lock()
+	status, attempt := r.statuses[id], r.attempts[id]
+	r.mu.Unlock()
+	if status != pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE {
+		begin, err := r.BeginActivation(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		attempt = begin.GetAttempt()
+		if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE || attempt != write.GetAttempt() {
+			return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_DECIDED, Decision: begin}, nil
+		}
+	}
+	result := &pb.ActivationWriteResult{
+		Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN, ActivationId: id, Attempt: attempt,
+		FenceToken: []byte("fence"), Status: pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE,
+	}
+	if completed := write.GetCompleted(); completed != nil {
+		completed.ActivationId = id
+		if _, err := r.CompleteActivation(ctx, completed); err != nil {
+			return nil, err
+		}
+		result.Status = pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED
+	}
+	if failed := write.GetFailed(); failed != nil {
+		failed.ActivationId = id
+		response, err := r.FailActivation(ctx, failed)
+		if err != nil {
+			return nil, err
+		}
+		result.Status = response.GetStatus()
+	}
+	return result, nil
 }
 
 func newPausingRun() *pausingRun {
@@ -148,9 +201,27 @@ func (r *pausingRun) dispatch(t *testing.T, workflow func(*Context) error) (paus
 		LeaseID: "lease-1", Attempt: r.attempt, Metadata: mergeDurableContinuation(metadata),
 	}
 	invocation.mayHaveCheckpoints = r.unhashed && invocation.continued()
-	ctx := newContext(context.Background(), invocation, r.runtime, "project-1")
-	err = workflow(ctx)
+	var writer stepCheckpointWriter = r.runtime
+	if r.writes && len(r.runtime.statuses) == 0 {
+		invocation.Metadata[activationWritesV1Capability] = "true"
+		writer = oneWriteRuntime{r.runtime}
+	}
+	ctx := newContext(context.Background(), invocation, writer, "project-1")
+	crashed := func() (crashed bool) {
+		defer func() {
+			if cause := recover(); cause != nil {
+				if _, crashed = cause.(workerCrash); !crashed {
+					panic(cause)
+				}
+			}
+		}()
+		err = workflow(ctx)
+		return false
+	}()
 	r.runtime.releaseOpen()
+	if crashed {
+		return true, nil
+	}
 	var suspended *durableSleepSuspensionError
 	if !errors.As(err, &suspended) {
 		return false, err

@@ -46,7 +46,7 @@ func recordedErrorData(t *testing.T, data any) *pb.ActivationPayload {
 
 func TestReplayedStepFailureHasTheRecordedMessageAndCode(t *testing.T) {
 	// The record is the one a failing step writes itself.
-	recorded := stepFailureRequest(errors.New("card declined"), false, time.Now())
+	recorded := stepFailureRequest(&Context{}, errors.New("card declined"), false, time.Now())
 	err := replayFailedStep(t, &pb.ActivationUnknownOutcomeReceipt{
 		ErrorCode: recorded.GetErrorCode(),
 		ErrorData: recorded.GetErrorData(),

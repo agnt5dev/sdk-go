@@ -1,0 +1,570 @@
+package agnt5
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
+)
+
+// triedRun drives a run whose step is tried again, and answers its questions in
+// the order given.
+type triedRun struct {
+	*pausingRun
+	answers []string
+	asked   []string
+	numbers []string
+	declare bool
+}
+
+// tried is the step under test. It has nine tries: after a crash, each recorded
+// failure on the way to the one that is run again uses one up.
+func (r *triedRun) tried(ctx *Context, fn func(*Context) (string, error)) (string, error) {
+	if r.declare {
+		step, err := NewStep("outer", func(ctx *Context, _ string) (string, error) { return fn(ctx) }, StepConfig{MaxAttempts: 9})
+		if err != nil {
+			return "", err
+		}
+		return step.Execute(ctx, "", "k")
+	}
+	if ctx.shared.registry == nil {
+		worker := NewWorker("tries-test")
+		if err := RegisterFunction(worker, "outer", func(*Context, int) (int, error) { return 0, nil }, WithRetry(9, 0, 0), WithBackoff("constant", 1)); err != nil {
+			return "", err
+		}
+		ctx.shared.registry = worker.registry
+	}
+	return Step(ctx, "outer", fn)
+}
+
+func (r *triedRun) ask(ctx *Context, prompt string) (string, error) {
+	return ctx.AskUser(UserInputRequest{Prompt: prompt})
+}
+
+// did is a step inside the one under test that notes that it ran.
+func (r *triedRun) did(ctx *Context, name string, err error) error {
+	_, err = Step(ctx, name, func(*Context) (string, error) { r.log = append(r.log, name); return name, err })
+	return err
+}
+
+func (r *triedRun) finish(t *testing.T, workflow func(*Context) error) error {
+	t.Helper()
+	for range 30 {
+		paused, err := r.dispatch(t, workflow)
+		var waiting *WaitingForUserInputError
+		if errors.As(err, &waiting) {
+			if len(r.asked) == len(r.answers) {
+				t.Fatalf("the run asked %q after %q", waiting.Request.Prompt, r.asked)
+			}
+			r.metadata = maps.Clone(waiting.pause)
+			r.metadata["user_response"] = r.answers[len(r.asked)]
+			r.asked, r.numbers = append(r.asked, waiting.Request.Prompt), append(r.numbers, waiting.pause["pause_index"])
+		} else if !paused {
+			return err
+		}
+	}
+	t.Fatalf("the run never ended: %v", r.log)
+	return nil
+}
+
+func (r *triedRun) wantAsked(t *testing.T, prompts ...string) {
+	t.Helper()
+	if !slices.Equal(r.asked, prompts) {
+		t.Fatalf("the run asked %q, want %q", r.asked, prompts)
+	}
+}
+
+// eachTriedRun runs a test for both kinds of step with retries, and for steps
+// recorded with two calls and with one.
+func eachTriedRun(t *testing.T, test func(*testing.T, func(answers ...string) *triedRun)) {
+	for _, declare := range []bool{true, false} {
+		for _, writes := range []bool{true, false} {
+			t.Run(fmt.Sprintf("declared=%t/one write=%t", declare, writes), func(t *testing.T) {
+				test(t, func(answers ...string) *triedRun {
+					run := &triedRun{pausingRun: newPausingRun(), answers: answers, declare: declare}
+					run.writes = writes
+					return run
+				})
+			})
+		}
+	}
+}
+
+var errTry = errors.New("card network down")
+
+// Each try asked again. A resumed run starts the step from the top, where it
+// read the first answer, so a later no was never read and the card was charged.
+func TestAQuestionInsideAStepThatIsTriedAgainIsAskedOnce(t *testing.T) {
+	charge := func(run *triedRun, asking func(*Context) (string, error)) func(*Context) error {
+		tries := 0
+		return func(ctx *Context) error {
+			_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+				answer, err := asking(ctx)
+				if err != nil {
+					return "", err
+				}
+				if answer != "yes" {
+					return "declined", nil
+				}
+				if tries++; tries < 3 {
+					return "", errTry
+				}
+				run.log = append(run.log, "charged")
+				return "charged", nil
+			})
+			return err
+		}
+	}
+	for name, asking := range map[string]func(*triedRun) func(*Context) (string, error){
+		"in a step inside it": func(run *triedRun) func(*Context) (string, error) {
+			return func(ctx *Context) (string, error) {
+				return Step(ctx, "confirm", func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") })
+			}
+		},
+		"two steps further inside": func(run *triedRun) func(*Context) (string, error) {
+			return func(ctx *Context) (string, error) {
+				return Step(ctx, "check", func(ctx *Context) (string, error) {
+					return Step(ctx, "confirm", func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") })
+				})
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+				run := start("yes", "no", "no")
+				if err := run.finish(t, charge(run, asking(run))); err != nil {
+					t.Fatal(err)
+				}
+				run.wantAsked(t, "Charge?")
+				run.want(t, "charged")
+			})
+		})
+	}
+}
+
+// The same steps run whether or not the worker is lost between two tries.
+func TestATryKeepsWhatFinishedInsideTheStep(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crash=%t", crash), func(t *testing.T) {
+			eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+				run := start()
+				failures := 2
+				err := run.finish(t, func(ctx *Context) error {
+					tries := 0
+					_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+						if tries++; crash && tries == 2 {
+							panic(workerCrash{})
+						}
+						if err := run.did(ctx, "reserve", nil); err != nil {
+							return "", err
+						}
+						if err := run.did(ctx, "reserve", nil); err != nil {
+							return "", err
+						}
+						if err := ctx.Sleep(time.Second); err != nil {
+							return "", err
+						}
+						if failures--; failures >= 0 {
+							return "", errTry
+						}
+						return "", run.did(ctx, "charge", nil)
+					})
+					if err != nil {
+						return err
+					}
+					return run.did(ctx, "reserve", nil)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				run.want(t, "reserve", "reserve", "wait 1s", "charge", "reserve")
+			})
+		})
+	}
+}
+
+// A step that failed is run again, with what finished inside it kept.
+func TestATryRunsAFailedStepInsideAgain(t *testing.T) {
+	for _, when := range []string{"at once", "after a pause", "after a crash"} {
+		t.Run(when, func(t *testing.T) {
+			eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+				run := start()
+				failed, crashed := 0, false
+				err := run.finish(t, func(ctx *Context) error {
+					_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+						if failed == 2 && !crashed && when == "after a crash" {
+							crashed = true
+							panic(workerCrash{})
+						}
+						if err := run.did(ctx, "first", nil); err != nil {
+							return "", err
+						}
+						return Step(ctx, "middle", func(ctx *Context) (string, error) {
+							if err := run.did(ctx, "inside", nil); err != nil {
+								return "", err
+							}
+							if failed == 2 && when == "after a pause" {
+								if err := ctx.Sleep(time.Second); err != nil {
+									return "", err
+								}
+							}
+							return Step(ctx, "last", func(*Context) (string, error) {
+								if failed < 2 {
+									failed++
+									return "", errTry
+								}
+								run.log = append(run.log, "last")
+								return "last", nil
+							})
+						})
+					})
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if when == "after a pause" {
+					run.want(t, "first", "inside", "wait 1s", "last")
+				} else {
+					run.want(t, "first", "inside", "last")
+				}
+			})
+		})
+	}
+}
+
+// A step that finished on a later try than its first is found after a crash.
+func TestAStepThatFinishedOnALaterTryIsNotRunAgainAfterACrash(t *testing.T) {
+	eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+		run := start()
+		failed, crashed := false, false
+		attempts := 0
+		err := run.finish(t, func(ctx *Context) error {
+			_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+				attempts++
+				if err := run.did(ctx, "reserve", map[bool]error{false: errTry}[failed]); err != nil {
+					failed = true
+					return "", err
+				}
+				if !crashed {
+					crashed = true
+					panic(workerCrash{})
+				}
+				return "", run.did(ctx, "charge", nil)
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.want(t, "reserve", "reserve", "charge")
+		if attempts != 3 {
+			t.Fatalf("the crash used up another try: %d", attempts)
+		}
+	})
+}
+
+// The step went on from a failure. Running it again could succeed, and the step
+// would then do the same thing in two ways.
+func TestATryKeepsAFailureTheStepWentOnFrom(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crash=%t", crash), func(t *testing.T) {
+			eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+				run := start()
+				down, tries := true, 0
+				err := run.finish(t, func(ctx *Context) error {
+					_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+						var refused error
+						if down {
+							refused = errTry
+						}
+						if err := run.did(ctx, "card", refused); err != nil {
+							if !errors.Is(err, errTry) {
+								return "", err
+							}
+							if err := run.did(ctx, "bank", nil); err != nil {
+								return "", err
+							}
+						}
+						down = false
+						if tries++; tries < 3 {
+							if crash {
+								panic(workerCrash{})
+							}
+							// The same error as the card's, which the step went on from.
+							return "", run.did(ctx, "receipt", errTry)
+						}
+						return "", run.did(ctx, "receipt", nil)
+					})
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if crash {
+					run.want(t, "card", "bank", "receipt")
+				} else {
+					run.want(t, "card", "bank", "receipt", "receipt", "receipt")
+				}
+			})
+		})
+	}
+}
+
+// Nothing says which of two calls made at the same time comes first, so a later
+// try can't tell whose result is whose.
+func TestStepsOfOneNameAtTheSameTimeAreRunAgain(t *testing.T) {
+	eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+		run := start()
+		try := 0
+		_, err := run.dispatch(t, func(ctx *Context) error {
+			_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+				try++
+				// The branches come in another order in the second try.
+				branches := []string{"a", "b"}
+				if try == 2 {
+					slices.Reverse(branches)
+				}
+				for _, branch := range branches {
+					var group sync.WaitGroup
+					group.Go(func() {
+						got, err := Step(ctx, "fetch", func(*Context) (string, error) { return branch, nil })
+						if err != nil || got != branch {
+							t.Errorf("branch %s got %q, %v", branch, got, err)
+						}
+						if _, err := Step(ctx, "save "+branch, func(*Context) (string, error) {
+							run.log = append(run.log, "save "+branch)
+							return "", nil
+						}); err != nil {
+							t.Error(err)
+						}
+					})
+					group.Wait()
+				}
+				if try == 1 {
+					return "", errTry
+				}
+				return "", nil
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.want(t, "save a", "save b")
+	})
+}
+
+// A try that ran out of time can leave a step running. The next try can't wait
+// for it, and must not run it under the same record.
+func TestATryDoesntShareAStepWithOneThatStillRuns(t *testing.T) {
+	ctx := declaredContext(newDeclaredJournal(), "run-1")
+	release, ended := make(chan struct{}), make(chan error, 1)
+	tries := 0
+	step, err := NewStep("outer", func(ctx *Context, _ string) (string, error) {
+		tries++
+		if tries == 1 {
+			started := make(chan struct{})
+			go func() {
+				_, err := Step(ctx, "slow", func(*Context) (string, error) { close(started); <-release; return "", nil })
+				ended <- err
+			}()
+			<-started
+			return "", errTry
+		}
+		return Step(ctx, "slow", func(*Context) (string, error) { return "second", nil })
+	}, StepConfig{MaxAttempts: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := step.Execute(ctx, "", "k")
+	close(release)
+	if err != nil || got != "second" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	<-ended
+}
+
+// A caller's key names one step in the whole run, so its failure is final.
+func TestAFailedStepWithAKeyIsNotRunAgain(t *testing.T) {
+	eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+		run := start()
+		ran := 0
+		_, err := run.dispatch(t, func(ctx *Context) error {
+			_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+				return StepWithKey(ctx, "inner", "k", func(*Context) (string, error) { ran++; return "", errTry })
+			})
+			return err
+		})
+		if ran != 1 || !errors.Is(err, ErrActivationUnknownOutcome) || !errors.Is(err, errTry) {
+			t.Fatalf("ran %d times: %v", ran, err)
+		}
+	})
+}
+
+// Without durable steps, the runtime knows a step by its key alone, and steps
+// inside others are numbered together with the rest of the run's.
+func TestATryKeepsWhatFinishedWithoutDurableSteps(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crash=%t", crash), func(t *testing.T) {
+			writer := &memoizingCheckpointWriter{outputs: map[string][]byte{}}
+			run := &triedRun{pausingRun: newPausingRun()}
+			var mu sync.Mutex
+			note := func(name string) { mu.Lock(); defer mu.Unlock(); run.log = append(run.log, name) }
+			failures, crashed := 2, false
+			workflow := func(ctx *Context) error {
+				got, err := run.tried(ctx, func(ctx *Context) (string, error) {
+					a, err := Step(ctx, "reserve", func(*Context) (string, error) { note("a"); return "a", nil })
+					if err != nil {
+						return "", err
+					}
+					b, err := Step(ctx, "reserve", func(*Context) (string, error) {
+						if failures--; failures >= 0 {
+							return "", errTry
+						}
+						note("b")
+						return "b", nil
+					})
+					if err != nil {
+						if crash && !crashed {
+							crashed = true
+							panic(workerCrash{})
+						}
+						return "", err
+					}
+					return a + b, nil
+				})
+				if err != nil {
+					return err
+				}
+				c, err := Step(ctx, "reserve", func(*Context) (string, error) { note("c"); return "c", nil })
+				if err == nil && got+c != "abc" {
+					err = fmt.Errorf("the steps got %q", got+c)
+				}
+				return err
+			}
+			var err error
+			for ended := false; !ended; {
+				func() {
+					defer func() { _ = recover() }()
+					err = workflow(newContext(context.Background(), Invocation{ID: "run-1", RunID: "run-1", ComponentName: "research", ComponentType: ComponentTypeWorkflow}, writer, "project-1"))
+					ended = true
+				}()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			run.want(t, "a", "b", "c")
+		})
+	}
+}
+
+// Two steps that are tried again at the same time keep to their own.
+func TestStepsTriedAgainAtTheSameTimeWithoutDurableSteps(t *testing.T) {
+	ctx := newContext(context.Background(), Invocation{ID: "run-1", RunID: "run-1", ComponentName: "research", ComponentType: ComponentTypeWorkflow}, nil, "")
+	ctx.shared.registry = retryRegistry(t)
+	var group sync.WaitGroup
+	for branch := range 8 {
+		group.Go(func() {
+			got, err := StepWithKey(ctx, "charge", fmt.Sprint(branch), func(ctx *Context) (int, error) {
+				got, err := Step(ctx, "inner", func(*Context) (int, error) { return branch, nil })
+				if err == nil && ctx.Attempt() < 2 {
+					err = errTry
+				}
+				return got, err
+			})
+			if err != nil || got != branch {
+				t.Errorf("branch %d got %d, %v", branch, got, err)
+			}
+		})
+	}
+	group.Wait()
+}
+
+type memoizingCheckpointWriter struct {
+	mu      sync.Mutex
+	outputs map[string][]byte
+}
+
+func (w *memoizingCheckpointWriter) Checkpoint(_ context.Context, req *pb.CheckpointRequest) (*pb.CheckpointResponse, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	checkpoint := req.GetCheckpoint()
+	switch checkpoint.GetType() {
+	case pb.CheckpointType_CHECKPOINT_TYPE_STEP_COMPLETED:
+		w.outputs[checkpoint.GetStepKey()] = checkpoint.GetPayload()
+	case pb.CheckpointType_CHECKPOINT_TYPE_STEP_STARTED:
+		if output, ok := w.outputs[checkpoint.GetStepKey()]; ok {
+			return &pb.CheckpointResponse{Memoized: true, CachedOutput: output}, nil
+		}
+	}
+	return &pb.CheckpointResponse{}, nil
+}
+
+func (*memoizingCheckpointWriter) FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return &pb.FindByStepKeyResponse{}, nil
+}
+
+// Earlier versions numbered a retried step's inner steps on in each try. When the
+// latest answer is of the second one of a name, it can be for another question or
+// for a second try, whose answer the first one's would hide.
+func TestARunThatAskedInALaterInnerStepOnAnEarlierVersion(t *testing.T) {
+	outer := activationID("project-1", "run-1", "", pb.ActivationKind_ACTIVATION_KIND_STEP, "step:outer:0")
+	confirm := func(number string) string {
+		return activationID("project-1", "run-1", outer, pb.ActivationKind_ACTIVATION_KIND_STEP, "step:confirm:"+number)
+	}
+	numbered := fmt.Sprintf(`{"0":"yes","q:0":%q,"q:1":%q}`, questionID(confirm("0"), 0), questionID(confirm("1"), 0))
+	for name, test := range map[string]struct {
+		events   string
+		firstTry bool
+	}{"0.14.1": {`{"0":"yes"}`, false}, "with numbers in each step": {numbered, false}, "on the step's first try": {numbered, true}} {
+		t.Run(name, func(t *testing.T) {
+			run := &triedRun{pausingRun: newPausingRun()}
+			run.metadata = map[string]string{
+				"pause_reason": "user_input_required", "pause_index": "1", "user_response": "no", "question": "Charge?",
+				"step_parent_correlation_id": confirm("1"), "workflow_correlation_id": "workflow-1", "step_events": test.events,
+			}
+			run.runtime.before("", "step:outer:0", pb.ActivationKind_ACTIVATION_KIND_STEP, pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY, "")
+			if test.firstTry {
+				run.runtime.attempts[outer] = 0
+			}
+			run.runtime.before(outer, "step:confirm:0", pb.ActivationKind_ACTIVATION_KIND_STEP, pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED, `"yes"`)
+			run.runtime.before(outer, "step:confirm:1", pb.ActivationKind_ACTIVATION_KIND_STEP, pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY, "")
+			tries := 0
+			err := run.finish(t, func(ctx *Context) error {
+				_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+					for range 2 {
+						answer, err := Step(ctx, "confirm", func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") })
+						if err != nil {
+							return "", err
+						}
+						run.log = append(run.log, answer)
+					}
+					if tries++; tries == 1 {
+						return "", errTry
+					}
+					return "", nil
+				})
+				return err
+			})
+			if test.firstTry {
+				if err != nil {
+					t.Fatal(err)
+				}
+				run.want(t, "yes", "no", "yes", "no")
+				return
+			}
+			if !errors.Is(err, ErrNondeterministicReplay) || !strings.Contains(err.Error(), "earlier version") {
+				t.Errorf("error = %v, want ErrNondeterministicReplay with what to do", err)
+			}
+			run.want(t)
+		})
+	}
+}
