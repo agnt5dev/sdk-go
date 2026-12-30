@@ -346,6 +346,10 @@ func (j *stepKeyJournal) Checkpoint(_ context.Context, request *pb.CheckpointReq
 	return &pb.CheckpointResponse{Success: true}, nil
 }
 
+func (*stepKeyJournal) FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return &pb.FindByStepKeyResponse{}, nil
+}
+
 func TestNowWithoutDurableActivations(t *testing.T) {
 	j := &stepKeyJournal{done: map[string][]byte{}}
 	run := func(steady time.Duration) (reads []time.Time) {

@@ -48,6 +48,10 @@ func (j *declaredJournal) wait(ctx context.Context, phase, run string) error {
 func (j *declaredJournal) Checkpoint(context.Context, *pb.CheckpointRequest) (*pb.CheckpointResponse, error) {
 	return nil, errors.New("declared step emitted a legacy checkpoint")
 }
+
+func (*declaredJournal) FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return &pb.FindByStepKeyResponse{}, nil
+}
 func (j *declaredJournal) BeginActivation(ctx context.Context, r *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {
 	j.mu.Lock()
 	j.calls = append(j.calls, "begin")

@@ -64,6 +64,12 @@ type contextShared struct {
 	stepMu         sync.Mutex
 	stepCounts     map[activationCounter]int
 	completedSteps map[string][]byte
+	// The steps outside any other step that this attempt replayed: whether
+	// there are any, how far in the journal they reach, and whether the
+	// runtime didn't say for one of them.
+	replayed        bool
+	replayedThrough uint64
+	replayedUnknown bool
 	// runtimeRecorded holds the completedSteps keys whose result the runtime
 	// recorded as an activation, so a resumed run replays them from there.
 	runtimeRecorded map[string]bool

@@ -8,12 +8,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
 )
@@ -288,22 +286,49 @@ func mustCanonicalConfig(t *testing.T, worker *Worker) []byte {
 // checkpoints, by a worker that couldn't use durable steps.
 type checkpointedRun struct {
 	recordingActivationWriter
-	saved   map[string]string
-	active  map[string]bool
+	saved   []savedCheckpoint
 	lookups []string
 }
 
-func (w *checkpointedRun) Checkpoint(_ context.Context, request *pb.CheckpointRequest) (*pb.CheckpointResponse, error) {
-	checkpoint := request.GetCheckpoint()
-	if checkpoint.GetType() != pb.CheckpointType_CHECKPOINT_TYPE_STEP_STARTED {
-		return nil, errors.New("a durable step must not write a checkpoint")
+type savedCheckpoint struct{ key, output, eventType string }
+
+// checkpoints are the steps the worker before finished, in that order.
+func checkpoints(pairs ...string) []savedCheckpoint {
+	var saved []savedCheckpoint
+	for i := 0; i < len(pairs); i += 2 {
+		saved = append(saved, savedCheckpoint{pairs[i], strconv.Quote(pairs[i+1]), "checkpoint.created"})
 	}
-	w.lookups = append(w.lookups, checkpoint.GetStepKey())
-	if w.active[checkpoint.GetStepKey()] {
-		return nil, fmt.Errorf("agnt5: checkpoint step: %w", status.Error(codes.FailedPrecondition, "an activation owns the step"))
+	return saved
+}
+
+// recorded has the runtime hold an activation's result, so begin replays it.
+func (w *checkpointedRun) recorded(stepKey, output string) {
+	w.beginOverride = func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+		if request.GetStableKey() != stepKey {
+			return nil
+		}
+		return &pb.BeginActivationResponse{
+			Outcome:      pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+			ActivationId: activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), stepKey),
+			Attempt:      1,
+			ReplayResult: inlineActivationPayload([]byte(strconv.Quote(output))),
+		}
 	}
-	output, ok := w.saved[checkpoint.GetStepKey()]
-	return &pb.CheckpointResponse{Success: true, Memoized: ok, CachedOutput: []byte(output)}, nil
+}
+
+func (w *checkpointedRun) FindByStepKey(_ context.Context, request *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	w.lookups = append(w.lookups, request.GetStepKey())
+	for i, saved := range w.saved {
+		if saved.key != request.GetStepKey() {
+			continue
+		}
+		record := &pb.Record{StepKey: saved.key, Data: []byte(saved.output), EventType: saved.eventType}
+		if saved.eventType != "" {
+			record.Offset = uint64(100 + i)
+		}
+		return &pb.FindByStepKeyResponse{Found: true, Record: record}, nil
+	}
+	return &pb.FindByStepKeyResponse{}, nil
 }
 
 func TestRunBegunWithoutDurableStepsKeepsItsResults(t *testing.T) {
@@ -311,10 +336,8 @@ func TestRunBegunWithoutDurableStepsKeepsItsResults(t *testing.T) {
 	answered := func(inv *Invocation) { inv.Metadata["user_response"], inv.Metadata["pause_index"] = "yes", "0" }
 	for name, continued := range map[string]func(*Invocation){"after a crash": retried, "after an answer": answered} {
 		t.Run(name, func(t *testing.T) {
-			writer := &checkpointedRun{
-				saved:  map[string]string{"step:charge:0": `"charged before"`, "now:clock:0": `"1700000000000000000"`},
-				active: map[string]bool{"step:ship:0": true},
-			}
+			writer := &checkpointedRun{saved: checkpoints(
+				"now:clock:0", "1700000000000000000", "step:quote:0", "quoted before", "step:charge:0", "charged before")}
 			worker := NewWorker("svc", WithProjectID("project-1"), WithDeploymentID("local"))
 			worker.checkpointWriter = writer
 			if err := worker.applyProtocolNegotiation(durableRuntime, nil); err != nil {
@@ -328,6 +351,9 @@ func TestRunBegunWithoutDurableStepsKeepsItsResults(t *testing.T) {
 				}
 				if at.Unix() != 1700000000 {
 					return "", fmt.Errorf("the recorded time changed to %s", at)
+				}
+				if _, err := Step(ctx, "quote", func(*Context) (string, error) { ran = append(ran, "quote"); return "", nil }); err != nil {
+					return "", err
 				}
 				charged, err := Step(ctx, "charge", func(*Context) (string, error) { ran = append(ran, "charge"); return "charged again", nil })
 				if err != nil {
@@ -353,6 +379,102 @@ func TestRunBegunWithoutDurableStepsKeepsItsResults(t *testing.T) {
 				t.Fatalf("ran %v, want only the steps with no result", ran)
 			}
 		})
+	}
+}
+
+// The version before numbered steps of one name across the whole run, so
+// "step:charge:0" can be a charge made inside a finished step. The step
+// outside must not take that one's result, nor run a second time.
+func TestSavedResultOfANestedStepIsNotTheRootSteps(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		saved   []savedCheckpoint
+		ran     []string
+		refused bool // or the root charge gets "root before"
+	}{
+		{"both finished", checkpoints("step:charge:0", "nested", "step:order:0", "nested", "step:charge:1", "root before"), nil, true},
+		{"the root one wasn't reached", checkpoints("step:charge:0", "nested", "step:order:0", "nested"), nil, true},
+		{"the outer step wasn't finished", checkpoints("step:charge:0", "nested"), []string{"nested"}, true},
+		{"the nested one had a key of its own", checkpoints("step:charge:inner", "nested", "step:order:0", "nested", "step:charge:0", "root before"), nil, false},
+		{
+			"an attempt since the upgrade finished the outer step",
+			append(checkpoints("step:charge:0", "nested"), savedCheckpoint{"step:order:0", `{}`, "workflow.step.completed"}),
+			nil, true,
+		},
+		{
+			// The runtime kept the results but not when each was saved.
+			"the order isn't known",
+			[]savedCheckpoint{{"step:charge:0", `"nested"`, ""}, {"step:order:0", `"nested"`, ""}},
+			nil, true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writer := &checkpointedRun{saved: tc.saved}
+			if last := tc.saved[len(tc.saved)-1]; last.eventType == "workflow.step.completed" {
+				writer.recorded(last.key, "nested")
+			}
+			worker := NewWorker("svc", WithProjectID("project-1"), WithDeploymentID("local"))
+			worker.checkpointWriter = writer
+			if err := worker.applyProtocolNegotiation(durableRuntime, nil); err != nil {
+				t.Fatal(err)
+			}
+			var ran []string
+			if err := RegisterWorkflow(worker, "workflow", func(ctx *Context, _ map[string]any) (string, error) {
+				charge := func(ctx *Context, which string) (string, error) {
+					return Step(ctx, "charge", func(*Context) (string, error) { ran = append(ran, which); return which, nil })
+				}
+				if _, err := Step(ctx, "order", func(ctx *Context) (string, error) { return charge(ctx, "nested") }); err != nil {
+					return "", err
+				}
+				return charge(ctx, "root")
+			}); err != nil {
+				t.Fatal(err)
+			}
+			inv := workflowInvocation()
+			inv.Attempt = 1
+
+			result, err := worker.invoke(shortly(t), inv)
+
+			if !slices.Equal(ran, tc.ran) {
+				t.Fatalf("ran %v, want %v", ran, tc.ran)
+			}
+			if !tc.refused {
+				if err != nil || string(result.Output) != `"root before"` {
+					t.Fatalf("output = %s, error = %v", result.Output, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrNondeterministicReplay) || !strings.Contains(err.Error(), `"charge"`) {
+				t.Fatalf("output = %s, error = %v, want the ambiguous step refused", result.Output, err)
+			}
+		})
+	}
+}
+
+// An attempt since the upgrade recorded the step for good, so its result is
+// the step's own even when the runtime no longer knows the order.
+func TestStepRecordedSinceTheUpgradeIsReplayed(t *testing.T) {
+	writer := &checkpointedRun{saved: []savedCheckpoint{{"step:quote:0", `"quoted"`, ""}, {"step:charge:0", `"charged"`, ""}}}
+	writer.recorded("step:charge:0", "charged")
+	worker := NewWorker("svc", WithProjectID("project-1"), WithDeploymentID("local"))
+	worker.checkpointWriter = writer
+	if err := worker.applyProtocolNegotiation(durableRuntime, nil); err != nil {
+		t.Fatal(err)
+	}
+	again := func(*Context) (string, error) { return "", errors.New("ran again") }
+	if err := RegisterWorkflow(worker, "workflow", func(ctx *Context, _ map[string]any) (string, error) {
+		if _, err := Step(ctx, "quote", again); err != nil {
+			return "", err
+		}
+		return Step(ctx, "charge", again)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inv := workflowInvocation()
+	inv.Attempt = 1
+	result, err := worker.invoke(shortly(t), inv)
+	if err != nil || string(result.Output) != `"charged"` {
+		t.Fatalf("output = %s, error = %v", result.Output, err)
 	}
 }
 

@@ -89,6 +89,9 @@ type activationPlan struct {
 	inputDigest      []byte
 	definitionDigest []byte
 	input            any
+	// numbered says the key ends in a count of the calls before it, not in a
+	// key of the caller's.
+	numbered bool
 }
 
 // activationInputDataLimit caps the display-oriented input_data carried on
