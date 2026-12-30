@@ -36,6 +36,10 @@ func (w *recordingActivationWriter) Checkpoint(context.Context, *pb.CheckpointRe
 	return nil, errors.New("legacy checkpoint must not be used after durable_activation_v1 negotiation")
 }
 
+func (*recordingActivationWriter) FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return &pb.FindByStepKeyResponse{}, nil
+}
+
 func (w *recordingActivationWriter) BeginActivation(_ context.Context, request *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

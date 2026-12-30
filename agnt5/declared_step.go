@@ -107,6 +107,9 @@ func (s *DeclaredStep[In, Out]) Execute(ctx *Context, input In, key string) (out
 	if ctx == nil {
 		return zero, context.Canceled
 	}
+	if err := ctx.durableStepsRefused(); err != nil {
+		return zero, err
+	}
 	if ctx.Metadata(durableActivationV1Capability) != "true" || ctx.activationWriter == nil {
 		return zero, newActivationError(ActivationErrorDurabilityUnavailable, "declared steps require runtime durable activation support", "", 0, nil)
 	}

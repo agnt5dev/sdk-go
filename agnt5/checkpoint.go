@@ -30,6 +30,7 @@ type eventStreamFlusher interface {
 
 type stepCheckpointWriter interface {
 	Checkpoint(context.Context, *pb.CheckpointRequest) (*pb.CheckpointResponse, error)
+	FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error)
 }
 
 type stepActivationWriter interface {
@@ -378,6 +379,17 @@ func (w *engineEventWriter) Checkpoint(ctx context.Context, req *pb.CheckpointRe
 	}
 	if !resp.GetSuccess() {
 		return nil, fmt.Errorf("agnt5: checkpoint step %q rejected: %s", req.GetCheckpoint().GetStepKey(), resp.GetErrorMessage())
+	}
+	return resp, nil
+}
+
+func (w *engineEventWriter) FindByStepKey(ctx context.Context, req *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	if w == nil || w.client == nil {
+		return nil, fmt.Errorf("agnt5: checkpoint client is not configured")
+	}
+	resp, err := w.client.FindByStepKey(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("agnt5: find step %q: %w", req.GetStepKey(), err)
 	}
 	return resp, nil
 }
