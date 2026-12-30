@@ -336,6 +336,17 @@ func TestARunPausedByAnEarlierVersionKeepsItsPauses(t *testing.T) {
 			return nil
 		}
 	}
+	outerPausesTwice := func(run *pausingRun) func(*Context) error {
+		return func(ctx *Context) error {
+			if err := pausingSteps["NewStep"](run, ctx, "outer", time.Second, 2*time.Second); err != nil {
+				return err
+			}
+			if err := ctx.Sleep(3 * time.Second); err != nil {
+				return err
+			}
+			return run.step(ctx, "a")
+		}
+	}
 	twoThenOuter := func(run *pausingRun) func(*Context) error {
 		return func(ctx *Context) error {
 			for i, name := range []string{"a", "b"} {
@@ -362,6 +373,16 @@ func TestARunPausedByAnEarlierVersionKeepsItsPauses(t *testing.T) {
 			outer := run.runtime.before("", "step:outer:outer", step, ready, "")
 			resumed(run, "sleep:0", run.runtime.before(outer, "sleep:0", timer, suspended, ""))
 		}, []string{"outer", "wait 3s", "a", "wait 4s", "b"}},
+		{"paused inside the step, after a pause that ran in the worker", outerPausesTwice, func(run *pausingRun) {
+			outer := run.runtime.before("", "step:outer:outer", step, ready, "")
+			run.runtime.before(outer, "sleep:0", timer, completed, "null")
+			resumed(run, "sleep:1", run.runtime.before(outer, "sleep:1", timer, suspended, ""))
+		}, []string{"outer", "wait 3s", "a"}},
+		{"crashed inside the step, after a pause that ran in the worker", outerPausesTwice, func(run *pausingRun) {
+			outer := run.runtime.before("", "step:outer:outer", step, ready, "")
+			run.runtime.before(outer, "sleep:0", timer, completed, "null")
+			run.attempt = 1
+		}, []string{"wait 2s", "outer", "wait 3s", "a"}},
 		{"paused after the step", outerThenTwo, func(run *pausingRun) {
 			outer := run.runtime.before("", "step:outer:outer", step, completed, `"outer"`)
 			run.runtime.before(outer, "sleep:0", timer, suspended, "")
@@ -424,4 +445,28 @@ func TestARunPausedByAnEarlierVersionKeepsItsPauses(t *testing.T) {
 		}
 		run.want(t, "a", "wait 4s", "b")
 	})
+}
+
+// The workflow's pause ran in the worker while a step had one of its own to
+// come. A resumed run that reaches the step's first must not take the number
+// from the workflow's.
+func TestAPauseInsideAStepLeavesAWorkflowsFinishedOneAlone(t *testing.T) {
+	for how, outer := range pausingSteps {
+		t.Run(how, func(t *testing.T) {
+			run := newPausingRun()
+			run.runtime.before("", "sleep:0", pb.ActivationKind_ACTIVATION_KIND_TIMER, pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED, "null")
+			run.attempt = 1
+			err := run.finish(t, func(ctx *Context) error {
+				inner := outer(run, ctx, "outer", time.Second)
+				if err := ctx.Sleep(5 * time.Second); err != nil {
+					return err
+				}
+				return inner
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run.want(t, "wait 1s", "outer")
+		})
+	}
 }

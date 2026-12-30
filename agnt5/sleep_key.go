@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
@@ -94,10 +95,12 @@ func (c *Context) savedSleep(timerKey string, duration time.Duration) (savedSlee
 	if saved {
 		var savedID string
 		if err := json.Unmarshal(payload, &savedID); err == nil && savedID != "" {
-			if savedID == timerID {
+			switch marked := strings.HasPrefix(savedID, anotherStepsSleep); {
+			case savedID == timerID:
 				return sleepFinished, nil
+			case !marked || savedID == anotherStepsMark(timerID):
+				return sleepOfAnotherStep, nil
 			}
-			return sleepOfAnotherStep, nil
 		}
 	}
 	if fired := c.firedTimer(timerKey); fired == timerID {
@@ -120,8 +123,13 @@ func (c *Context) savedSleep(timerKey string, duration time.Duration) (savedSlee
 	if !saved {
 		return sleepNotSaved, nil
 	}
-	// Saved by an earlier version, without saying whose pause it was. If it was
-	// this one, the runtime has it. A begin can't start it again then.
+	return c.finishedSleepOf(timerKey, duration)
+}
+
+// finishedSleepOf reports whether the pause that finished under a run-wide
+// number, which nothing here says whose it was, is the one c is at. If it is,
+// the runtime has it, and a begin can't start it again.
+func (c *Context) finishedSleepOf(timerKey string, duration time.Duration) (savedSleepState, error) {
 	begin, _, err := c.beginSleep(timerKey, duration)
 	if err != nil {
 		return sleepNotSaved, err
@@ -131,7 +139,7 @@ func (c *Context) savedSleep(timerKey string, duration time.Duration) (savedSlee
 		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
 		// The pause is there, with another duration or worker version.
 		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT:
-		c.recordFinishedSleep(timerKey, timerID, false)
+		c.recordFinishedSleep(timerKey, begin.GetActivationId(), false)
 		return sleepFinished, nil
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE:
 		return sleepOfAnotherStep, c.markAnotherSteps(timerKey, begin)
@@ -147,12 +155,21 @@ func (c *Context) savedSleep(timerKey string, duration time.Duration) (savedSlee
 func (c *Context) finishedOnEarlierVersion(duration time.Duration) (bool, error) {
 	for number := c.count("", rootSleepNamespace); ; number++ {
 		timerKey := sleepKeyPrefix + intString(number)
+		look := c.savedSleep
 		if fired := c.firedTimer(timerKey); fired != c.sleepID(timerKey) {
 			if _, saved := c.completedStepPayload(timerKey); !saved {
-				return false, nil
+				// A pause that finished in the worker isn't carried to the
+				// resumed run. Only the runtime has it.
+				if !c.invocation.continued() {
+					return false, nil
+				}
+				if held, err := c.sleepKeyHasResult(timerKey); err != nil || !held {
+					return false, err
+				}
+				look = c.finishedSleepOf
 			}
 		}
-		saved, err := c.savedSleep(timerKey, duration)
+		saved, err := look(timerKey, duration)
 		if err != nil {
 			return false, err
 		}
@@ -189,6 +206,12 @@ func (c *Context) sleepKeyHasResult(timerKey string) (bool, error) {
 	return response.GetFound(), err
 }
 
+// anotherStepsMark is what is saved under a number that isn't the pause
+// timerID's. It names that pause, as the number is still its owner's.
+func anotherStepsMark(timerID string) string {
+	return anotherStepsSleep + ":" + timerID
+}
+
 func markedAnotherSteps(begin *pb.BeginActivationResponse) bool {
 	return begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME &&
 		begin.GetUnknownOutcome().GetErrorCode() == anotherStepsSleep
@@ -215,6 +238,6 @@ func (c *Context) markAnotherSteps(timerKey string, begin *pb.BeginActivationRes
 			return newActivationError(ActivationErrorUnknownOutcome, "runtime did not accept the end of an unused timer", begin.GetActivationId(), begin.GetAttempt(), nil)
 		}
 	}
-	c.recordCompletedStep(timerKey, []byte(strconv.Quote(anotherStepsSleep)), false)
+	c.recordCompletedStep(timerKey, []byte(strconv.Quote(anotherStepsMark(begin.GetActivationId()))), false)
 	return nil
 }
