@@ -884,7 +884,9 @@ func TestWorkerRunPullKeepsSessionAfterTransientPermissionDenied(t *testing.T) {
 }
 
 func TestWorkerRunPullReregistersImmediatelyAfterPermissionDeniedRenewal(t *testing.T) {
-	t.Setenv(envClaimTimeoutMS, "6")
+	// The lease runs on the real clock: one of a few milliseconds can end before
+	// the refused renewal is back, and a lost lease asks for no new session.
+	t.Setenv(envClaimTimeoutMS, "900")
 	denied := status.Error(codes.PermissionDenied, "worker session is not active")
 	server := &testEngine{
 		job: &pb.JobAssignment{
