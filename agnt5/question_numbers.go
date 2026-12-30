@@ -155,24 +155,23 @@ func (c *Context) latestAnswerPlace(number int) (place string, known bool) {
 	return "", parent != "" && parent == metadata["workflow_correlation_id"]
 }
 
-// askedInLaterCall reports whether an earlier version asked the latest question in
-// a later call of a step that c is about to call. That can have been the same
-// call in a later try, which now has this call's number, so its answer would not
-// be read. A step on its first attempt had no other try.
-func (c *Context) askedInLaterCall(id func(later int) string) bool {
+// hidesLaterAnswer reports whether the result of a finished step inside one with
+// retries can hide the latest answer. Earlier versions gave the steps inside a
+// new number on each try, so that answer can be for a later try of the finished
+// step, however far inside. That needs a finished step that may have asked, and
+// one around it that isn't on its first attempt.
+func (c *Context) hidesLaterAnswer(attempt uint32) bool {
 	c.shared.hitlMu.Lock()
 	defer c.shared.hitlMu.Unlock()
-	number, err := strconv.Atoi(c.invocation.Metadata["pause_index"])
-	if err != nil || c.shared.triesCounted || c.shared.latestAnswerRead || c.body.tries.attempt == 1 {
+	latest, err := strconv.Atoi(c.invocation.Metadata["pause_index"])
+	if err != nil || latest == 0 || c.shared.triesCounted || c.shared.latestAnswerRead || c.body.tries.attempt == 1 {
 		return false
 	}
-	place, known := c.latestAnswerPlace(number)
-	for later := 1; known && place != "" && later <= earlierStepsAhead; later++ {
-		if id(later) == place {
-			return true
-		}
-	}
-	return false
+	// A step that ran before the first pause is recorded with one write when it
+	// ends, so it can have asked the run's first question on its first attempt.
+	_, placed := c.shared.questionIDs[0]
+	place, known := c.latestAnswerPlace(latest)
+	return (attempt > 1 || !placed) && (!known || place != "")
 }
 
 // skippedStep notes a step whose body this attempt doesn't run. A question

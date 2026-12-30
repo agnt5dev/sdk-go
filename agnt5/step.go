@@ -122,7 +122,7 @@ func runStep[T any](ctx *Context, name, explicitKey string, input any, fn func(c
 		return runLegacyStep(ctx, name, stepKey, fn)
 	}
 	if activationEnabled && plan.numbered && ctx.body.retried {
-		return runInnerStep(ctx, name, plan, call.number, run)
+		return runInnerStep(ctx, name, plan, run)
 	}
 	return run(ctx, plan)
 }
@@ -547,6 +547,9 @@ func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.Begi
 	}
 	switch begin.GetOutcome() {
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY:
+		if ctx.triedAgain && ctx.hidesLaterAnswer(begin.GetAttempt()) {
+			return zero, true, newActivationError(ActivationErrorNondeterministicReplay, unknownQuestionMessage, "", 0, nil)
+		}
 		payload, payloadErr := inlineActivationBytes(begin.GetReplayResult())
 		if payloadErr != nil {
 			return zero, true, payloadErr

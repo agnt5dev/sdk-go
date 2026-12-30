@@ -170,15 +170,12 @@ func (c *Context) bodyEnded(err error) {
 
 // runInnerStep runs a numbered step inside one with retries, under the key of the
 // try it is at.
-func runInnerStep[T any](ctx *Context, name string, plan activationPlan, number int, run func(*Context, activationPlan) (T, error)) (T, error) {
+func runInnerStep[T any](ctx *Context, name string, plan activationPlan, run func(*Context, activationPlan) (T, error)) (T, error) {
 	shared, parent, key := ctx.shared, ctx.stepParentID(), plan.stableKey
 	id := func(key string) string {
 		return activationID(ctx.projectID, ctx.RunID(), parent, pb.ActivationKind_ACTIVATION_KIND_STEP, key)
 	}
 	var zero T
-	if ctx.askedInLaterCall(func(later int) string { return id("step:" + name + ":" + intString(number+later)) }) {
-		return zero, newActivationError(ActivationErrorNondeterministicReplay, unknownQuestionMessage, "", 0, nil)
-	}
 	step := &innerStep{first: id(key), namespace: "step:" + name, caller: goroutine.ID()}
 	shared.stepMu.Lock()
 	ctx.body.inside = append(ctx.body.inside, step)

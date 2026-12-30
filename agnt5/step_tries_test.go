@@ -541,36 +541,59 @@ func (*memoizingCheckpointWriter) FindByStepKey(context.Context, *pb.FindByStepK
 	return &pb.FindByStepKeyResponse{}, nil
 }
 
-// Earlier versions numbered a retried step's inner steps on in each try. When the
-// latest answer is of the second one of a name, it can be for another question or
-// for a second try, whose answer the first one's would hide.
-func TestARunThatAskedInALaterInnerStepOnAnEarlierVersion(t *testing.T) {
-	outer := activationID("project-1", "run-1", "", pb.ActivationKind_ACTIVATION_KIND_STEP, "step:outer:0")
-	confirm := func(number string) string {
-		return activationID("project-1", "run-1", outer, pb.ActivationKind_ACTIVATION_KIND_STEP, "step:confirm:"+number)
+// Earlier versions gave the steps inside one with retries new numbers on each try.
+// The latest answer can then be for a later try of an inner step that finished,
+// whose result would hide it.
+func TestARunThatAskedInAnInnerStepTwiceOnAnEarlierVersion(t *testing.T) {
+	id := func(parent, key string) string {
+		return activationID("project-1", "run-1", parent, pb.ActivationKind_ACTIVATION_KIND_STEP, key)
 	}
-	numbered := fmt.Sprintf(`{"0":"yes","q:0":%q,"q:1":%q}`, questionID(confirm("0"), 0), questionID(confirm("1"), 0))
+	outer := id("", "step:outer:0")
+	first, second := id(outer, "step:confirm:0"), id(outer, "step:confirm:1")
+	const completed, ready = pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED, pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY
 	for name, test := range map[string]struct {
-		events   string
-		firstTry bool
-	}{"0.14.1": {`{"0":"yes"}`, false}, "with numbers in each step": {numbered, false}, "on the step's first try": {numbered, true}} {
+		// The attempts that the outer step and the first inner step had.
+		outer, first uint32
+		// numbered says that the pause names its questions, as later versions did.
+		numbered, further, stops bool
+	}{
+		"0.14.1":                                  {outer: 1, first: 2, stops: true},
+		"0.14.1, further inside":                  {outer: 1, first: 2, further: true, stops: true},
+		"0.14.1, recorded with one write":         {outer: 1, first: 1, stops: true},
+		"with numbers in each step":               {outer: 1, first: 2, numbered: true, stops: true},
+		"further inside, with numbers":            {outer: 1, first: 2, numbered: true, further: true, stops: true},
+		"on the outer step's first attempt":       {outer: 0, first: 2, numbered: true},
+		"further inside, on its first attempt":    {outer: 0, first: 2, numbered: true, further: true},
+		"when the finished step can't have asked": {outer: 1, first: 1, numbered: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			run := &triedRun{pausingRun: newPausingRun()}
+			firstPlace, place := first, second
+			if test.further {
+				firstPlace, place = id(first, "step:ask:0"), id(second, "step:ask:0")
+			}
+			events := `{"0":"yes"}`
+			if test.numbered {
+				events = fmt.Sprintf(`{"0":"yes","q:0":%q,"q:1":%q}`, questionID(firstPlace, 0), questionID(place, 0))
+			}
 			run.metadata = map[string]string{
 				"pause_reason": "user_input_required", "pause_index": "1", "user_response": "no", "question": "Charge?",
-				"step_parent_correlation_id": confirm("1"), "workflow_correlation_id": "workflow-1", "step_events": test.events,
+				"step_parent_correlation_id": place, "workflow_correlation_id": "workflow-1", "step_events": events,
 			}
-			run.runtime.before("", "step:outer:0", pb.ActivationKind_ACTIVATION_KIND_STEP, pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY, "")
-			if test.firstTry {
-				run.runtime.attempts[outer] = 0
-			}
-			run.runtime.before(outer, "step:confirm:0", pb.ActivationKind_ACTIVATION_KIND_STEP, pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED, `"yes"`)
-			run.runtime.before(outer, "step:confirm:1", pb.ActivationKind_ACTIVATION_KIND_STEP, pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY, "")
+			run.runtime.before("", "step:outer:0", pb.ActivationKind_ACTIVATION_KIND_STEP, ready, "")
+			run.runtime.before(outer, "step:confirm:0", pb.ActivationKind_ACTIVATION_KIND_STEP, completed, `"yes"`)
+			run.runtime.before(outer, "step:confirm:1", pb.ActivationKind_ACTIVATION_KIND_STEP, ready, "")
+			run.runtime.attempts[outer], run.runtime.attempts[first] = test.outer, test.first
 			tries := 0
 			err := run.finish(t, func(ctx *Context) error {
 				_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+					ask := func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") }
+					confirm := ask
+					if test.further {
+						confirm = func(ctx *Context) (string, error) { return Step(ctx, "ask", ask) }
+					}
 					for range 2 {
-						answer, err := Step(ctx, "confirm", func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") })
+						answer, err := Step(ctx, "confirm", confirm)
 						if err != nil {
 							return "", err
 						}
@@ -583,7 +606,7 @@ func TestARunThatAskedInALaterInnerStepOnAnEarlierVersion(t *testing.T) {
 				})
 				return err
 			})
-			if test.firstTry {
+			if !test.stops {
 				if err != nil {
 					t.Fatal(err)
 				}
