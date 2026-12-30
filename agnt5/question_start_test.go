@@ -3,6 +3,7 @@ package agnt5
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -67,6 +68,79 @@ func TestAPauseDoesntUseUpATry(t *testing.T) {
 	}
 }
 
+// After a timer the runtime also sends what the question before it saved. Each
+// pause must still leave the step its tries, wherever a worker is lost.
+func TestAQuestionASleepAndAnotherQuestionUseUpNoTry(t *testing.T) {
+	const places = 5
+	eachRuntime(t, func(t *testing.T, keepsAnswer bool) {
+		for _, inside := range []bool{false, true} {
+			for crashAt := range places + 1 {
+				t.Run(fmt.Sprintf("in steps inside=%t/crash at %d", inside, crashAt), func(t *testing.T) {
+					eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+						run, failed, lost := start("yes", "blue"), false, false
+						run.keepsAnswer = keepsAnswer
+						// One for the failure, one for the lost worker, and the last.
+						run.config = StepConfig{MaxAttempts: 3}
+						if crashAt == places {
+							run.config.MaxAttempts = 2
+						}
+						crash := func(place int) {
+							if place == crashAt && !lost {
+								lost = true
+								panic(workerCrash{})
+							}
+						}
+						ask := func(ctx *Context, name, prompt string) (string, error) {
+							if !inside {
+								return run.ask(ctx, prompt)
+							}
+							return Step(ctx, name, func(ctx *Context) (string, error) { return run.ask(ctx, prompt) })
+						}
+						err := run.finish(t, func(ctx *Context) error {
+							_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+								crash(0)
+								charge, err := ask(ctx, "confirm", "Charge?")
+								if err != nil {
+									return "", err
+								}
+								crash(1)
+								if err := ctx.Sleep(time.Second); err != nil {
+									return "", err
+								}
+								crash(2)
+								colour, err := ask(ctx, "choose", "Which colour?")
+								if err != nil {
+									return "", err
+								}
+								crash(3)
+								if charge != "yes" || colour != "blue" {
+									t.Errorf("the answers are %q and %q", charge, colour)
+								}
+								if !failed {
+									failed = true
+									return "", errTry
+								}
+								crash(4)
+								run.log = append(run.log, "charged")
+								return "", nil
+							})
+							return err
+						})
+						if err != nil {
+							t.Fatal(err)
+						}
+						run.wantAsked(t, "Charge?", "Which colour?")
+						run.want(t, "wait 1s", "charged")
+						if lost != (crashAt < places) {
+							t.Errorf("worker lost = %t", lost)
+						}
+					})
+				})
+			}
+		}
+	})
+}
+
 // A step that is recorded with one write reports its start when it runs for long.
 // A sleep can begin just then, and must know whether the runtime got the start.
 func TestASleepWaitsForAStartThatIsBeingRecorded(t *testing.T) {
@@ -115,6 +189,11 @@ func TestAStepWhoseQuestionCouldntBeAskedHasNoOutcome(t *testing.T) {
 			_, err := run.tried(ctx, ask)
 			return err
 		},
+		"a step with tries left": func(run *triedRun, ctx *Context, ask func(*Context) (string, error)) error {
+			run.config.MaxAttempts = 9
+			_, err := run.tried(ctx, ask)
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := &triedRun{pausingRun: newPausingRun(), answers: []string{"yes"}, declare: true, config: StepConfig{MaxAttempts: 1}}
@@ -130,22 +209,6 @@ func TestAStepWhoseQuestionCouldntBeAskedHasNoOutcome(t *testing.T) {
 			}
 			run.wantAsked(t, "Go on?")
 		})
-	}
-}
-
-// A step with tries left asks in the next one, without failing the run.
-func TestAStepWithRetriesAsksInItsNextTry(t *testing.T) {
-	fakeLateBeginClock(t)
-	for _, declare := range []bool{true, false} {
-		run := &triedRun{pausingRun: newPausingRun(), answers: []string{"yes"}, declare: declare}
-		run.writes, run.startsRefused = true, 1
-		if err := run.finish(t, func(ctx *Context) error {
-			_, err := run.tried(ctx, func(ctx *Context) (string, error) { return run.ask(ctx, "Go on?") })
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		run.wantAsked(t, "Go on?")
 	}
 }
 

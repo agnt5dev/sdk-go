@@ -393,7 +393,7 @@ func (c *Context) loadStepEvents(raw string) {
 			}
 			if id, isStep := strings.CutPrefix(key, pausedKeyPrefix); isStep && value != nil {
 				var paused pausedStep
-				if _, err := fmt.Sscanf(*value, "%d:%d", &paused.attempt, &paused.try); err == nil {
+				if _, err := fmt.Sscanf(*value, "%d:%d", &paused.attempt, &paused.try); err == nil && paused.attempt >= c.shared.paused[id].attempt {
 					c.shared.paused[id] = paused
 				}
 			}

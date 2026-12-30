@@ -134,14 +134,14 @@ func TestAPauseKeepsHowOftenAStepRanAgainAfterTheLastQuestion(t *testing.T) {
 func TestTheLastPauseWinsOverTheOneBeforeIt(t *testing.T) {
 	continuation, err := json.Marshal(map[string]any{
 		"completed_steps": map[string]string{"sleep:0": "sleep", "sleep:1": "sleep"},
-		"step_events":     map[string]string{"0": "yes", "a:step": "2", "n:step model:m": "1", "f:0": "true"},
+		"step_events":     map[string]string{"0": "yes", "a:step": "2", "n:step model:m": "1", "f:0": "true", "p:step": "4:2", "p:other": "1:1"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	metadata := map[string]string{
 		"completed_steps":  `{"sleep:0":"question","sleep:2":"question"}`,
-		"step_events":      `{"a:step":"1","n:step model:m":"3"}`,
+		"step_events":      `{"a:step":"1","n:step model:m":"3","p:step":"2:1","p:other":"3:3"}`,
 		"continuation_b64": base64.RawURLEncoding.EncodeToString(continuation),
 	}
 	for last, want := range map[string]string{"sleep": `"sleep"`, "question": `"question"`} {
@@ -159,6 +159,9 @@ func TestTheLastPauseWinsOverTheOneBeforeIt(t *testing.T) {
 		calls := ctx.shared.callsBefore[activationCounter{parentID: "step", namespace: "model:m"}]
 		if again := ctx.shared.again["step"].times; again != 2 || calls != 3 || !ctx.shared.answersUsed[0] {
 			t.Errorf("after a %s, the step ran again %d times and made %d calls, want 2 and 3", last, again, calls)
+		}
+		if step, other := ctx.shared.paused["step"], ctx.shared.paused["other"]; step != (pausedStep{4, 2}) || other != (pausedStep{3, 3}) {
+			t.Errorf("after a %s, the steps paused at %v and %v, want the later attempt of each", last, step, other)
 		}
 		delete(metadata, "user_response")
 	}

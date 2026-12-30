@@ -263,12 +263,14 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pauses, crashes, early, stopped := 0, 0, 0, 0
+	pauses, crashes, early, stopped, refused := 0, 0, 0, 0, 0
 	for seed := range int64(400) {
 		plan := &randomWorkflow{random: rand.New(rand.NewSource(seed))}
 		nodes := plan.steps(3, false)
 		run := &randomRun{pausingRun: newPausingRun(), random: rand.New(rand.NewSource(-seed)), did: map[string]int{}, failed: map[string]int{}, lastAsked: map[string]string{}, asked: map[string]bool{}, asksInBody: seed%4 < 2}
 		run.writes, run.keepsAnswer = seed%2 == 0, seed%3 == 0
+		// A question whose step's start is refused isn't asked, and the run is tried again.
+		run.startsRefused = int(seed % 3)
 		var err error
 		for paused := true; paused; {
 			if len(run.log) > 2000 {
@@ -281,6 +283,9 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 			})
 			// A lost worker ends a dispatch too, but not while something is unsaved.
 			run.unsaved = false
+			if questionNotAsked(err) {
+				refused, paused = refused+1, true
+			}
 			if waiting := (*WaitingForUserInputError)(nil); errors.As(err, &waiting) {
 				run.log = append(run.log, "asked "+waiting.Request.Prompt)
 				run.asked[waiting.Request.Prompt] = true
@@ -320,11 +325,11 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 			t.Fatalf("seed %d: %v\n%q", seed, err, run.log)
 		}
 	}
-	if pauses < 200 || crashes < 200 || early < 50 {
-		t.Errorf("the workflows had only %d pauses, %d lost workers and %d failures before a question", pauses, crashes, early)
+	if pauses < 200 || crashes < 200 || early < 50 || refused < 20 {
+		t.Errorf("the workflows had only %d pauses, %d lost workers, %d failures before a question and %d questions not asked", pauses, crashes, early, refused)
 	}
 	if stopped > early/10 {
 		t.Errorf("%d workflows stopped, of %d failures before a question", stopped, early)
 	}
-	t.Logf("%d pauses, %d lost workers, %d failures before a question, %d stopped", pauses, crashes, early, stopped)
+	t.Logf("%d pauses, %d lost workers, %d failures before a question, %d stopped, %d questions not asked", pauses, crashes, early, stopped, refused)
 }
