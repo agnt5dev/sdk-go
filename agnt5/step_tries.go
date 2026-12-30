@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
 
@@ -32,11 +33,17 @@ const againKeyPrefix = "a:"
 // ones counted on. It is left out when no step asked and none has retries.
 const triesCountedKey = "counts_tries"
 
+// callsKeyPrefix marks the entries that say how many model calls or child agents
+// of one name the failed tries of an activation made. Earlier versions skip them.
+const callsKeyPrefix = "n:"
+
 // stepBody is one run of a step's function, or of the workflow's.
 type stepBody struct {
 	// scope names the step in what is counted inside it. Of a step that is run
 	// again under another key, it is the first one's.
 	scope string
+	// within has a hash of the scope of this step and of each one around it.
+	within []string
 	// attempt is how often the function has run at most. It counts the runs under
 	// the step's earlier keys too, and is no lower than for the steps around it.
 	attempt uint32
@@ -52,6 +59,7 @@ type stepBody struct {
 	// something else than the ones before it.
 	questions int
 	path      string
+	failed    bool
 }
 
 // stepTries is what the tries of one step have in common.
@@ -97,8 +105,8 @@ func (s *contextShared) inside(outer *stepBody, scope string, attempt uint32) *s
 		s.tries[scope] = tries
 	}
 	return &stepBody{
-		scope: scope, attempt: attempt, retried: outer.retried, again: outer.again || tries.failed,
-		tries: tries, reached: map[string]int{}, goroutine: goroutine.ID(),
+		scope: scope, within: append(slices.Clip(outer.within), hashText(scope)), attempt: attempt,
+		retried: outer.retried, again: outer.again || tries.failed, tries: tries, reached: map[string]int{}, goroutine: goroutine.ID(),
 	}
 }
 
@@ -181,16 +189,34 @@ func (c *Context) finishedStep() {
 	}
 }
 
-// bodyEnded lets the next try run the steps again that made this one fail.
+// bodyEnded lets the next try run the steps again that made this one fail, and
+// marks the answers given in it, also those that this try didn't get to and those
+// in the steps inside: the next try can ask something else. It also notes the
+// calls made so far that have a new number in each try.
 func (c *Context) bodyEnded(err error) {
 	var suspension *durableSleepSuspensionError
 	if err == nil || errors.As(err, &suspension) || IsWaitingForUserInput(err) {
 		return
 	}
-	shared := c.shared
+	shared, step := c.shared, hashText(c.body.scope)
+	shared.hitlMu.Lock()
+	for number := range shared.userResponses {
+		within, known := shared.questionsWithin[number]
+		if slices.Contains(within, step) || !known && c.body.retried && shared.questionsAsked[number] != "" {
+			shared.answersUsed[number] = true
+		}
+	}
+	shared.hitlMu.Unlock()
 	shared.stepMu.Lock()
 	defer shared.stepMu.Unlock()
-	c.body.tries.failed = true
+	c.body.tries.failed, c.body.failed = true, true
+	parent := parentActivationID(c)
+	for counter, count := range shared.stepCounts {
+		isCall := strings.HasPrefix(counter.namespace, "model:") || strings.HasPrefix(counter.namespace, "child:")
+		if isCall && parent != "" && counter.parentID == parent {
+			shared.callsBefore[counter] = count
+		}
+	}
 	for i, step := range c.body.inside {
 		// Two steps can fail with the same error. The later one ended this try.
 		ended := step.err != nil && errors.Is(err, step.err) && !slices.ContainsFunc(c.body.inside[i+1:], func(later *innerStep) bool {

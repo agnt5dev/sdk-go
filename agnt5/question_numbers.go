@@ -26,6 +26,13 @@ import (
 // first try, and outside such steps, a question is known by its place alone, as
 // its text can hold a time.
 //
+// The first try on a resumed run can come after one that failed. So a pause also
+// marks the answers given in a step before a try of it failed, as "f:0". Those are
+// only for a question that asks the same. A try can fail before it gets to a
+// question, so a pause also names the steps that each question is inside, as
+// "s:0". When a worker is lost after a try failed and before the run pauses, the
+// mark is lost too, and nothing tells the two apart.
+//
 // Versions up to 0.14.1 numbered all of a run's questions together and kept an
 // answer by that number alone. A worker can only tell whose such an answer is
 // in some runs. It stops the others: an approval given to the wrong question
@@ -38,6 +45,14 @@ const questionKeyPrefix = "q:"
 // askedKeyPrefix marks those that say what a question asked. Earlier versions
 // skip them too.
 const askedKeyPrefix = "h:"
+
+// usedKeyPrefix marks those that say that an answer was given before a try failed.
+// Earlier versions skip them too.
+const usedKeyPrefix = "f:"
+
+// withinKeyPrefix marks those that name the steps that a question is inside, when
+// one of them has retries. Earlier versions skip them too.
+const withinKeyPrefix = "s:"
 
 const unknownQuestionMessage = "this run holds an answer that an earlier version of the SDK saved without saying which " +
 	"question it was for, and this worker can't tell. Finish waiting runs on the earlier version before you upgrade, " +
@@ -121,11 +136,14 @@ func (c *Context) questionHere(place, asked string) string {
 	path := pathOf(asked)
 	if _, known := c.numberOf(question{id: place + path}); !known && !body.again {
 		// A resumed run goes on where it paused, at the latest question here.
-		path = body.path
+		latest := body.path
 		for number, id := range c.shared.questionIDs {
 			if other := pathOf(c.shared.questionsAsked[number]); number > first && id == place+other {
-				path, first = other, number
+				latest, first = other, number
 			}
+		}
+		if !c.shared.answersUsed[first] {
+			path = latest
 		}
 	}
 	body.path = path
@@ -159,6 +177,9 @@ func (c *Context) answerTo(q question) (number int, answer *string, answered boo
 	}
 	if c.shared.questionsAsked[number] == "" {
 		c.shared.questionsAsked[number] = q.asked
+	}
+	if c.body.retried {
+		c.shared.questionsWithin[number] = c.body.within
 	}
 	answer, answered = c.shared.userResponses[number]
 	c.shared.latestAnswerRead = c.shared.latestAnswerRead || c.invocation.Metadata["pause_index"] == strconv.Itoa(number)

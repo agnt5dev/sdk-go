@@ -75,6 +75,12 @@ func IsWaitingForUserInput(err error) bool {
 // amount, in the inner step's key (StepWithKey). Do the same for a step that asks
 // and is called from a goroutine: without a key, it asks again in each try, and
 // a resumed run can read the first answer.
+//
+// Two limits in a step with retries. When a worker is lost right after a try
+// failed, before the run paused again, the next question asked in the same place
+// can get an answer from before that failure, also if it asks something else. And
+// a model called inside the step with the workflow's context, not the one that the
+// step's function gets, can still lose a no that a later try got.
 func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	if c.cannotPause != nil {
 		return "", c.cannotPause
@@ -301,14 +307,31 @@ func (c *Context) loadReplayMetadata(metadata map[string]string) {
 	if len(metadata) == 0 {
 		return
 	}
-	// A sleep's continuation holds the answers given before it, which the
-	// timer's dispatch doesn't otherwise carry. Answers in the metadata are as
-	// new or newer, so they load after it.
-	if continuation, ok := decodeDurableContinuation(metadata); ok && len(continuation.StepEvents) > 0 {
-		c.loadStepEvents(string(continuation.StepEvents))
+	// The runtime keeps what each pause saved until another of its kind replaces
+	// it. So a timer's dispatch still has what the last question saved, beside the
+	// sleep's continuation, and an answer's can still have the continuation of an
+	// earlier sleep. An answer comes with user_response. The newer of the two
+	// loads last.
+	//
+	// Some runtimes also send the old answer after a timer. So loading must not
+	// depend on the order: it takes everything that either has, and the larger
+	// count. The newer one has all that the older one had, and counts only grow.
+	fromQuestion := func() {
+		c.loadStepEvents(metadata["step_events"])
+		c.loadCompletedSteps(metadata["completed_steps"])
 	}
-	c.loadStepEvents(metadata["step_events"])
-	c.loadCompletedSteps(metadata["completed_steps"])
+	fromSleep := func() {
+		continuation, _ := decodeDurableContinuation(metadata)
+		c.loadStepEvents(string(continuation.StepEvents))
+		c.loadCompletedSteps(string(continuation.CompletedSteps))
+	}
+	if _, answered := metadata["user_response"]; answered {
+		fromSleep()
+		fromQuestion()
+	} else {
+		fromQuestion()
+		fromSleep()
+	}
 	if raw, ok := metadata["user_response"]; ok {
 		pauseIndex := 0
 		if parsed, err := strconv.Atoi(metadata["pause_index"]); err == nil && parsed >= 0 {
@@ -339,9 +362,25 @@ func (c *Context) loadStepEvents(raw string) {
 			if idx, err := strconv.Atoi(number); isAsked && err == nil && idx >= 0 && value != nil {
 				c.shared.questionsAsked[idx] = *value
 			}
+			number, isUsed := strings.CutPrefix(key, usedKeyPrefix)
+			if idx, err := strconv.Atoi(number); isUsed && err == nil && idx >= 0 {
+				c.shared.answersUsed[idx] = true
+			}
+			number, isWithin := strings.CutPrefix(key, withinKeyPrefix)
+			if idx, err := strconv.Atoi(number); isWithin && err == nil && idx >= 0 && value != nil {
+				c.shared.questionsWithin[idx] = strings.Fields(*value)
+			}
+			call, isCall := strings.CutPrefix(key, callsKeyPrefix)
+			if parent, namespace, ok := strings.Cut(call, " "); isCall && ok && value != nil {
+				if count, err := strconv.Atoi(*value); err == nil && count > 0 {
+					counter := activationCounter{parentID: parent, namespace: namespace}
+					count = max(count, c.shared.callsBefore[counter])
+					c.shared.stepCounts[counter], c.shared.callsBefore[counter] = count, count
+				}
+			}
 			if first, isStep := strings.CutPrefix(key, againKeyPrefix); isStep && value != nil {
 				if times, err := strconv.Atoi(*value); err == nil && times > 0 {
-					c.shared.again[first] = innerAgain{times: times}
+					c.shared.again[first] = innerAgain{times: max(times, c.shared.again[first].times)}
 				}
 			}
 			c.shared.triesCounted = c.shared.triesCounted || key == triesCountedKey
@@ -452,6 +491,13 @@ func (c *Context) userResponsesJSON() string {
 		if asked := c.shared.questionsAsked[idx]; asked != "" {
 			out[askedKeyPrefix+strconv.Itoa(idx)] = &asked
 		}
+		if within := strings.Join(c.shared.questionsWithin[idx], " "); within != "" {
+			out[withinKeyPrefix+strconv.Itoa(idx)] = &within
+		}
+		if c.shared.answersUsed[idx] {
+			used := "true"
+			out[usedKeyPrefix+strconv.Itoa(idx)] = &used
+		}
 	}
 	c.shared.stepMu.Lock()
 	defer c.shared.stepMu.Unlock()
@@ -467,6 +513,10 @@ func (c *Context) userResponsesJSON() string {
 			times := intString(again.times)
 			out[againKeyPrefix+first] = &times
 		}
+	}
+	for counter, count := range c.shared.callsBefore {
+		calls := intString(count)
+		out[callsKeyPrefix+counter.parentID+" "+counter.namespace] = &calls
 	}
 	if len(out) == 0 {
 		return ""

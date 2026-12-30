@@ -2,6 +2,8 @@ package agnt5
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -73,6 +75,12 @@ func (r *triedRun) finish(t *testing.T, workflow func(*Context) error) error {
 			}
 		} else if !paused {
 			return err
+		} else if continuation, ok := decodeDurableContinuation(r.metadata); ok && r.earlier != nil && continuation.StepEvents != nil {
+			saved := map[string]string{"step_events": string(continuation.StepEvents)}
+			r.earlier(saved)
+			continuation.StepEvents = json.RawMessage(saved["step_events"])
+			payload, _ := json.Marshal(continuation)
+			r.metadata["continuation_b64"] = base64.RawURLEncoding.EncodeToString(payload)
 		}
 	}
 	t.Fatalf("the run never ended: %v", r.log)

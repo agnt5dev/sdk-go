@@ -77,6 +77,10 @@ type contextShared struct {
 	tries    map[string]*stepTries
 	again    map[string]innerAgain
 	firstTry map[string]string
+	// callsBefore is how many model calls and child agents the tries of a step
+	// that failed made. A resumed run counts on from there, as the try it paused
+	// in did.
+	callsBefore map[activationCounter]int
 	// ran has the attempts of each step's activations, by the first of them.
 	ran map[string]map[string]uint32
 	// triesCounted says that the run's last pause was made by a version that does this.
@@ -104,6 +108,10 @@ type contextShared struct {
 	questionIDs      map[int]string
 	latestAnswerRead bool
 	questionsAsked   map[int]string
+	// questionsWithin has the steps that each question in one with retries is
+	// inside, by a hash of their scope.
+	questionsWithin  map[int][]string
+	answersUsed      map[int]bool
 	questionsReached int
 	stepMayHaveAsked bool
 }
@@ -124,12 +132,15 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 			tries:           make(map[string]*stepTries),
 			again:           make(map[string]innerAgain),
 			firstTry:        make(map[string]string),
+			callsBefore:     make(map[activationCounter]int),
 			ran:             make(map[string]map[string]uint32),
 			completedSteps:  make(map[string][]byte),
 			runtimeRecorded: make(map[string]bool),
 			userResponses:   make(map[int]*string),
 			questionIDs:     make(map[int]string),
 			questionsAsked:  make(map[int]string),
+			questionsWithin: make(map[int][]string),
+			answersUsed:     make(map[int]bool),
 			activity:        newActivationActivity(),
 			clock:           newRunClock(inv),
 		},
@@ -450,7 +461,13 @@ func (c *Context) prependEvents(events []Event) {
 // inside it, so a count shared with other parents would shift their keys.
 func (c *Context) nextActivationKey(kind, name string) string {
 	namespace := kind + ":" + name
-	return namespace + ":" + intString(c.nextCount(parentActivationID(c), namespace))
+	c.shared.stepMu.Lock()
+	defer c.shared.stepMu.Unlock()
+	if c.body.failed {
+		// A goroutine that outlived its try must not take a number of the next.
+		namespace = "late-" + namespace
+	}
+	return namespace + ":" + intString(c.shared.nextCountLocked(parentActivationID(c), namespace))
 }
 
 func (c *Context) nextCount(parentID, namespace string) int {
