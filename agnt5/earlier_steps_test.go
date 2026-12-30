@@ -17,8 +17,9 @@ import (
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
 )
 
-// journalRuntime keeps a run's records as the runtime does: the first one with
-// a key is what a lookup finds, whichever step it is of.
+// journalRuntime keeps a run's records as the runtime does. A lookup finds what
+// an earlier version saved under a key, whichever step it is of: a result before
+// a failure, and either before a result from since the upgrade.
 type journalRuntime struct {
 	recordingActivationWriter
 	mu       sync.Mutex
@@ -53,9 +54,16 @@ func (r *journalRuntime) FindByStepKey(_ context.Context, request *pb.FindByStep
 		}
 		return &pb.FindByStepKeyResponse{}, nil
 	}
-	for _, record := range r.records {
-		if record.StepKey == request.GetStepKey() {
-			return &pb.FindByStepKeyResponse{Found: true, Record: record}, nil
+	// Tries of a step with a retry policy share a key.
+	for _, matches := range []func(kind string) bool{
+		func(kind string) bool { return kind == checkpointCreated },
+		func(kind string) bool { return kind == checkpointFailed },
+		func(string) bool { return true },
+	} {
+		for _, record := range r.records {
+			if record.StepKey == request.GetStepKey() && matches(record.EventType) {
+				return &pb.FindByStepKeyResponse{Found: true, Record: record}, nil
+			}
 		}
 	}
 	return &pb.FindByStepKeyResponse{}, nil
@@ -326,6 +334,22 @@ func TestRunBegunWithoutDurableStepsKeepsNestedResults(t *testing.T) {
 				t.Fatalf("ran %v, want %v", after.ran, tc.ran)
 			}
 		})
+	}
+}
+
+// Every try of a step with a retry policy has the same key, so the result can
+// come after a failure under it.
+func TestAStepThatFinishedAfterARetryKeepsItsResult(t *testing.T) {
+	runtime := newJournalRuntime()
+	runtime.save("step:x:0", checkpointFailed, []byte(`{"error_message":"not yet"}`))
+	runtime.save("step:x:0", checkpointCreated, []byte(`"saved"`))
+
+	got, err := Step(continuedRun(runtime), "x", func(*Context) (string, error) {
+		return "again", nil
+	})
+
+	if got != "saved" || err != nil {
+		t.Fatalf("Step = %q, %v, want the saved result", got, err)
 	}
 }
 
