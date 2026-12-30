@@ -401,7 +401,8 @@ func TestSavedResultOfANestedStepIsNotTheRootSteps(t *testing.T) {
 	}{
 		{"both finished", checkpoints("step:charge:0", "nested", "step:order:0", "nested", "step:charge:1", "root before"), nil, true},
 		{"the root one wasn't reached", checkpoints("step:charge:0", "nested", "step:order:0", "nested"), nil, true},
-		{"the outer step wasn't finished", checkpoints("step:charge:0", "nested"), []string{"nested"}, true},
+		// Each keeps its own: the one inside its result, and the root one runs.
+		{"the outer step wasn't finished", checkpoints("step:charge:0", "nested before"), []string{"root"}, false},
 		{"the nested one had a key of its own", checkpoints("step:charge:inner", "nested", "step:order:0", "nested", "step:charge:0", "root before"), nil, false},
 		{
 			"an attempt since the upgrade finished the outer step",
@@ -446,7 +447,11 @@ func TestSavedResultOfANestedStepIsNotTheRootSteps(t *testing.T) {
 				t.Fatalf("ran %v, want %v", ran, tc.ran)
 			}
 			if !tc.refused {
-				if err != nil || string(result.Output) != `"root before"` {
+				want := `"root before"`
+				if len(tc.ran) > 0 {
+					want = `"root"`
+				}
+				if err != nil || string(result.Output) != want {
 					t.Fatalf("output = %s, error = %v", result.Output, err)
 				}
 				return

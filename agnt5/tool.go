@@ -316,6 +316,9 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			nil,
 		)}
 	}
+	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+		ctx.shared.skippedEarlierStep(0)
+	}
 	// These say the call can't go ahead now, not how it ended.
 	switch begin.GetOutcome() {
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT,

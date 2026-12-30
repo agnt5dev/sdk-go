@@ -68,6 +68,9 @@ type Invocation struct {
 	// mayHaveCheckpoints says an earlier attempt may have run before this
 	// worker could use durable steps, and saved its steps as checkpoints.
 	mayHaveCheckpoints bool
+	// noCheckpoints says that none did, so that the run's pauses tell the
+	// worker that continues it.
+	noCheckpoints bool
 }
 
 // continued reports whether the run ran before: it is a retry, or it was

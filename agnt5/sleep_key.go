@@ -27,6 +27,8 @@ const (
 	stepSleepPrefix = "pause:"
 	// rootSleepNamespace counts the workflow's own unnamed pauses.
 	rootSleepNamespace = "step:sleep"
+	// stepSleepNamespace counts the unnamed pauses inside a step.
+	stepSleepNamespace = "pause"
 	// anotherStepsSleep is the error code of a timer begun only to learn that
 	// the saved pause of its key is another step's.
 	anotherStepsSleep = "SLEEP_KEY_OF_ANOTHER_STEP"
@@ -43,7 +45,7 @@ func (c *Context) sleepUnnamed(duration time.Duration) error {
 		if finished || err != nil {
 			return err
 		}
-		timerKey := stepSleepPrefix + execution.ActivationID + ":" + intString(c.nextCount(execution.ActivationID, "pause"))
+		timerKey := stepSleepPrefix + execution.ActivationID + ":" + intString(c.nextCount(execution.ActivationID, stepSleepNamespace))
 		return c.sleepKeyed(timerKey, duration)
 	}
 	for {

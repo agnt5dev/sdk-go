@@ -101,6 +101,11 @@ func runStep[T any](ctx *Context, name, explicitKey string, input any, fn func(c
 		return zero, err
 	}
 	plan.numbered = explicitKey == ""
+	plan.earlierKey = stepKey
+	if plan.numbered && ctx.invocation.mayHaveCheckpoints {
+		plan.earlierNumber = ctx.shared.numberInRun("step:" + name)
+		plan.earlierKey = "step:" + name + ":" + intString(plan.earlierNumber)
+	}
 	if policy != nil {
 		return runStepWithRetries(ctx, name, stepKey, plan, activationEnabled, fn, policy)
 	}
@@ -406,21 +411,19 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 	}
 
 	parentActivationID := parentActivationID(ctx)
-	if parentActivationID == "" && ctx.invocation.mayHaveCheckpoints {
-		saved, found, ambiguous, err := checkpointedStep[T](ctx, name, stepKey, plan.numbered)
-		if err != nil || found {
-			return saved, err
+	if plan.earlierKey == "" && parentActivationID == "" {
+		plan.earlierKey = stepKey
+	}
+	if ctx.invocation.mayHaveCheckpoints && plan.earlierKey != "" {
+		scope, body, finish, saved, err := earlierStep(ctx, name, plan, fn)
+		if err != nil {
+			return zero, err
 		}
-		if ambiguous {
-			// Taking the result could skip this step and running it could do
-			// it twice. Only what was recorded since the upgrade is certain.
-			fn = func(context.Context, string) (T, error) {
-				return zero, newActivationError(ActivationErrorNondeterministicReplay, fmt.Sprintf(
-					"this run began on an SDK version that numbered steps across the whole run, so the saved result %q "+
-						"may be that of a step %q inside another step. Start the run again, or finish it on that version. "+
-						"StepWithKey names a step without counting", stepKey, name), "", 0, nil)
-			}
+		if saved != nil {
+			return *saved, nil
 		}
+		ctx, fn = scope, body
+		defer finish()
 	}
 	expectedActivationID := activationID(ctx.projectID, ctx.RunID(), parentActivationID, pb.ActivationKind_ACTIVATION_KIND_STEP, plan.stableKey)
 	beginRequest := &pb.BeginActivationRequest{
@@ -463,86 +466,6 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 		// what was recorded.
 	}
 	return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, expectedActivationID, nil)
-}
-
-// checkpointCreated is the record type of a step saved as a checkpoint.
-const checkpointCreated = "checkpoint.created"
-
-// checkpointedStep returns the result an earlier attempt saved as a checkpoint,
-// before the worker could use durable steps. Starting an activation doesn't
-// look there, so without this an upgraded worker would run the step again.
-//
-// Only steps outside any other step are looked up. Checkpoints numbered steps
-// across the whole run, so inside a step the same key can be another step's.
-// For the same reason a numbered key outside one can be that of a step made
-// inside a step that this attempt didn't run. Such a result is ambiguous
-// unless it was saved after every step replayed so far.
-func checkpointedStep[T any](ctx *Context, name, stepKey string, numbered bool) (saved T, found, ambiguous bool, err error) {
-	var zero T
-	response, err := findByStepKey(ctx, stepKey)
-	if err != nil {
-		return zero, false, false, err
-	}
-	if !response.GetFound() {
-		return zero, false, false, nil
-	}
-	record := response.GetRecord()
-	inOrder := ctx.shared.replayedStep(record)
-	if kind := record.GetEventType(); kind != "" && kind != checkpointCreated {
-		// Saved as an activation since the upgrade. Its begin replays it.
-		return zero, false, false, nil
-	}
-	if numbered && (!inOrder || ctx.shared.ranNested(stepKey[:strings.LastIndex(stepKey, ":")])) {
-		return zero, false, true, nil
-	}
-	if err := json.Unmarshal(record.GetData(), &saved); err != nil {
-		return zero, false, false, fmt.Errorf("agnt5: decode saved step %q: %w", name, err)
-	}
-	ctx.recordCompletedStep(stepKey, record.GetData(), true)
-	return saved, true, false, nil
-}
-
-// findByStepKey reads the result the run holds under a key, whichever step it
-// is of.
-func findByStepKey(ctx *Context, stepKey string) (*pb.FindByStepKeyResponse, error) {
-	request := &pb.FindByStepKeyRequest{ProjectId: ctx.projectID, RunId: ctx.RunID(), StepKey: stepKey}
-	for attempt := 0; ; attempt++ {
-		response, err := ctx.checkpointWriter.FindByStepKey(ctx, request)
-		if err == nil {
-			return response, nil
-		}
-		if isRetryableActivationRPCError(err) && attempt+1 < activationRPCAttempts && waitActivationRPCRetry(ctx, attempt) {
-			continue
-		}
-		return nil, activationRPCError(ctx, "FindByStepKey", err)
-	}
-}
-
-// replayedStep notes a step outside any other step whose body this attempt
-// skips, and reports whether it was saved after all the ones noted before.
-// The runtime may no longer know when a step was saved, which is not in order.
-func (s *contextShared) replayedStep(record *pb.Record) (inOrder bool) {
-	s.stepMu.Lock()
-	defer s.stepMu.Unlock()
-	known := record.GetEventType() != ""
-	inOrder = !s.replayed || (known && !s.replayedUnknown && record.GetOffset() > s.replayedThrough)
-	s.replayed = true
-	s.replayedUnknown = s.replayedUnknown || !known
-	s.replayedThrough = max(s.replayedThrough, record.GetOffset())
-	return inOrder
-}
-
-// ranNested reports whether this attempt numbered a step of this name inside
-// another step.
-func (s *contextShared) ranNested(namespace string) bool {
-	s.stepMu.Lock()
-	defer s.stepMu.Unlock()
-	for counter := range s.stepCounts {
-		if counter.parentID != "" && counter.namespace == namespace {
-			return true
-		}
-	}
-	return false
 }
 
 // stepBodyResult is what one run of a step's body produced, as attempt.

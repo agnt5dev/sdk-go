@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"sync"
+
+	"github.com/agnt5dev/sdk-go/internal/goroutine"
 )
 
 type contextKey uint8
@@ -46,6 +48,9 @@ type Context struct {
 	// activation open, and the resumed run would wait on it.
 	cannotPause *ToolCannotPauseError
 	nowReads    *nowReads
+	// earlierFailure is where in the journal the step around this context, or
+	// one around that, failed on a version without durable steps.
+	earlierFailure uint64
 }
 
 type contextShared struct {
@@ -63,12 +68,7 @@ type contextShared struct {
 	stepMu         sync.Mutex
 	stepCounts     map[activationCounter]int
 	completedSteps map[string][]byte
-	// The steps outside any other step that this attempt replayed: whether
-	// there are any, how far in the journal they reach, and whether the
-	// runtime didn't say for one of them.
-	replayed        bool
-	replayedThrough uint64
-	replayedUnknown bool
+	earlier        earlierSteps
 	// runtimeRecorded holds the completedSteps keys whose result the runtime
 	// recorded as an activation, so a resumed run replays them from there.
 	runtimeRecorded map[string]bool
@@ -120,6 +120,9 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 	}
 	if writer, ok := checkpointWriter.(stepActivationWriter); ok {
 		ctx.activationWriter = &trackingActivationWriter{stepActivationWriter: writer, activity: ctx.shared.activity}
+	}
+	if inv.mayHaveCheckpoints {
+		ctx.shared.earlier.workflowGoroutine = goroutine.ID()
 	}
 	ctx.loadReplayMetadata(inv.Metadata)
 	ctx.logger = &Logger{ctx: ctx}
@@ -330,6 +333,7 @@ func (c *Context) withParentCorrelationID(correlationID string) *Context {
 		enclosingActivations: c.enclosingActivations,
 		cannotPause:          c.cannotPause,
 		nowReads:             c.nowReads,
+		earlierFailure:       c.earlierFailure,
 	}
 	child.logger = &Logger{ctx: child}
 	return child

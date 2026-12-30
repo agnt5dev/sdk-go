@@ -412,15 +412,19 @@ func (c *Context) pauseMetadata(
 func (c *Context) userResponsesJSON() string {
 	c.shared.hitlMu.Lock()
 	defer c.shared.hitlMu.Unlock()
-	if len(c.shared.userResponses)+len(c.shared.questionIDs) == 0 {
-		return ""
+	out := make(map[string]*string, len(c.shared.userResponses)+len(c.shared.questionIDs)+1)
+	if c.invocation.noCheckpoints {
+		began := durableActivationV1Capability
+		out[runBeganKey] = &began
 	}
-	out := make(map[string]*string, len(c.shared.userResponses)+len(c.shared.questionIDs))
 	for idx, response := range c.shared.userResponses {
 		out[strconv.Itoa(idx)] = response
 	}
 	for idx, id := range c.shared.questionIDs {
 		out[questionKeyPrefix+strconv.Itoa(idx)] = &id
+	}
+	if len(out) == 0 {
+		return ""
 	}
 	payload, err := json.Marshal(out)
 	if err != nil {
