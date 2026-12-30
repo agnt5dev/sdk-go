@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
+	"github.com/agnt5dev/sdk-go/internal/steperror"
 )
 
 // Step runs a named unit of work as a durable workflow step and memoizes its
@@ -29,6 +31,11 @@ import (
 // nested steps that are numbered by call order; give nested work an explicit
 // key (StepWithKey) when it must not run twice. Values the closure captures
 // are shared by every attempt, so do not change them before returning an error.
+//
+// When a run is replayed, a step that failed returns its error again, inside an
+// *ActivationError. errors.Is then knows a sentinel by its type and text, because
+// a sentinel is another value in each process. So give each sentinel that you
+// check a text of its own.
 func Step[T any](ctx *Context, name string, fn func(*Context) (T, error)) (T, error) {
 	var zero T
 	if fn == nil {
@@ -622,7 +629,7 @@ func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.Begi
 		}
 		// The step's own error, when it is what the record holds, so code that
 		// reads it takes the branch it took when the step first failed.
-		recorded := recordedFailure(begin, stepFailedCode)
+		recorded := recordedStepFailure(ctx, name, begin)
 		if recorded != nil {
 			message += ": " + recorded.Error()
 		}
@@ -686,8 +693,48 @@ func stepRetryable(policy *StepConfig, attempt uint32, err error) bool {
 
 const stepFailedCode = "STEP_FAILED"
 
+// stepErrorKinds lists what this package's own errors match in their Is
+// methods, and which of them are instructions to the SDK.
+var stepErrorKinds = steperror.Kinds{
+	Known: []error{
+		ErrDurabilityUnavailable, ErrNondeterministicReplay, ErrStaleActivationAuthority, ErrActivationCancelled,
+		ErrActivationContended, ErrActivationUnknownOutcome, ErrToolCannotPause, ErrConnectLink, ErrConnectedAccountNotFound,
+	},
+	Package: reflect.TypeFor[ActivationError]().PkgPath(),
+	Instruction: func(err error) bool {
+		switch err.(type) {
+		case *durableSleepSuspensionError, *WaitingForUserInputError, *stepRetryReady, *unrecordedToolCallError:
+			return true
+		}
+		return false
+	},
+}
+
+// recordedStepFailure returns the step's own error from an earlier attempt, or
+// nil. It matches in errors.Is and errors.As what the step's error matched, so a
+// retry loop goes the same way when the run is replayed.
+func recordedStepFailure(ctx *Context, name string, begin *pb.BeginActivationResponse) error {
+	recorded := struct {
+		Message *string `json:"message"`
+		steperror.Failure
+	}{}
+	if !readRecordedFailure(begin, stepFailedCode, &recorded) || recorded.Message == nil {
+		return nil
+	}
+	recorded.Failure.Message = *recorded.Message
+	return recorded.Failure.Restored(func() {
+		ctx.Logger().Warn(steperror.Warning, "step", name)
+	})
+}
+
 func stepFailureRequest(err error, retryable bool, startedAt time.Time) *pb.FailActivationRequest {
-	errorData, _ := json.Marshal(map[string]string{"message": err.Error(), "type": fmt.Sprintf("%T", err)})
+	failure := steperror.Save(err, stepErrorKinds)
+	// Runs, traces and other SDKs read these two.
+	failure.Message = err.Error()
+	errorData, _ := json.Marshal(struct {
+		Type string `json:"type"`
+		*steperror.Failure
+	}{fmt.Sprintf("%T", err), failure})
 	return &pb.FailActivationRequest{
 		ErrorCode:                stepFailedCode,
 		ErrorData:                inlineActivationPayload(errorData),

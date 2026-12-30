@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/agnt5dev/sdk-go/internal/steperror"
 )
 
 // savedSteps finds and saves the results of a run's steps and pauses. Each call
@@ -240,9 +242,11 @@ func (s *savedSteps) result(call stepCall) (raw json.RawMessage, found bool, fai
 	// later call's work twice, as in a retry loop. A failure with no such call
 	// after it is tried again.
 	if raw, ok := s.values[call.laterKey(failedStepPrefix)]; ok && s.passed(call) {
-		var failure savedFailure
+		var failure steperror.Failure
 		if json.Unmarshal(raw, &failure) == nil && len(failure.Errors) > 0 {
-			return nil, false, failure.restored(call.name)
+			return nil, false, failure.Restored(func() {
+				slog.Warn("AGNT5 serverless: "+steperror.Warning, "step", call.name)
+			})
 		}
 	}
 	return nil, false, nil
@@ -269,7 +273,7 @@ func (s *savedSteps) fail(ctx *Context, call stepCall, err error) {
 	if errors.As(err, &suspension) || (ctx.Context != nil && ctx.Err() != nil) {
 		return
 	}
-	raw, marshalErr := json.Marshal(saveFailure(err))
+	raw, marshalErr := json.Marshal(steperror.Save(err, steperror.Kinds{}))
 	if marshalErr != nil {
 		return
 	}

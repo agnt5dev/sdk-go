@@ -1,4 +1,6 @@
-package serverless
+// Package steperror saves the error a step ended with, so that a resumed run can
+// check it as it did before: errors.Is and errors.As match what they matched.
+package steperror
 
 import (
 	"context"
@@ -7,11 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"log/slog"
 	"net/url"
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -21,15 +23,17 @@ const (
 	maxSavedErrors    = 32
 	maxSavedFieldText = 1 << 10
 	maxSavedMessage   = 4 << 10
+	// The runtime refuses a large record, and every resume reads it again.
+	maxSavedFields = 32 << 10
 )
 
-// savedFailure is the error a step ended with, as a resumed run gets it. It has
+// Failure is the error a step ended with, as a resumed run gets it. It has
 // the error's own text, and matches the same targets in errors.Is and
 // errors.As as far as the saved parts tell.
-type savedFailure struct {
+type Failure struct {
 	Message string `json:"message"`
 	// Errors holds the error and the ones it wraps, outermost first.
-	Errors []savedError `json:"errors"`
+	Errors []link `json:"errors"`
 	// TimedOut keeps the answer of a Timeout method, as net.Error has.
 	TimedOut bool `json:"timed_out,omitempty"`
 	// Unsure is set when an error decides for itself what it matches, in an Is
@@ -37,15 +41,28 @@ type savedFailure struct {
 	// text holds a secret, so that errors.Is can't match it.
 	Unsure bool `json:"unsure,omitempty"`
 
-	step   string
+	warn   func()
 	warned sync.Once
 }
 
-// warn says once that the workflow may not get the answer it got before.
-func (f *savedFailure) warn() {
-	f.warned.Do(func() {
-		slog.Warn("AGNT5 serverless: a step failed before this run was resumed, with an error that can't be restored in full, so a check on it may not match now", "step", f.step)
-	})
+func (f *Failure) unsure() {
+	if f.warn != nil {
+		f.warned.Do(f.warn)
+	}
+}
+
+// Warning is what to log for a failure that can't be restored in full.
+const Warning = "a step failed before this run was resumed, with an error that can't be restored in full, so a check on it may not match now"
+
+// Kinds is what the caller knows about its own error types.
+type Kinds struct {
+	// Known are sentinels that its errors match in an Is method of their own.
+	Known []error
+	// Package is where those errors are. Their Is methods match only Known.
+	Package string
+	// Instruction reports an error that tells the SDK what to do, such as to
+	// pause the run. It isn't saved, because it would do that again.
+	Instruction func(error) bool
 }
 
 // knownErrors are matched by errors that say so in an Is method of their own,
@@ -56,15 +73,17 @@ var knownErrors = []error{context.DeadlineExceeded, context.Canceled, os.ErrDead
 var knownPackages = map[string]bool{"net": true, "net/http": true, "syscall": true}
 
 // savedTimeout also matches interfaces such as net.Error.
-type savedTimeout struct{ *savedFailure }
+type savedTimeout struct{ *Failure }
 
 func (savedTimeout) Timeout() bool   { return true }
 func (savedTimeout) Temporary() bool { return true }
 
-func (f *savedFailure) restored(step string) error {
-	f.step = step
+// Restored is the error for the resumed run. It calls warn, once at most, when a
+// check may not get the answer it got before.
+func (f *Failure) Restored(warn func()) error {
+	f.warn = warn
 	if f.Unsure {
-		f.warn()
+		f.unsure()
 	}
 	if f.TimedOut {
 		return savedTimeout{f}
@@ -72,7 +91,7 @@ func (f *savedFailure) restored(step string) error {
 	return f
 }
 
-type savedError struct {
+type link struct {
 	Type string `json:"type"`
 	// Text is a digest. An error can leave what it wraps out of its message, so
 	// the text of an inner error isn't saved. It is empty when the text holds a
@@ -82,13 +101,15 @@ type savedError struct {
 	Fields map[string]json.RawMessage `json:"fields,omitempty"`
 }
 
-func saveFailure(err error) *savedFailure {
+// Save takes from an error what a resumed run needs to check it.
+func Save(err error, kinds Kinds) *Failure {
 	message, _ := errorText(err)
-	failure := &savedFailure{Message: cutText(redactText(message), maxSavedMessage)}
-	failure.add(err)
-	for _, known := range knownErrors {
+	failure := &Failure{Message: cutText(redactText(message), maxSavedMessage)}
+	left := maxSavedFields
+	failure.add(err, kinds, &left)
+	for _, known := range slices.Concat(knownErrors, kinds.Known) {
 		if errors.Is(err, known) {
-			failure.add(known)
+			failure.add(known, kinds, &left)
 		}
 	}
 	var timeout interface{ Timeout() bool }
@@ -96,20 +117,22 @@ func saveFailure(err error) *savedFailure {
 	return failure
 }
 
-func (f *savedFailure) add(err error) {
-	if err == nil || len(f.Errors) == maxSavedErrors {
+// add saves the error and the ones it wraps. left is how much text their fields
+// can still have together.
+func (f *Failure) add(err error, kinds Kinds, left *int) {
+	if err == nil || len(f.Errors) == maxSavedErrors || (kinds.Instruction != nil && kinds.Instruction(err)) {
 		return
 	}
 	if timeout, ok := err.(savedTimeout); ok {
-		err = timeout.savedFailure
+		err = timeout.Failure
 	}
-	if earlier, ok := err.(*savedFailure); ok {
+	if earlier, ok := err.(*Failure); ok {
 		// A step that returned a failure it got from another step.
 		f.Unsure = f.Unsure || earlier.Unsure
 		f.Errors = append(f.Errors, earlier.Errors[:min(len(earlier.Errors), maxSavedErrors-len(f.Errors))]...)
 		return
 	}
-	link := savedError{Type: typeName(reflect.TypeOf(err)), Fields: simpleFields(err)}
+	link := link{Type: typeName(reflect.TypeOf(err)), Fields: simpleFields(err, left)}
 	if text, ok := errorText(err); ok && redactText(text) == text {
 		link.Text = digest(text)
 	} else if ok {
@@ -118,24 +141,24 @@ func (f *savedFailure) add(err error) {
 	f.Errors = append(f.Errors, link)
 	_, is := err.(interface{ Is(error) bool })
 	_, as := err.(interface{ As(any) bool })
-	if (is || as) && !knownPackages[packageOf(err)] {
+	if at := packageOf(err); (is || as) && !knownPackages[at] && (at == "" || at != kinds.Package) {
 		f.Unsure = true
 	}
 	switch wrapper := err.(type) {
 	case interface{ Unwrap() error }:
-		f.add(wrapper.Unwrap())
+		f.add(wrapper.Unwrap(), kinds, left)
 	case interface{ Unwrap() []error }:
 		for _, inner := range wrapper.Unwrap() {
-			f.add(inner)
+			f.add(inner, kinds, left)
 		}
 	}
 }
 
-func (f *savedFailure) Error() string { return f.Message }
+func (f *Failure) Error() string { return f.Message }
 
 // Is matches an error of the same type with the same text. A sentinel made by
 // errors.New is another value in this process, so nothing else can tell it.
-func (f *savedFailure) Is(target error) bool {
+func (f *Failure) Is(target error) bool {
 	text, ok := errorText(target)
 	if !ok {
 		return false
@@ -150,7 +173,7 @@ func (f *savedFailure) Is(target error) bool {
 }
 
 // As fills the target from the saved fields of the first error of its type.
-func (f *savedFailure) As(target any) bool {
+func (f *Failure) As(target any) bool {
 	value := reflect.ValueOf(target).Elem()
 	name := typeName(value.Type())
 	for _, link := range f.Errors {
@@ -179,7 +202,7 @@ func (f *savedFailure) As(target any) bool {
 			if _, ok := errorText(err); !ok {
 				f.fillEmptyFields(fields)
 				if _, ok := errorText(restored.Interface().(error)); !ok {
-					f.warn()
+					f.unsure()
 				}
 			}
 		}
@@ -190,7 +213,7 @@ func (f *savedFailure) As(target any) bool {
 }
 
 // fillEmptyFields sets the exported fields an Error method can't do without.
-func (f *savedFailure) fillEmptyFields(fields reflect.Value) {
+func (f *Failure) fillEmptyFields(fields reflect.Value) {
 	for i := range fields.NumField() {
 		field := fields.Field(i)
 		switch {
@@ -217,14 +240,15 @@ func errorText(err error) (text string, ok bool) {
 // or a boolean. An error can carry a whole request with its headers, and the
 // checkpoint is part of the run's record, so nothing else is saved. An error
 // that is itself such a value is under the empty name.
-func simpleFields(err error) map[string]json.RawMessage {
+func simpleFields(err error, left *int) map[string]json.RawMessage {
 	value := reflect.ValueOf(err)
 	if value.Kind() == reflect.Pointer {
 		value = value.Elem()
 	}
 	fields := map[string]json.RawMessage{}
 	add := func(name, label string, value reflect.Value) {
-		if raw := simpleValue(value); raw != nil && !namesSecret(name) && !namesSecret(label) {
+		if raw := simpleValue(value); raw != nil && len(raw) <= *left && !namesSecret(name) && !namesSecret(label) {
+			*left -= len(raw)
 			fields[name] = raw
 		}
 	}
