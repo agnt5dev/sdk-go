@@ -29,9 +29,11 @@ const (
 	// question is recorded before the run pauses; if it can't be, nothing is asked.
 	// And questions are numbered within their step, so in a run that began with
 	// this, one asked after another never gets the other's answer, also when the
-	// resumed run skips a step that asked. It says less about questions asked at
-	// the same time in one step, which are numbered as they come, and about runs
-	// that began on an earlier version: the changelog's upgrade notes list those.
+	// resumed run skips a step that asked. It says less in three cases. Questions
+	// asked at the same time in one step are numbered as they come. A step without
+	// a key that a step with retries calls from a goroutine asks again in each
+	// try, and a resumed run can read its first answer. And the changelog's
+	// upgrade notes list the runs from earlier versions that it doesn't hold for.
 	stepScopedQuestionsV1Capability     = "step_scoped_questions_v1"
 	activationArtifactSHA256Metadata    = "activation_artifact_sha256"
 	activationDefinitionVersionMetadata = "activation_definition_version"
