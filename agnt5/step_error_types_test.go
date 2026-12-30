@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
 )
@@ -109,11 +110,26 @@ func TestRecordedStepFailureHoldsNoCredentials(t *testing.T) {
 	}
 }
 
-// An error that pauses a run is an instruction, not a failure. Made again from
-// a record, it would pause the run a second time with nothing to wait for.
+// Earlier versions recorded a pause inside a step as the step's failure. An
+// error that pauses a run is an instruction: made again from such a record, it
+// would pause the run a second time with nothing to wait for.
 func TestReplayedStepErrorNeverPausesTheRun(t *testing.T) {
 	for _, pause := range []error{&WaitingForUserInputError{}, &durableSleepSuspensionError{}} {
-		err, _ := replayedStepError(t, fmt.Errorf("charge: %w", pause))
+		journal := newReplayJournal()
+		charge := func() error {
+			ctx := newActivationTestContext(&journal.recordingActivationWriter)
+			ctx.activationWriter = journal
+			_, err := Step(ctx, "charge", func(*Context) (string, error) { return "", errors.New("declined") })
+			return err
+		}
+		_ = charge()
+		for _, recorded := range journal.failures {
+			recorded.ErrorData = stepFailureRequest(fmt.Errorf("charge: %w", pause), false, time.Now()).GetErrorData()
+		}
+		err := charge()
+		if !errors.Is(err, ErrActivationUnknownOutcome) || len(journal.failures) != 1 {
+			t.Fatalf("error = %v, want the recorded failure", err)
+		}
 		var suspension *durableSleepSuspensionError
 		if IsWaitingForUserInput(err) || errors.As(err, &suspension) {
 			t.Fatalf("a replayed %T still pauses", pause)

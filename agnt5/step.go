@@ -479,17 +479,9 @@ const checkpointCreated = "checkpoint.created"
 // unless it was saved after every step replayed so far.
 func checkpointedStep[T any](ctx *Context, name, stepKey string, numbered bool) (saved T, found, ambiguous bool, err error) {
 	var zero T
-	request := &pb.FindByStepKeyRequest{ProjectId: ctx.projectID, RunId: ctx.RunID(), StepKey: stepKey}
-	var response *pb.FindByStepKeyResponse
-	for attempt := 0; ; attempt++ {
-		response, err = ctx.checkpointWriter.FindByStepKey(ctx, request)
-		if err == nil {
-			break
-		}
-		if isRetryableActivationRPCError(err) && attempt+1 < activationRPCAttempts && waitActivationRPCRetry(ctx, attempt) {
-			continue
-		}
-		return zero, false, false, activationRPCError(ctx, "FindByStepKey", err)
+	response, err := findByStepKey(ctx, stepKey)
+	if err != nil {
+		return zero, false, false, err
 	}
 	if !response.GetFound() {
 		return zero, false, false, nil
@@ -508,6 +500,22 @@ func checkpointedStep[T any](ctx *Context, name, stepKey string, numbered bool) 
 	}
 	ctx.recordCompletedStep(stepKey, record.GetData(), true)
 	return saved, true, false, nil
+}
+
+// findByStepKey reads the result the run holds under a key, whichever step it
+// is of.
+func findByStepKey(ctx *Context, stepKey string) (*pb.FindByStepKeyResponse, error) {
+	request := &pb.FindByStepKeyRequest{ProjectId: ctx.projectID, RunId: ctx.RunID(), StepKey: stepKey}
+	for attempt := 0; ; attempt++ {
+		response, err := ctx.checkpointWriter.FindByStepKey(ctx, request)
+		if err == nil {
+			return response, nil
+		}
+		if isRetryableActivationRPCError(err) && attempt+1 < activationRPCAttempts && waitActivationRPCRetry(ctx, attempt) {
+			continue
+		}
+		return nil, activationRPCError(ctx, "FindByStepKey", err)
+	}
 }
 
 // replayedStep notes a step outside any other step whose body this attempt
@@ -673,15 +681,16 @@ func runStepBody[T any](ctx *Context, policy *StepConfig, fn func(context.Contex
 }
 
 // bodyErrorEndsStep reports a body error that ends the step without
-// recording it: a nested activation error, a durable sleep or a pause for
-// user input, which the enclosing activation handles.
+// recording it. A durable sleep or a pause for user input isn't an outcome of
+// the step: the run stops here, and runs the step again when it resumes. With
+// a retry policy, neither is a nested activation error.
 func bodyErrorEndsStep(policy *StepConfig, err error) bool {
-	if policy == nil {
-		return false
+	var suspension *durableSleepSuspensionError
+	if errors.As(err, &suspension) || IsWaitingForUserInput(err) {
+		return true
 	}
 	var activationErr *ActivationError
-	var suspension *durableSleepSuspensionError
-	return errors.As(err, &activationErr) || errors.As(err, &suspension) || IsWaitingForUserInput(err)
+	return policy != nil && errors.As(err, &activationErr)
 }
 
 // stepRetryable reports whether a failed attempt should be retried. An error
