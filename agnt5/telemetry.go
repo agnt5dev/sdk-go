@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/grpc"
 )
 
 // telemetry owns the OTLP log and trace pipelines for a worker. It is intentionally
@@ -51,7 +52,8 @@ func (w *Worker) initializeTelemetry(ctx context.Context) {
 	// override, from the environment themselves. An https:// endpoint is
 	// reached over TLS verified against the system roots; http:// stays
 	// plaintext, for a collector on the same host or network.
-	exporter, err := otlploggrpc.New(ctx)
+	auth := grpc.WithPerRPCCredentials(telemetryAuth{w})
+	exporter, err := otlploggrpc.New(ctx, otlploggrpc.WithDialOption(auth))
 	if err != nil {
 		return
 	}
@@ -59,7 +61,7 @@ func (w *Worker) initializeTelemetry(ctx context.Context) {
 		w.telemetry = newTelemetry(w, exporter)
 		return
 	}
-	traceExporter, traceErr := otlptracegrpc.New(ctx)
+	traceExporter, traceErr := otlptracegrpc.New(ctx, otlptracegrpc.WithDialOption(auth))
 	if traceErr != nil {
 		w.telemetry = newTelemetry(w, exporter)
 		return
