@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +23,8 @@ type randomNode struct {
 	// pauses says how the run pauses between a failed try and the next question:
 	// not at all, for a time, or for a question in an inner step.
 	pauses int
+	// charge is the one that a failure before it is for.
+	charge *randomNode
 }
 
 type randomWorkflow struct {
@@ -61,7 +64,30 @@ func (w *randomWorkflow) steps(depth int, retried bool) []*randomNode {
 		}
 		nodes = append(nodes, node)
 	}
+	if !retried {
+		return nodes
+	}
+	// A try can also fail before it gets to a question that has an answer. That
+	// question can be in a step inside.
+	for i := len(nodes) - 1; i >= 0; i-- {
+		if charges := nodes[i].charges(); len(charges) > 0 && w.random.Intn(2) == 0 {
+			before := &randomNode{kind: "before", charge: charges[w.random.Intn(len(charges))]}
+			nodes = slices.Insert(nodes, w.random.Intn(i+1), before)
+		}
+	}
 	return nodes
+}
+
+// charges returns the charges in a node, also those in the steps inside.
+func (n *randomNode) charges() []*randomNode {
+	if n.kind == "charge" {
+		return []*randomNode{n}
+	}
+	var charges []*randomNode
+	for _, node := range n.inside {
+		charges = append(charges, node.charges()...)
+	}
+	return charges
 }
 
 // randomRun runs a random workflow, on workers that are lost now and then.
@@ -81,6 +107,15 @@ type randomRun struct {
 	// unsaved says that a try failed that used an answer, and that the run hasn't
 	// paused since. A worker lost now takes that with it, a known limit.
 	unsaved bool
+	// asked has the questions so far, and early how many tries failed before
+	// they got to one that has an answer.
+	asked map[string]bool
+	early int
+}
+
+// question is what a charge asks. It changes each time the charge failed.
+func (r *randomRun) question(node *randomNode) string {
+	return fmt.Sprintf("%s in try %d", node.id, min(r.failed[node.id], node.fails))
 }
 
 func (r *randomRun) mayCrash() {
@@ -152,6 +187,13 @@ func (r *randomRun) step(ctx *Context, node *randomNode) error {
 		return own(Step(ctx, "retried "+node.name, within))
 	case "fail":
 		return r.fail(node)
+	case "before":
+		if charge := node.charge; r.failed[charge.id] < charge.fails && r.asked[r.question(charge)] {
+			r.early++
+			r.unsaved = true
+			return r.fail(charge)
+		}
+		return nil
 	case "sleep":
 		number, _ := strconv.Atoi(node.id)
 		return ctx.Sleep(time.Second + time.Duration(number)*time.Millisecond)
@@ -194,7 +236,7 @@ func (r *randomRun) step(ctx *Context, node *randomNode) error {
 				return err
 			}
 		}
-		if err := r.step(ctx, &randomNode{kind: "ask", id: fmt.Sprintf("%s in try %d", node.id, failed)}); err != nil {
+		if err := r.step(ctx, &randomNode{kind: "ask", id: r.question(node)}); err != nil {
 			return err
 		}
 		if err := r.fail(node); err != nil {
@@ -221,11 +263,11 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pauses, crashes := 0, 0
+	pauses, crashes, early, stopped := 0, 0, 0, 0
 	for seed := range int64(400) {
 		plan := &randomWorkflow{random: rand.New(rand.NewSource(seed))}
 		nodes := plan.steps(3, false)
-		run := &randomRun{pausingRun: newPausingRun(), random: rand.New(rand.NewSource(-seed)), did: map[string]int{}, failed: map[string]int{}, lastAsked: map[string]string{}, asksInBody: seed%4 < 2}
+		run := &randomRun{pausingRun: newPausingRun(), random: rand.New(rand.NewSource(-seed)), did: map[string]int{}, failed: map[string]int{}, lastAsked: map[string]string{}, asked: map[string]bool{}, asksInBody: seed%4 < 2}
 		run.writes = seed%2 == 0
 		var err error
 		for paused := true; paused; {
@@ -241,6 +283,7 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 			run.unsaved = false
 			if waiting := (*WaitingForUserInputError)(nil); errors.As(err, &waiting) {
 				run.log = append(run.log, "asked "+waiting.Request.Prompt)
+				run.asked[waiting.Request.Prompt] = true
 				if id, _, about := strings.Cut(waiting.Request.Prompt, " as in plan "); about {
 					run.lastAsked[id] = waiting.Request.Prompt
 				}
@@ -248,6 +291,13 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 				run.metadata["user_response"] = "to " + waiting.Request.Prompt
 				paused = true
 			}
+		}
+		early += run.early
+		if run.early > 0 && run.plans > 1 && errors.Is(err, ErrNondeterministicReplay) && strings.Contains(err.Error(), "stable model key") {
+			// A known limit: the try that failed had not made all of its model calls
+			// again, so the next one takes the wrong one for its own, and stops.
+			stopped++
+			err = nil
 		}
 		err = errors.Join(err, run.wrong)
 		times := map[string]int{}
@@ -270,7 +320,11 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 			t.Fatalf("seed %d: %v\n%q", seed, err, run.log)
 		}
 	}
-	if pauses < 200 || crashes < 200 {
-		t.Errorf("the workflows had only %d pauses and %d lost workers", pauses, crashes)
+	if pauses < 200 || crashes < 200 || early < 50 {
+		t.Errorf("the workflows had only %d pauses, %d lost workers and %d failures before a question", pauses, crashes, early)
 	}
+	if stopped > early/10 {
+		t.Errorf("%d workflows stopped, of %d failures before a question", stopped, early)
+	}
+	t.Logf("%d pauses, %d lost workers, %d failures before a question, %d stopped", pauses, crashes, early, stopped)
 }

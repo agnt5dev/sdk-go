@@ -108,6 +108,9 @@ type contextShared struct {
 	questionIDs      map[int]string
 	latestAnswerRead bool
 	questionsAsked   map[int]string
+	// questionsWithin has the steps that each question in one with retries is
+	// inside, by a hash of their scope.
+	questionsWithin  map[int][]string
 	answersUsed      map[int]bool
 	questionsReached int
 	stepMayHaveAsked bool
@@ -136,6 +139,7 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 			userResponses:   make(map[int]*string),
 			questionIDs:     make(map[int]string),
 			questionsAsked:  make(map[int]string),
+			questionsWithin: make(map[int][]string),
 			answersUsed:     make(map[int]bool),
 			activity:        newActivationActivity(),
 			clock:           newRunClock(inv),

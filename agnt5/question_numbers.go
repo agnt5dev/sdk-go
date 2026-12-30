@@ -27,9 +27,11 @@ import (
 // its text can hold a time.
 //
 // The first try on a resumed run can come after one that failed. So a pause also
-// marks the answers that failed tries used, as "f:0". Those are only for a
-// question that asks the same. When a worker is lost after a try failed and
-// before the run pauses, the mark is lost too, and nothing tells the two apart.
+// marks the answers given in a step before a try of it failed, as "f:0". Those are
+// only for a question that asks the same. A try can fail before it gets to a
+// question, so a pause also names the steps that each question is inside, as
+// "s:0". When a worker is lost after a try failed and before the run pauses, the
+// mark is lost too, and nothing tells the two apart.
 //
 // Versions up to 0.14.1 numbered all of a run's questions together and kept an
 // answer by that number alone. A worker can only tell whose such an answer is
@@ -44,9 +46,13 @@ const questionKeyPrefix = "q:"
 // skip them too.
 const askedKeyPrefix = "h:"
 
-// usedKeyPrefix marks those that say that a try that failed used an answer.
+// usedKeyPrefix marks those that say that an answer was given before a try failed.
 // Earlier versions skip them too.
 const usedKeyPrefix = "f:"
+
+// withinKeyPrefix marks those that name the steps that a question is inside, when
+// one of them has retries. Earlier versions skip them too.
+const withinKeyPrefix = "s:"
 
 const unknownQuestionMessage = "this run holds an answer that an earlier version of the SDK saved without saying which " +
 	"question it was for, and this worker can't tell. Finish waiting runs on the earlier version before you upgrade, " +
@@ -172,10 +178,10 @@ func (c *Context) answerTo(q question) (number int, answer *string, answered boo
 	if c.shared.questionsAsked[number] == "" {
 		c.shared.questionsAsked[number] = q.asked
 	}
-	answer, answered = c.shared.userResponses[number]
-	if answered && c.body.retried {
-		c.body.answers = append(c.body.answers, number)
+	if c.body.retried {
+		c.shared.questionsWithin[number] = c.body.within
 	}
+	answer, answered = c.shared.userResponses[number]
 	c.shared.latestAnswerRead = c.shared.latestAnswerRead || c.invocation.Metadata["pause_index"] == strconv.Itoa(number)
 	return number, answer, answered, nil
 }

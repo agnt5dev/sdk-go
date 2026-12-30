@@ -78,7 +78,7 @@ func IsWaitingForUserInput(err error) bool {
 //
 // Two limits in a step with retries. When a worker is lost right after a try
 // failed, before the run paused again, the next question asked in the same place
-// can get the answer that the failed try used, also if it asks something else. And
+// can get an answer from before that failure, also if it asks something else. And
 // a model called inside the step with the workflow's context, not the one that the
 // step's function gets, can still lose a no that a later try got.
 func (c *Context) AskUser(request UserInputRequest) (string, error) {
@@ -349,6 +349,10 @@ func (c *Context) loadStepEvents(raw string) {
 			if idx, err := strconv.Atoi(number); isUsed && err == nil && idx >= 0 {
 				c.shared.answersUsed[idx] = true
 			}
+			number, isWithin := strings.CutPrefix(key, withinKeyPrefix)
+			if idx, err := strconv.Atoi(number); isWithin && err == nil && idx >= 0 && value != nil {
+				c.shared.questionsWithin[idx] = strings.Fields(*value)
+			}
 			call, isCall := strings.CutPrefix(key, callsKeyPrefix)
 			if parent, namespace, ok := strings.Cut(call, " "); isCall && ok && value != nil {
 				if count, err := strconv.Atoi(*value); err == nil && count > 0 {
@@ -468,6 +472,9 @@ func (c *Context) userResponsesJSON() string {
 		counts = counts || strings.Contains(id, ":")
 		if asked := c.shared.questionsAsked[idx]; asked != "" {
 			out[askedKeyPrefix+strconv.Itoa(idx)] = &asked
+		}
+		if within := strings.Join(c.shared.questionsWithin[idx], " "); within != "" {
+			out[withinKeyPrefix+strconv.Itoa(idx)] = &within
 		}
 		if c.shared.answersUsed[idx] {
 			used := "true"

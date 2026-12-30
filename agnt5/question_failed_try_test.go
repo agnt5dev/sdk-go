@@ -125,6 +125,120 @@ func TestAnAnswerThatAFailedTryUsedIsNotForAnotherQuestionAfterAPause(t *testing
 	})
 }
 
+// A try can fail before it gets to the question that has an answer. The next try
+// asks something else, in the step itself or in one inside it.
+func TestAnAnswerThatAFailedTryNeverReadIsNotForAnotherQuestion(t *testing.T) {
+	for _, between := range []string{"a pause", "a question in an inner step", "a pause, without the names of the steps"} {
+		for _, depth := range []int{0, 1, 2} {
+			t.Run(fmt.Sprintf("%s/%d steps inside", between, depth), func(t *testing.T) {
+				eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+					asked, answers := []string{"Charge 10?", "Charge 1000?"}, []string{"yes", "no"}
+					if between == "a question in an inner step" {
+						asked, answers = []string{"Charge 10?", "Which card?", "Charge 1000?"}, []string{"yes", "visa", "no"}
+					}
+					run, failed := start(answers...), false
+					if between == "a pause, without the names of the steps" {
+						run.earlier = func(metadata map[string]string) {
+							metadata["step_events"] = dropEvents(t, metadata["step_events"], withinKeyPrefix)
+						}
+					}
+					err := run.finish(t, func(ctx *Context) error {
+						_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+							amount := "10"
+							if len(run.asked) > 0 {
+								if amount = "1000"; !failed {
+									failed = true
+									return "", errTry
+								}
+								var err error
+								if between != "a question in an inner step" {
+									err = ctx.Sleep(time.Second)
+								} else {
+									_, err = Step(ctx, "pick", func(ctx *Context) (string, error) { return run.ask(ctx, "Which card?") })
+								}
+								if err != nil {
+									return "", err
+								}
+							}
+							charge := func(ctx *Context) (string, error) {
+								answer, err := run.ask(ctx, "Charge "+amount+"?")
+								if err == nil && answer == "yes" {
+									run.log = append(run.log, "charged "+amount)
+								}
+								return answer, err
+							}
+							for range depth {
+								inner := charge
+								charge = func(ctx *Context) (string, error) { return Step(ctx, "charge", inner) }
+							}
+							return charge(ctx)
+						})
+						return err
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					run.wantAsked(t, asked...)
+					if between != "a question in an inner step" {
+						run.want(t, "wait 1s")
+					} else {
+						run.want(t)
+					}
+				})
+			})
+		}
+	}
+}
+
+// Only the step whose try failed asks again. The one around it didn't fail, so
+// its question keeps its answer when the text holds a time.
+func TestAFailedTryLeavesTheAnswersOfOtherStepsAlone(t *testing.T) {
+	for _, inside := range []bool{false, true} {
+		t.Run(fmt.Sprintf("inner step=%t", inside), func(t *testing.T) {
+			eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+				run, dispatch, failed := start("yes", "yes", "no"), 0, false
+				charge, err := NewStep("charge", func(ctx *Context, _ string) (string, error) {
+					amount := "10"
+					if len(run.asked) > 1 {
+						if amount = "1000"; !failed {
+							failed = true
+							return "", errTry
+						}
+						if err := ctx.Sleep(time.Second); err != nil {
+							return "", err
+						}
+					}
+					return run.ask(ctx, "Charge "+amount+"?")
+				}, StepConfig{MaxAttempts: 9})
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = run.finish(t, func(ctx *Context) error {
+					dispatch++
+					_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+						around := func(ctx *Context) (string, error) {
+							if _, err := run.ask(ctx, fmt.Sprintf("Go on at 12:0%d?", dispatch)); err != nil {
+								return "", err
+							}
+							return charge.Execute(ctx, "", "k")
+						}
+						if inside {
+							return Step(ctx, "around", around)
+						}
+						return around(ctx)
+					})
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				run.wantAsked(t, "Go on at 12:01?", "Charge 10?", "Charge 1000?")
+				run.want(t, "wait 1s")
+			})
+		})
+	}
+}
+
 // A runtime without durable steps remembers steps by key alone.
 func TestAnAnswerThatAFailedTryUsedIsNotForAnotherQuestionWithoutDurableSteps(t *testing.T) {
 	run := &chargingRun{triedRun: &triedRun{pausingRun: newPausingRun()}}
@@ -150,6 +264,41 @@ func TestAnAnswerThatAFailedTryUsedIsNotForAnotherQuestionWithoutDurableSteps(t 
 	}
 	run.wantAsked(t, "Charge 10?", "Which card?", "Charge 1000?")
 	run.want(t)
+}
+
+// There a step is known by its keys, which can hold spaces.
+func TestAnAnswerThatAFailedTryNeverReadIsNotForAnotherQuestionWithoutDurableSteps(t *testing.T) {
+	run, failed := &triedRun{pausingRun: newPausingRun()}, false
+	workflow := func(ctx *Context) error {
+		_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+			amount := "10"
+			if len(run.asked) > 0 {
+				if amount = "1000"; !failed {
+					failed = true
+					return "", errTry
+				}
+				if _, err := Step(ctx, "pick", func(ctx *Context) (string, error) { return run.ask(ctx, "Which card?") }); err != nil {
+					return "", err
+				}
+			}
+			return Step(ctx, "charge the card", func(ctx *Context) (string, error) { return run.ask(ctx, "Charge "+amount+"?") })
+		})
+		return err
+	}
+	for _, answer := range []string{"yes", "visa", "no", ""} {
+		err := workflow(newContext(context.Background(), Invocation{RunID: "run-1", Metadata: run.metadata}, nil, ""))
+		var waiting *WaitingForUserInputError
+		if !errors.As(err, &waiting) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		run.asked = append(run.asked, waiting.Request.Prompt)
+		run.metadata = maps.Clone(waiting.pause)
+		run.metadata["user_response"] = answer
+	}
+	run.wantAsked(t, "Charge 10?", "Which card?", "Charge 1000?")
 }
 
 // Nobody is asked the same twice, and a run that an earlier version paused goes

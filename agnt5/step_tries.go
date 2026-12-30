@@ -42,6 +42,8 @@ type stepBody struct {
 	// scope names the step in what is counted inside it. Of a step that is run
 	// again under another key, it is the first one's.
 	scope string
+	// within has a hash of the scope of this step and of each one around it.
+	within []string
 	// attempt is how often the function has run at most. It counts the runs under
 	// the step's earlier keys too, and is no lower than for the steps around it.
 	attempt uint32
@@ -57,9 +59,7 @@ type stepBody struct {
 	// something else than the ones before it.
 	questions int
 	path      string
-	// answers has the numbers of those that had an answer.
-	answers []int
-	failed  bool
+	failed    bool
 }
 
 // stepTries is what the tries of one step have in common.
@@ -105,8 +105,8 @@ func (s *contextShared) inside(outer *stepBody, scope string, attempt uint32) *s
 		s.tries[scope] = tries
 	}
 	return &stepBody{
-		scope: scope, attempt: attempt, retried: outer.retried, again: outer.again || tries.failed,
-		tries: tries, reached: map[string]int{}, goroutine: goroutine.ID(),
+		scope: scope, within: append(slices.Clip(outer.within), hashText(scope)), attempt: attempt,
+		retried: outer.retried, again: outer.again || tries.failed, tries: tries, reached: map[string]int{}, goroutine: goroutine.ID(),
 	}
 }
 
@@ -190,17 +190,21 @@ func (c *Context) finishedStep() {
 }
 
 // bodyEnded lets the next try run the steps again that made this one fail, and
-// marks the answers it used. It also notes the calls made so far that have a new
-// number in each try.
+// marks the answers given in it, also those that this try didn't get to and those
+// in the steps inside: the next try can ask something else. It also notes the
+// calls made so far that have a new number in each try.
 func (c *Context) bodyEnded(err error) {
 	var suspension *durableSleepSuspensionError
 	if err == nil || errors.As(err, &suspension) || IsWaitingForUserInput(err) {
 		return
 	}
-	shared := c.shared
+	shared, step := c.shared, hashText(c.body.scope)
 	shared.hitlMu.Lock()
-	for _, number := range c.body.answers {
-		shared.answersUsed[number] = true
+	for number := range shared.userResponses {
+		within, known := shared.questionsWithin[number]
+		if slices.Contains(within, step) || !known && c.body.retried && shared.questionsAsked[number] != "" {
+			shared.answersUsed[number] = true
+		}
 	}
 	shared.hitlMu.Unlock()
 	shared.stepMu.Lock()
