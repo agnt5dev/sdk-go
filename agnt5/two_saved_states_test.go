@@ -163,3 +163,50 @@ func TestTheLastPauseWinsOverTheOneBeforeIt(t *testing.T) {
 		delete(metadata, "user_response")
 	}
 }
+
+// A pause inside an inner step ended, the inner step failed, and the worker was
+// lost. The next try asks something else before it gets back to that pause, so no
+// pause has saved that it finished. The run only knows from the timer that the
+// runtime still names after the answer.
+func TestAPauseStaysFinishedWhenALostWorkersNextTryAsksFirst(t *testing.T) {
+	eachRuntime(t, func(t *testing.T, keepsAnswer bool) {
+		eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+			run, failed, lost := start("yes", "yes"), false, false
+			run.keepsAnswer = keepsAnswer
+			err := run.finish(t, func(ctx *Context) error {
+				_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+					if failed && !lost {
+						lost = true
+						panic(workerCrash{})
+					}
+					question := "First?"
+					if failed {
+						question = "Second?"
+					}
+					if _, err := run.ask(ctx, question); err != nil {
+						return "", err
+					}
+					return Step(ctx, "inner", func(ctx *Context) (string, error) {
+						if err := ctx.Sleep(time.Second); err != nil {
+							return "", err
+						}
+						if !failed {
+							failed = true
+							return "", errTry
+						}
+						return "", nil
+					})
+				})
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run.wantAsked(t, "First?", "Second?")
+			run.want(t, "wait 1s")
+			if !lost {
+				t.Error("no worker was lost")
+			}
+		})
+	})
+}
