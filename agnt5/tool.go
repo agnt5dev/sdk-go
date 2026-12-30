@@ -186,27 +186,24 @@ func (e *recordedError) Error() string { return e.message }
 // recordedToolFailure returns the tool's own error from an earlier attempt, or
 // nil.
 func recordedToolFailure(begin *pb.BeginActivationResponse) error {
-	return recordedFailure(begin, toolFailedCode)
-}
-
-// recordedFailure returns the error recorded under code by the call itself, or
-// nil. Any other recorded code, such as a worker lost mid-call, means nobody
-// saw the call fail, so its outcome stays unknown.
-func recordedFailure(begin *pb.BeginActivationResponse, code string) error {
-	if begin.GetUnknownOutcome().GetErrorCode() != code {
-		return nil
-	}
-	payload, err := inlineActivationBytes(begin.GetUnknownOutcome().GetErrorData())
-	if err != nil {
-		return nil
-	}
 	var recorded struct {
 		Message *string `json:"message"`
 	}
-	if json.Unmarshal(payload, &recorded) != nil || recorded.Message == nil {
+	if !readRecordedFailure(begin, toolFailedCode, &recorded) || recorded.Message == nil {
 		return nil
 	}
 	return &recordedError{message: *recorded.Message}
+}
+
+// readRecordedFailure reads the error recorded under code by the call itself.
+// Any other recorded code, such as a worker lost mid-call, means nobody saw the
+// call fail, so its outcome stays unknown.
+func readRecordedFailure(begin *pb.BeginActivationResponse, code string, into any) bool {
+	if begin.GetUnknownOutcome().GetErrorCode() != code {
+		return false
+	}
+	payload, err := inlineActivationBytes(begin.GetUnknownOutcome().GetErrorData())
+	return err == nil && json.Unmarshal(payload, into) == nil
 }
 
 const toolFailedCode = "TOOL_FAILED"
