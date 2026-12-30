@@ -51,6 +51,9 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 	if duration == 0 {
 		return nil
 	}
+	if err := c.durableStepsRefused(); err != nil {
+		return err
+	}
 	options := sleepOptions{}
 	for _, option := range opts {
 		if option != nil {

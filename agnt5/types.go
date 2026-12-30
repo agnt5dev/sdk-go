@@ -62,6 +62,19 @@ type Invocation struct {
 	// arrivedAt is when the worker received the invocation, which is when the
 	// time the runtime sent with it was the run's.
 	arrivedAt time.Time
+	// durableRefusal is why the worker can't record steps or pauses, although
+	// the runtime can. Empty when it can, or when the runtime can't either.
+	durableRefusal string
+	// mayHaveCheckpoints says an earlier attempt may have run before this
+	// worker could use durable steps, and saved its steps as checkpoints.
+	mayHaveCheckpoints bool
+}
+
+// continued reports whether the run ran before: it is a retry, or it was
+// resumed by an answer.
+func (inv Invocation) continued() bool {
+	_, answered := inv.Metadata["user_response"]
+	return inv.Attempt > 0 || answered
 }
 
 // InvocationResult is the language-local result of executing a component.

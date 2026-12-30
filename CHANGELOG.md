@@ -18,8 +18,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Telemetry that a worker sends to AGNT5 carries the worker's runtime token, so AGNT5 can tell who sent it. The token goes only to the host of the worker's runtime endpoint, and only over TLS; a collector of your own never gets it. An `authorization` value in `OTEL_EXPORTER_OTLP_HEADERS` is kept.
 - Workers name their run when they read state, and when they write session, user and global state. A runtime that keeps a dev session's saved state apart from production's needs this. Workers announce it as `saved_data_environment_v1`.
 
+### Changed
+
+- **Breaking for misconfigured workers:** a worker that can't use the runtime's durable steps now refuses to run steps and pauses. `Step`, `StepWithKey`, `Sleep`, `Now` and a declared step's `Execute` return an error that matches `ErrDurabilityUnavailable` and says what to change. Before, the worker logged a warning and kept pauses in memory, so a restart started them again. It happens with `AGNT5_DURABLE_ACTIVATION_MODE=disabled`, with an `AGNT5_ACTIVATION_ARTIFACT_SHA256` that isn't a SHA-256 or doesn't match the deployment, and on a worker with no deployment ID. Functions that use none of these keep working, and so do workers on a runtime that offers no durable steps.
+
 ### Fixed
 
+- A pause keeps its deadline when a customer-hosted worker restarts. A Go worker with no `AGNT5_ACTIVATION_ARTIFACT_SHA256` didn't use durable steps, so its pauses started again. It now works the value out from its deployment ID, as the Python and TypeScript SDKs do. A run that began before the upgrade keeps the results of the steps it finished.
 - A step that failed for good returns its recorded error when the run reads it again, on a retry of the run or in a replay. The `*ActivationError` now ends with the step's own message, and `errors.Unwrap` gives that error alone. Before, it said only that the outcome was unknown. It still matches `ErrActivationUnknownOutcome`.
 - Session, user and global state writes no longer fail on a runtime that checks worker sign-in. They are refused there unless they name the run they belong to.
 - A pull worker's running jobs carry on when its session expires, which happens once an hour. The worker registers a new session on the same connection, and lease renewals, completions and run-scoped state writes use it. Before, the worker cancelled every running job and reconnected, and each of those runs waited for its lease to expire before it ran again.

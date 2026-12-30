@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
 )
 
@@ -398,6 +401,11 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 	}
 
 	parentActivationID := parentActivationID(ctx)
+	if parentActivationID == "" && ctx.invocation.mayHaveCheckpoints {
+		if saved, found, err := checkpointedStep[T](ctx, name, stepKey); err != nil || found {
+			return saved, err
+		}
+	}
 	expectedActivationID := activationID(ctx.projectID, ctx.RunID(), parentActivationID, pb.ActivationKind_ACTIVATION_KIND_STEP, plan.stableKey)
 	beginRequest := &pb.BeginActivationRequest{
 		ProjectId:                  ctx.projectID,
@@ -439,6 +447,50 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 		// what was recorded.
 	}
 	return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, expectedActivationID, nil)
+}
+
+// checkpointedStep returns the result an earlier attempt saved as a checkpoint,
+// before the worker could use durable steps. Starting an activation doesn't
+// look there, so without this an upgraded worker would run the step again.
+//
+// Only steps outside any other step are looked up. Checkpoints numbered steps
+// across the whole run, so inside a step the same key can be another step's.
+func checkpointedStep[T any](ctx *Context, name, stepKey string) (saved T, found bool, err error) {
+	var zero T
+	request := &pb.CheckpointRequest{
+		ProjectId: ctx.projectID,
+		Checkpoint: &pb.DurableStepCheckpoint{
+			RunId:    ctx.RunID(),
+			StepKey:  stepKey,
+			StepName: name,
+			StepType: string(ctx.ComponentType()),
+			Type:     pb.CheckpointType_CHECKPOINT_TYPE_STEP_STARTED,
+		},
+	}
+	var response *pb.CheckpointResponse
+	for attempt := 0; ; attempt++ {
+		response, err = ctx.checkpointWriter.Checkpoint(ctx, request)
+		if err == nil {
+			break
+		}
+		if isRetryableActivationRPCError(err) {
+			if attempt+1 < activationRPCAttempts && waitActivationRPCRetry(ctx, attempt) {
+				continue
+			}
+		} else if grpcStatus, ok := status.FromError(err); ok && grpcStatus.Code() == codes.FailedPrecondition {
+			// An activation owns the step and hasn't finished.
+			return zero, false, nil
+		}
+		return zero, false, activationRPCError(ctx, "Checkpoint", err)
+	}
+	if !response.GetMemoized() {
+		return zero, false, nil
+	}
+	if err := json.Unmarshal(response.GetCachedOutput(), &saved); err != nil {
+		return zero, false, fmt.Errorf("agnt5: decode saved step %q: %w", name, err)
+	}
+	ctx.recordCompletedStep(stepKey, response.GetCachedOutput(), true)
+	return saved, true, nil
 }
 
 // stepBodyResult is what one run of a step's body produced, as attempt.
