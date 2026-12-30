@@ -1023,12 +1023,21 @@ func inputOrEmptyObject(input any) any {
 	return input
 }
 
+// errNotARun is why an error answer can't be read as a run. Callers return a
+// ClientError with the answer itself.
+var errNotARun = errors.New("agnt5: the error answer isn't about a run")
+
+// parseRunResponse reads a run, or a run's bare output when the JSON has none of
+// a run's fields. An error answer has no output, so there it is an error.
 func parseRunResponse(body []byte, fallbackStatusCode int) (*RunResponse, error) {
 	data, err := decodeJSONMap(body)
 	if err != nil {
 		value, valueErr := decodeJSONValue(body)
 		if valueErr != nil {
 			return nil, err
+		}
+		if fallbackStatusCode >= http.StatusBadRequest {
+			return nil, errNotARun
 		}
 		return &RunResponse{
 			StatusCode: statusCodeFor(RunStatusCompleted, fallbackStatusCode),
@@ -1038,6 +1047,9 @@ func parseRunResponse(body []byte, fallbackStatusCode int) (*RunResponse, error)
 	}
 	wrapped := hasAny(data, "run_id", "runId", "status", "status_code", "error", "error_code", "output", "result")
 	if !wrapped {
+		if fallbackStatusCode >= http.StatusBadRequest {
+			return nil, errNotARun
+		}
 		return &RunResponse{
 			StatusCode: statusCodeFor(RunStatusCompleted, fallbackStatusCode),
 			Status:     RunStatusCompleted,
