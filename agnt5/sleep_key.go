@@ -1,8 +1,6 @@
 package agnt5
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -24,6 +22,9 @@ import (
 
 const (
 	sleepKeyPrefix = "sleep:"
+	// stepSleepPrefix starts the key of an unnamed pause inside a step. It
+	// differs from what WithSleepKey gives, so no key of a caller's is one.
+	stepSleepPrefix = "pause:"
 	// rootSleepNamespace counts the workflow's own unnamed pauses.
 	rootSleepNamespace = "step:sleep"
 	// anotherStepsSleep is the error code of a timer begun only to learn that
@@ -42,8 +43,7 @@ func (c *Context) sleepUnnamed(duration time.Duration) error {
 		if finished || err != nil {
 			return err
 		}
-		step := sha256.Sum256([]byte(execution.ActivationID))
-		timerKey := sleepKeyPrefix + hex.EncodeToString(step[:6]) + ":" + intString(c.nextCount(execution.ActivationID, "pause"))
+		timerKey := stepSleepPrefix + execution.ActivationID + ":" + intString(c.nextCount(execution.ActivationID, "pause"))
 		return c.sleepKeyed(timerKey, duration)
 	}
 	for {

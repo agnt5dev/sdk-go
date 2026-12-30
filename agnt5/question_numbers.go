@@ -60,7 +60,7 @@ func questionID(scope string, number int) string {
 		return strconv.Itoa(number)
 	}
 	step := sha256.Sum256([]byte(scope))
-	return hex.EncodeToString(step[:6]) + ":" + strconv.Itoa(number)
+	return hex.EncodeToString(step[:]) + ":" + strconv.Itoa(number)
 }
 
 // answerTo returns the number of a question and its answer, if it has one.

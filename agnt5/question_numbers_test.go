@@ -240,7 +240,7 @@ func TestTheSDKNeverReadsARunsJournal(t *testing.T) {
 // Without durable steps, recording that the step stopped takes the events of
 // its question, the pause among them.
 func TestAQuestionInsideAStepKeepsItsNumberWithoutDurableSteps(t *testing.T) {
-	workflow := func(ctx *Context) (string, error) {
+	runWithoutDurableSteps(t, []string{"a", "b"}, func(ctx *Context) (string, error) {
 		inside, err := Step(ctx, "outer", func(ctx *Context) (string, error) {
 			return ctx.AskUser(UserInputRequest{Prompt: "a"})
 		})
@@ -249,17 +249,45 @@ func TestAQuestionInsideAStepKeepsItsNumberWithoutDurableSteps(t *testing.T) {
 		}
 		own, err := ctx.AskUser(UserInputRequest{Prompt: "b"})
 		return inside + ", " + own, err
+	})
+}
+
+// The two steps that ask have the same text when their keys are joined, and a
+// key can come from a caller.
+func TestAStepsKeyCantNameAnotherStepsQuestion(t *testing.T) {
+	asking := func(prompt string) func(*Context) (string, error) {
+		return func(ctx *Context) (string, error) { return ctx.AskUser(UserInputRequest{Prompt: prompt}) }
 	}
+	runWithoutDurableSteps(t, []string{"a", "b", "c"}, func(ctx *Context) (string, error) {
+		inside, err := StepWithKey(ctx, "task", "outer", func(ctx *Context) (string, error) {
+			return StepWithKey(ctx, "approve", "item", asking("a"))
+		})
+		if err != nil {
+			return "", err
+		}
+		own, err := ctx.AskUser(UserInputRequest{Prompt: "b"})
+		if err != nil {
+			return "", err
+		}
+		other, err := StepWithKey(ctx, "task", "outer/step:approve:item", asking("c"))
+		return inside + ", " + own + ", " + other, err
+	})
+}
+
+// runWithoutDurableSteps answers each question until the workflow ends, and
+// checks that each was asked once and got its own answer.
+func runWithoutDurableSteps(t *testing.T, prompts []string, workflow func(*Context) (string, error)) {
+	t.Helper()
 	metadata, asked := map[string]string{}, []string{}
-	for range 5 {
+	for range len(prompts) + 3 {
 		ctx := newContext(context.Background(), Invocation{RunID: "run-1", ComponentType: ComponentTypeWorkflow, Metadata: metadata},
 			&recordingCheckpointWriter{}, "project-1")
 		out, err := workflow(ctx)
 		if err == nil {
-			if want := "re: a, re: b"; out != want {
+			if want := "re: " + strings.Join(prompts, ", re: "); out != want {
 				t.Fatalf("answers = %q, want %q", out, want)
 			}
-			if !slices.Equal(asked, []string{"a", "b"}) {
+			if !slices.Equal(asked, prompts) {
 				t.Fatalf("asked %q, want each question once", asked)
 			}
 			return

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -280,6 +281,39 @@ func TestPausesInsideAStepDoNotShiftTheWorkflows(t *testing.T) {
 				t.Fatal(err)
 			}
 			run.want(t, "wait 1s", "wait 2s", "outer", "wait 3s", "a", "wait 4s", "b")
+		})
+	}
+}
+
+// A key given to WithSleepKey can come from a caller, who may know the key of a
+// step's unnamed pause.
+func TestASleepKeyCantNameAStepsUnnamedPause(t *testing.T) {
+	for how, outer := range pausingSteps {
+		t.Run(how, func(t *testing.T) {
+			run, unnamed := newPausingRun(), ""
+			err := run.finish(t, func(ctx *Context) error {
+				err := outer(run, ctx, "outer", time.Second)
+				if unnamed == "" {
+					var suspended *durableSleepSuspensionError
+					if errors.As(err, &suspended) {
+						unnamed = suspended.suspension.GetTimerKey()
+					}
+				}
+				if err != nil {
+					return err
+				}
+				_, afterPrefix, _ := strings.Cut(unnamed, ":")
+				for i, key := range []string{unnamed, afterPrefix} {
+					if err := ctx.Sleep(time.Duration(i+2)*time.Second, WithSleepKey(key)); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run.want(t, "wait 1s", "outer", "wait 2s", "wait 3s")
 		})
 	}
 }
