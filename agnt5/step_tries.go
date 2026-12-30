@@ -191,7 +191,9 @@ func (c *Context) bodyEnded(err error) {
 		if step.wentOn && !ended {
 			continue
 		}
-		if step.uncounted {
+		// The next try gives a mixed name a new number, so the one that failed
+		// isn't run again.
+		if step.uncounted || c.body.tries.mixed[step.namespace] {
 			c.body.tries.mixed[step.namespace] = true
 		} else {
 			shared.again[step.first] = innerAgain{shared.again[step.first].times + 1, true}

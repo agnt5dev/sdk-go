@@ -500,6 +500,62 @@ func TestABranchDoesntGetAnothersStepInALaterTry(t *testing.T) {
 	})
 }
 
+// A step that a goroutine calls gets a new number in the next try, so the number
+// that failed isn't run again, also when the run is resumed. The card was
+// charged twice.
+func TestAStepOfAGoroutineThatFinishedIsntRunAgainAfterAPause(t *testing.T) {
+	for _, pause := range []string{"question", "sleep", "crash"} {
+		t.Run(pause, func(t *testing.T) {
+			eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+				run := start("yes")
+				tries, crashed := 0, false
+				err := run.finish(t, func(ctx *Context) error {
+					_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+						tries++
+						var refused error
+						if tries == 1 {
+							refused = errTry
+						}
+						card := make(chan error)
+						go func() { card <- run.did(ctx, "card", refused) }()
+						if err := <-card; errors.Is(err, errTry) {
+							if err := run.did(ctx, "bank", nil); err != nil {
+								return "", err
+							}
+						} else if err != nil {
+							return "", err
+						}
+						if tries == 1 {
+							return "", errors.New("no receipt")
+						}
+						switch pause {
+						case "question":
+							return run.ask(ctx, "Send?")
+						case "sleep":
+							return "", ctx.Sleep(time.Second)
+						}
+						if !crashed {
+							crashed = true
+							panic(workerCrash{})
+						}
+						return "", nil
+					})
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The first card is the one that was refused.
+				want := []string{"card", "bank", "card"}
+				if pause == "sleep" {
+					want = append(want, "wait 1s")
+				}
+				run.want(t, want...)
+			})
+		})
+	}
+}
+
 // The same for a branch beside the step's own function, and for one that runs an
 // agent whose tool has the step inside it.
 func TestAGoroutineDoesntGetAStepOfTheFunctionItself(t *testing.T) {

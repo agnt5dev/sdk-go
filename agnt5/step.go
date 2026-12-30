@@ -37,8 +37,10 @@ import (
 // and order, and calls from goroutines have no order. So steps that the closure
 // calls from goroutines run again in every attempt, whether they finished or
 // failed. So does a step that the closure calls itself, if a goroutine calls one
-// of the same name. To keep the result of one, give it a key (StepWithKey). To
-// try it again too, make it with NewStep and MaxAttempts.
+// of the same name. Without keys, steps that share a name in either of these ways
+// can also get each other's result after a failed attempt and a pause or a lost
+// worker, so give them keys. To keep the result of one, give it a key
+// (StepWithKey). To try it again too, make it with NewStep and MaxAttempts.
 //
 // When a run is replayed, a step that failed returns its error again, inside an
 // *ActivationError. errors.Is then knows a sentinel by its type and text, because
