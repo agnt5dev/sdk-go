@@ -57,7 +57,8 @@ type stepTries struct {
 	mixed map[string]bool
 }
 
-// callNumber is a call's number in its step, and among all of the run's.
+// callNumber is a call's number in its step, and among all of the run's. The
+// second is only there in a run that may hold steps saved by that number.
 type callNumber struct{ number, inRun int }
 
 // innerStep is a step inside a try that hasn't finished.
@@ -128,8 +129,15 @@ func (c *Context) nextNumber(namespace string) callNumber {
 	}
 	shared.stepMu.Lock()
 	defer shared.stepMu.Unlock()
+	newNumber := func() callNumber {
+		call := callNumber{number: shared.nextCountLocked(parentID, namespace)}
+		if c.invocation.mayHaveCheckpoints {
+			call.inRun = shared.numberInRunLocked(namespace)
+		}
+		return call
+	}
 	if !body.retried {
-		return callNumber{shared.nextCountLocked(parentID, namespace), shared.numberInRunLocked(namespace)}
+		return newNumber()
 	}
 	calls := body.tries.calls[namespace]
 	next, called := body.reached[namespace]
@@ -144,7 +152,7 @@ func (c *Context) nextNumber(namespace string) callNumber {
 		}
 		return calls[next]
 	}
-	call := callNumber{shared.nextCountLocked(parentID, namespace), shared.numberInRunLocked(namespace)}
+	call := newNumber()
 	body.tries.calls[namespace] = append(calls, call)
 	return call
 }
