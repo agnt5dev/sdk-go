@@ -22,6 +22,10 @@ type sleepOptions struct {
 
 // WithSleepKey assigns a stable key to a durable sleep. Use explicit keys in
 // branches, loops, and fan-out where source-order ordinals are not stable.
+//
+// A key names one pause in the run, as StepWithKey's key names one step. Where
+// the runtime keeps the pause, a second sleep with the same key returns at once.
+// In a loop, give each pause its own key, such as fmt.Sprintf("poll-%d", i).
 func WithSleepKey(key string) SleepOption {
 	return func(options *sleepOptions) {
 		options.key = strings.TrimSpace(key)
