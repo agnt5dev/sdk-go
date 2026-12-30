@@ -617,24 +617,28 @@ func (c *Client) GetStatus(ctx context.Context, runID string) (*StatusResponse, 
 
 // GetResult returns the terminal result for a run.
 func (c *Client) GetResult(ctx context.Context, runID string) (*RunResponse, error) {
+	response, _, err := c.readResult(ctx, runID)
+	return response, err
+}
+
+// readResult is GetResult with the HTTP status, 0 if there was no answer.
+func (c *Client) readResult(ctx context.Context, runID string) (*RunResponse, int, error) {
 	statusCode, body, endpoint, err := c.doJSON(ctx, http.MethodGet, []string{"v1", "result", runID}, nil, c.requestHeaders("", "", "", nil), 0)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if statusCode == http.StatusNotFound {
-		return syntheticRunResponse(body, statusCode, RunStatusUnknown, "NOT_READY", "Run not found or not complete"), nil
+		return syntheticRunResponse(body, statusCode, RunStatusUnknown, "NOT_READY", "Run not found or not complete"), statusCode, nil
 	}
-	if statusCode >= http.StatusBadRequest {
-		response, parseErr := parseRunResponse(body, statusCode)
-		if parseErr == nil {
-			return response, nil
-		}
-		return nil, &ClientError{Method: http.MethodGet, URL: endpoint, StatusCode: statusCode, Body: string(body)}
+	response, err := parseRunResponse(body, statusCode)
+	if err != nil && statusCode >= http.StatusBadRequest {
+		return nil, statusCode, &ClientError{Method: http.MethodGet, URL: endpoint, StatusCode: statusCode, Body: string(body)}
 	}
-	return parseRunResponse(body, statusCode)
+	return response, statusCode, err
 }
 
 // WaitForResult polls status until a run reaches a terminal status or timeout expires.
+// It keeps polling when the server answers 503, as it does while it restarts.
 func (c *Client) WaitForResult(ctx context.Context, runID string, timeout, pollInterval time.Duration) (*RunResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -651,21 +655,40 @@ func (c *Client) WaitForResult(ctx context.Context, runID string, timeout, pollI
 	defer ticker.Stop()
 
 	for {
-		status, err := c.GetStatus(ctx, runID)
-		if err != nil {
-			return nil, err
-		}
-		if status.IsComplete() {
-			return c.GetResult(ctx, runID)
+		result, unavailable, err := c.finishedResult(ctx, runID)
+		if err != nil || result != nil {
+			return result, err
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline.C:
-			return timeoutRunResponse(runID, timeout), nil
+			response := timeoutRunResponse(runID, timeout)
+			if unavailable {
+				response.Error.Message += "; the server last answered 503"
+			}
+			return response, nil
 		case <-ticker.C:
 		}
 	}
+}
+
+// finishedResult returns the run's result, or nil while it hasn't finished or
+// the server answers 503, which says nothing about the run.
+func (c *Client) finishedResult(ctx context.Context, runID string) (result *RunResponse, unavailable bool, err error) {
+	status, err := c.GetStatus(ctx, runID)
+	var clientErr *ClientError
+	if errors.As(err, &clientErr) && clientErr.StatusCode == http.StatusServiceUnavailable {
+		return nil, true, nil
+	}
+	if err != nil || !status.IsComplete() {
+		return nil, false, err
+	}
+	result, statusCode, err := c.readResult(ctx, runID)
+	if statusCode == http.StatusServiceUnavailable {
+		return nil, true, nil
+	}
+	return result, false, err
 }
 
 // GetEvents returns all journal events for a run as JSON.
