@@ -32,14 +32,12 @@ func (w *randomWorkflow) steps(depth int, retried bool) []*randomNode {
 	for range 1 + w.random.Intn(4) {
 		w.nodes++
 		node := &randomNode{name: string(rune('a' + w.random.Intn(3))), id: fmt.Sprint(w.nodes)}
-		kinds := []string{"work", "work", "keyed", "sleep", "fallback"}
+		kinds := []string{"work", "work", "keyed", "sleep", "fallback", "ask"}
 		if depth > 0 {
 			kinds = append(kinds, "step", "step", "retried", "retried")
 		}
 		if retried {
 			kinds = append(kinds, "fail")
-		} else {
-			kinds = append(kinds, "ask")
 		}
 		switch node.kind = kinds[w.random.Intn(len(kinds))]; node.kind {
 		case "work":
