@@ -158,30 +158,38 @@ func (c *Context) latestAnswerPlace(number int) (place string, known bool) {
 // hidesLaterAnswer reports whether the result of a finished step inside one with
 // retries can hide the latest answer. Earlier versions gave the steps inside a
 // new number on each try, so that answer can be for a later try of the finished
-// step, however far inside. That needs a finished step that may have asked, and
-// one around it that isn't on its first attempt.
-func (c *Context) hidesLaterAnswer(attempt uint32) bool {
+// step, however far inside. That needs a step around it that isn't on its first
+// attempt, and an earlier answer that may have been given inside a step. The
+// finished step's own attempt proves nothing: until a run has a recorded step,
+// each is recorded with one write when it ends, and pausing leaves no attempt.
+func (c *Context) hidesLaterAnswer() bool {
 	c.shared.hitlMu.Lock()
 	defer c.shared.hitlMu.Unlock()
 	latest, err := strconv.Atoi(c.invocation.Metadata["pause_index"])
 	if err != nil || latest == 0 || c.shared.triesCounted || c.shared.latestAnswerRead || c.body.tries.attempt == 1 {
 		return false
 	}
-	// A step that ran before the first pause is recorded with one write when it
-	// ends, so it can have asked the run's first question on its first attempt.
-	_, placed := c.shared.questionIDs[0]
-	place, known := c.latestAnswerPlace(latest)
-	return (attempt > 1 || !placed) && (!known || place != "")
+	if place, known := c.latestAnswerPlace(latest); known && place == "" {
+		return false
+	}
+	for number := range latest {
+		if id, placed := c.shared.questionIDs[number]; !placed || strings.Contains(id, ":") {
+			return true
+		}
+	}
+	return false
 }
 
 // skippedStep notes a step whose body this attempt doesn't run. A question
 // inside a step pauses the run, and the step then runs again, so one that
-// finished on its first attempt asked nothing.
-func (c *Context) skippedStep(attempt uint32) {
-	if attempt == 1 {
-		return
-	}
+// finished on its first attempt asked nothing. If it asked the latest question,
+// its result is what came of the answer.
+func (c *Context) skippedStep(activationID string, attempt uint32) {
 	c.shared.hitlMu.Lock()
 	defer c.shared.hitlMu.Unlock()
-	c.shared.stepMayHaveAsked = true
+	if latest, err := strconv.Atoi(c.invocation.Metadata["pause_index"]); err == nil && activationID != "" {
+		place, _ := c.latestAnswerPlace(latest)
+		c.shared.latestAnswerRead = c.shared.latestAnswerRead || place == activationID
+	}
+	c.shared.stepMayHaveAsked = c.shared.stepMayHaveAsked || attempt != 1
 }

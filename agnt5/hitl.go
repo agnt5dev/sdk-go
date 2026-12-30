@@ -426,12 +426,15 @@ func (c *Context) userResponsesJSON() string {
 	for idx, response := range c.shared.userResponses {
 		out[strconv.Itoa(idx)] = response
 	}
+	counts := c.shared.triesCounted
 	for idx, id := range c.shared.questionIDs {
 		out[questionKeyPrefix+strconv.Itoa(idx)] = &id
+		// Also when the question was in a step that finishes before one with
+		// retries starts.
+		counts = counts || strings.Contains(id, ":")
 	}
 	c.shared.stepMu.Lock()
 	defer c.shared.stepMu.Unlock()
-	counts := c.shared.triesCounted
 	for _, tries := range c.shared.tries {
 		counts = counts || len(tries.calls) > 0
 	}

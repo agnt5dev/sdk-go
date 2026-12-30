@@ -543,11 +543,11 @@ func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.Begi
 	}
 
 	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
-		ctx.skippedStep(begin.GetAttempt())
+		ctx.skippedStep(begin.GetActivationId(), begin.GetAttempt())
 	}
 	switch begin.GetOutcome() {
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY:
-		if ctx.triedAgain && ctx.hidesLaterAnswer(begin.GetAttempt()) {
+		if ctx.triedAgain && ctx.hidesLaterAnswer() {
 			return zero, true, newActivationError(ActivationErrorNondeterministicReplay, unknownQuestionMessage, "", 0, nil)
 		}
 		payload, payloadErr := inlineActivationBytes(begin.GetReplayResult())

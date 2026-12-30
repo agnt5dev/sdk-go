@@ -26,8 +26,9 @@ import (
 // skip them, as they aren't numbers.
 const againKeyPrefix = "a:"
 
-// triesCountedKey is the entry that says that this version numbered steps inside
-// one with retries. Earlier ones counted on in each try.
+// triesCountedKey is the entry that says that the run paused on a version that
+// numbers the steps inside one with retries from the start of each try. Earlier
+// ones counted on. It is left out when no step asked and none has retries.
 const triesCountedKey = "counts_tries"
 
 // stepBody is one run of a step's function, or of the workflow's.

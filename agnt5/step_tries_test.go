@@ -601,14 +601,14 @@ func TestARunThatAskedInAnInnerStepTwiceOnAnEarlierVersion(t *testing.T) {
 		// numbered says that the pause names its questions, as later versions did.
 		numbered, further, stops bool
 	}{
-		"0.14.1":                                  {outer: 1, first: 2, stops: true},
-		"0.14.1, further inside":                  {outer: 1, first: 2, further: true, stops: true},
-		"0.14.1, recorded with one write":         {outer: 1, first: 1, stops: true},
-		"with numbers in each step":               {outer: 1, first: 2, numbered: true, stops: true},
-		"further inside, with numbers":            {outer: 1, first: 2, numbered: true, further: true, stops: true},
-		"on the outer step's first attempt":       {outer: 0, first: 2, numbered: true},
-		"further inside, on its first attempt":    {outer: 0, first: 2, numbered: true, further: true},
-		"when the finished step can't have asked": {outer: 1, first: 1, numbered: true},
+		"0.14.1":                                {outer: 1, first: 2, stops: true},
+		"0.14.1, further inside":                {outer: 1, first: 2, further: true, stops: true},
+		"0.14.1, recorded with one write":       {outer: 1, first: 1, stops: true},
+		"with numbers in each step":             {outer: 1, first: 2, numbered: true, stops: true},
+		"further inside, with numbers":          {outer: 1, first: 2, numbered: true, further: true, stops: true},
+		"on the outer step's first attempt":     {outer: 0, first: 2, numbered: true},
+		"further inside, on its first attempt":  {outer: 0, first: 2, numbered: true, further: true},
+		"recorded with one write, with numbers": {outer: 1, first: 1, numbered: true, stops: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := &triedRun{pausingRun: newPausingRun()}
@@ -661,6 +661,118 @@ func TestARunThatAskedInAnInnerStepTwiceOnAnEarlierVersion(t *testing.T) {
 				t.Errorf("error = %v, want ErrNondeterministicReplay with what to do", err)
 			}
 			run.want(t)
+		})
+	}
+}
+
+// An answer to a question asked before the step with retries can't be hidden by
+// what finished inside that step.
+func TestAStepThatIsTriedAgainAfterAQuestionInAnother(t *testing.T) {
+	for name, test := range map[string]struct{ earlier, further bool }{
+		"on this version":                 {},
+		"on this version, further inside": {further: true},
+		"on 0.14.1":                       {earlier: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := &triedRun{pausingRun: newPausingRun(), answers: []string{"yes", "no"}}
+			crashes := 0
+			workflow := func(ctx *Context) error {
+				if _, err := run.ask(ctx, "Start?"); err != nil {
+					return err
+				}
+				confirm := func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") }
+				if test.further {
+					ask := confirm
+					confirm = func(ctx *Context) (string, error) { return Step(ctx, "ask", ask) }
+				}
+				answer, err := Step(ctx, "confirm", confirm)
+				if err != nil {
+					return err
+				}
+				_, err = run.tried(ctx, func(ctx *Context) (string, error) {
+					if test.earlier {
+						run.metadata["step_events"] = `{"0":"yes"}`
+					}
+					crash := func(times int) {
+						if crashes < times {
+							crashes++
+							panic(workerCrash{})
+						}
+					}
+					_, err := Step(ctx, "reserve", func(*Context) (string, error) {
+						crash(1)
+						run.log = append(run.log, "reserve")
+						return "", nil
+					})
+					if err != nil {
+						return "", err
+					}
+					crash(2)
+					return "", run.did(ctx, "answer "+answer, nil)
+				})
+				return err
+			}
+			if err := run.finish(t, workflow); err != nil {
+				t.Fatal(err)
+			}
+			run.want(t, "reserve", "answer no")
+		})
+	}
+}
+
+// The run's first question was in the workflow. The second is the only one asked
+// inside a step, so a step that finished hides no answer to it. A third can be the
+// second one in another try, also when the finished step is on its first attempt.
+func TestARunThatAskedInTheWorkflowFirstOnAnEarlierVersion(t *testing.T) {
+	for name, fails := range map[string]bool{"then once in a step": false, "then in two tries of a step": true} {
+		t.Run(name, func(t *testing.T) {
+			run := &triedRun{pausingRun: newPausingRun(), answers: []string{"yes", "yes", "no"}}
+			run.writes = true
+			outer := activationID("project-1", "run-1", "", pb.ActivationKind_ACTIVATION_KIND_STEP, "step:outer:0")
+			place := activationID("project-1", "run-1", outer, pb.ActivationKind_ACTIVATION_KIND_STEP, "step:confirm:0")
+			run.asked = []string{"Start?", "Charge?"}
+			run.metadata = map[string]string{
+				"pause_reason": "user_input_required", "pause_index": "1", "user_response": "no", "question": "Charge?",
+				"step_parent_correlation_id": place, "workflow_correlation_id": "workflow-1", "step_events": `{"0":"yes"}`,
+			}
+			run.runtime.before("", "step:outer:0", pb.ActivationKind_ACTIVATION_KIND_STEP, pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY, "")
+			run.runtime.attempts[outer] = 1
+			finished := "step:reserve:0"
+			if fails {
+				finished = "step:confirm:0"
+				run.metadata["pause_index"], run.metadata["step_events"] = "2", `{"0":"yes","1":"yes"}`
+				run.metadata["step_parent_correlation_id"] = activationID("project-1", "run-1", outer, pb.ActivationKind_ACTIVATION_KIND_STEP, "step:confirm:1")
+			}
+			run.runtime.before(outer, finished, pb.ActivationKind_ACTIVATION_KIND_STEP, pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED, `"yes"`)
+			err := run.finish(t, func(ctx *Context) error {
+				if _, err := run.ask(ctx, "Start?"); err != nil {
+					return err
+				}
+				_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+					if !fails {
+						if err := run.did(ctx, "reserve", nil); err != nil {
+							return "", err
+						}
+					}
+					answer, err := Step(ctx, "confirm", func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") })
+					if err != nil {
+						return "", err
+					}
+					return "", run.did(ctx, "answer "+answer, nil)
+				})
+				return err
+			})
+			if fails {
+				if !errors.Is(err, ErrNondeterministicReplay) {
+					t.Errorf("error = %v, want ErrNondeterministicReplay", err)
+				}
+				run.want(t)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			run.want(t, "answer no")
 		})
 	}
 }
