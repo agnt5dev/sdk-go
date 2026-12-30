@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,6 +46,14 @@ func (e *durableSleepSuspensionError) Error() string {
 
 // Sleep waits locally outside a negotiated runtime context and yields a typed
 // durable suspension when durable_suspension_v1 is available.
+//
+// The suspension is an error that ends this attempt of the run: return it, on
+// its own or wrapped with %w. Code that handles every error of a step, such as
+// a cleanup, also runs for a pause inside it.
+//
+// Inside a step, the step's function starts again from the top when the run
+// resumes. Put work that comes before the pause in a step of its own, which
+// isn't run twice.
 func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 	if c == nil {
 		return context.Canceled
@@ -63,12 +72,6 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 		if option != nil {
 			option(&options)
 		}
-	}
-	timerKey := ""
-	if options.key != "" {
-		timerKey = "sleep:" + options.key
-	} else {
-		timerKey = c.nextSleepKey()
 	}
 
 	if c.Metadata(durableSuspensionV1Capability) != "true" {
@@ -90,25 +93,79 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 			nil,
 		)
 	}
+	if options.key == "" {
+		return c.sleepUnnamed(duration)
+	}
+	return c.sleepKeyed(sleepKeyPrefix+options.key, duration)
+}
+
+// sleepKeyed waits for a pause that its key alone names in the run.
+func (c *Context) sleepKeyed(timerKey string, duration time.Duration) error {
 	if _, completed := c.completedStepPayload(timerKey); completed {
 		return nil
 	}
-
-	delayMS := duration.Milliseconds()
-	if delayMS == 0 {
-		delayMS = 1
+	timerID := c.sleepID(timerKey)
+	if fired := c.firedTimer(timerKey); fired != "" {
+		if fired != timerID {
+			return unexpectedTimerError(fired)
+		}
+		c.recordFinishedSleep(timerKey, timerID, false)
+		return nil
 	}
+	begin, request, err := c.beginSleep(timerKey, duration)
+	if err != nil {
+		return err
+	}
+	return c.waitForSleep(begin, request, duration)
+}
+
+// durableSleepDelayMS is the delay a timer is recorded with.
+func durableSleepDelayMS(duration time.Duration) int64 {
+	return max(duration.Milliseconds(), 1)
+}
+
+// firedTimer returns the activation of the timer that resumed this run, if its
+// key is timerKey.
+func (c *Context) firedTimer(timerKey string) string {
+	if c.Metadata("timer_key") != timerKey {
+		return ""
+	}
+	return c.Metadata("activation_id")
+}
+
+func unexpectedTimerError(activationID string) error {
+	return newActivationError(
+		ActivationErrorNondeterministicReplay,
+		"timer resume authority does not match the deterministic sleep activation",
+		activationID,
+		0,
+		nil,
+	)
+}
+
+// recordFinishedSleep remembers a finished pause under its key, with the
+// activation it was, so that another pause of that key isn't taken for it.
+//
+// The runtime leaves a timer's activation suspended once it fires, so a later
+// begin would wait on it. Later pauses keep carrying those.
+func (c *Context) recordFinishedSleep(timerKey, timerID string, runtimeRecorded bool) {
+	c.recordCompletedStep(timerKey, []byte(strconv.Quote(timerID)), runtimeRecorded)
+}
+
+// beginSleep starts a pause's timer activation, or reads the state it has.
+func (c *Context) beginSleep(timerKey string, duration time.Duration) (*pb.BeginActivationResponse, *pb.BeginActivationRequest, error) {
+	delayMS := durableSleepDelayMS(duration)
 	canonicalInput, err := canonicalActivationValue(map[string]any{
 		"delay_ms":  delayMS,
 		"timer_key": timerKey,
 	})
 	if err != nil {
-		return newActivationError(ActivationErrorInvalidArgument, err.Error(), "", 0, err)
+		return nil, nil, newActivationError(ActivationErrorInvalidArgument, err.Error(), "", 0, err)
 	}
 	inputDigest := sha256.Sum256(canonicalInput)
 	definitionDigest, err := activationDefinitionDigestFromContext(c)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	workerSessionID := c.Metadata("worker_session_id")
 	if workerSessionID == "" {
@@ -123,7 +180,7 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 		leaseAuthority = c.LeaseID()
 	}
 	if c.projectID == "" || c.RunID() == "" || workerSessionID == "" || runAuthority == "" || leaseAuthority == "" {
-		return newActivationError(
+		return nil, nil, newActivationError(
 			ActivationErrorDurabilityUnavailable,
 			"durable sleep requires project, run, worker-session, run, and lease authority",
 			"",
@@ -132,34 +189,10 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 		)
 	}
 
-	parentActivationID := parentActivationID(c)
-	expectedID := activationID(
-		c.projectID,
-		c.RunID(),
-		parentActivationID,
-		pb.ActivationKind_ACTIVATION_KIND_TIMER,
-		timerKey,
-	)
-	if c.Metadata("timer_key") == timerKey {
-		if c.Metadata("activation_id") != expectedID {
-			return newActivationError(
-				ActivationErrorNondeterministicReplay,
-				"timer resume authority does not match the deterministic sleep activation",
-				c.Metadata("activation_id"),
-				0,
-				nil,
-			)
-		}
-		// The runtime leaves this timer's activation suspended once it fires,
-		// so a later begin would wait on it. Later pauses keep carrying it.
-		c.recordCompletedStep(timerKey, []byte("null"), false)
-		return nil
-	}
-
-	begin, err := c.activationWriter.BeginActivation(c, &pb.BeginActivationRequest{
+	request := &pb.BeginActivationRequest{
 		ProjectId:                  c.projectID,
 		RunId:                      c.RunID(),
-		ParentActivationId:         parentActivationID,
+		ParentActivationId:         parentActivationID(c),
 		Kind:                       pb.ActivationKind_ACTIVATION_KIND_TIMER,
 		StableKey:                  timerKey,
 		InputDigest:                inputDigest[:],
@@ -174,13 +207,14 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 			"delay_ms":  delayMS,
 			"timer_key": timerKey,
 		}),
-	})
-	if err != nil {
-		return err
 	}
-	defer c.shared.activity.settledIfAdmitted(begin)
-	if begin.GetActivationId() != expectedID {
-		return newActivationError(
+	begin, err := c.activationWriter.BeginActivation(c, request)
+	if err != nil {
+		return nil, nil, err
+	}
+	if expectedID := c.sleepID(timerKey); begin.GetActivationId() != expectedID {
+		c.shared.activity.settledIfAdmitted(begin)
+		return nil, nil, newActivationError(
 			ActivationErrorUnknownOutcome,
 			fmt.Sprintf("runtime returned activation ID %q, want %q", begin.GetActivationId(), expectedID),
 			begin.GetActivationId(),
@@ -188,9 +222,17 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 			nil,
 		)
 	}
+	return begin, request, nil
+}
+
+// waitForSleep waits out a pause that beginSleep admitted, or returns the
+// suspension that ends this attempt of the run.
+func (c *Context) waitForSleep(begin *pb.BeginActivationResponse, request *pb.BeginActivationRequest, duration time.Duration) error {
+	defer c.shared.activity.settledIfAdmitted(begin)
+	timerKey, delayMS := request.GetStableKey(), durableSleepDelayMS(duration)
 	// A timer that completed in process before a restart replays as finished.
 	if begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY {
-		c.recordCompletedStep(timerKey, []byte("null"), true)
+		c.recordFinishedSleep(timerKey, begin.GetActivationId(), true)
 		return nil
 	}
 	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
@@ -231,8 +273,8 @@ func (c *Context) Sleep(duration time.Duration, opts ...SleepOption) error {
 		Attempt:          begin.GetAttempt(),
 		FenceToken:       cloneBytes(begin.GetFenceToken()),
 		TimerKey:         timerKey,
-		InputDigest:      inputDigest[:],
-		DefinitionDigest: cloneBytes(definitionDigest),
+		InputDigest:      request.GetInputDigest(),
+		DefinitionDigest: cloneBytes(request.GetDefinitionDigest()),
 		Continuation:     continuation,
 		DelayMs:          suspendMS,
 	}}

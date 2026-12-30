@@ -3,7 +3,6 @@ package agnt5
 import (
 	"context"
 	"slices"
-	"strings"
 	"sync"
 )
 
@@ -414,27 +413,33 @@ func (c *Context) nextStepKey(name string) string {
 	return c.nextActivationKey("step", name)
 }
 
-// nextSleepKey counts sleeps across the whole run, whatever they run inside:
-// finished sleeps are remembered by this key alone.
-func (c *Context) nextSleepKey() string {
-	return strings.TrimPrefix(c.nextKeyUnder("", "step", "sleep"), "step:")
-}
-
 // nextActivationKey numbers calls of one kind and name under their parent
 // activation. A resumed run replays a finished parent without running what is
 // inside it, so a count shared with other parents would shift their keys.
 func (c *Context) nextActivationKey(kind, name string) string {
-	return c.nextKeyUnder(parentActivationID(c), kind, name)
+	namespace := kind + ":" + name
+	return namespace + ":" + intString(c.nextCount(parentActivationID(c), namespace))
 }
 
-func (c *Context) nextKeyUnder(parentID, kind, name string) string {
+func (c *Context) nextCount(parentID, namespace string) int {
 	c.shared.stepMu.Lock()
 	defer c.shared.stepMu.Unlock()
-	namespace := kind + ":" + name
 	counter := activationCounter{parentID: parentID, namespace: namespace}
-	idx := c.shared.stepCounts[counter]
-	c.shared.stepCounts[counter] = idx + 1
-	return namespace + ":" + intString(idx)
+	count := c.shared.stepCounts[counter]
+	c.shared.stepCounts[counter] = count + 1
+	return count
+}
+
+func (c *Context) count(parentID, namespace string) int {
+	c.shared.stepMu.Lock()
+	defer c.shared.stepMu.Unlock()
+	return c.shared.stepCounts[activationCounter{parentID: parentID, namespace: namespace}]
+}
+
+func (c *Context) countFrom(parentID, namespace string, next int) {
+	c.shared.stepMu.Lock()
+	defer c.shared.stepMu.Unlock()
+	c.shared.stepCounts[activationCounter{parentID: parentID, namespace: namespace}] = next
 }
 
 type activationCounter struct{ parentID, namespace string }

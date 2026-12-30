@@ -434,7 +434,7 @@ func TestSleepContinuationByReferenceLeavesOutRuntimeRecordedSteps(t *testing.T)
 	}
 	// A fired timer's activation stays suspended in the runtime, so a later
 	// begin would wait on it: the continuation keeps carrying it.
-	if string(completed["sleep:fired"]) != "null" {
+	if _, ok := completed["sleep:fired"]; !ok {
 		t.Fatalf("continuation = %v, want the fired timer kept", completed)
 	}
 }
