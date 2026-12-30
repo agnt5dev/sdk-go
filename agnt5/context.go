@@ -77,6 +77,8 @@ type contextShared struct {
 	tries    map[string]*stepTries
 	again    map[string]innerAgain
 	firstTry map[string]string
+	// ran has the attempts of each step's activations, by the first of them.
+	ran map[string]map[string]uint32
 	// triesCounted says that the run's last pause was made by a version that does this.
 	triesCounted   bool
 	completedSteps map[string][]byte
@@ -121,6 +123,7 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 			tries:           make(map[string]*stepTries),
 			again:           make(map[string]innerAgain),
 			firstTry:        make(map[string]string),
+			ran:             make(map[string]map[string]uint32),
 			completedSteps:  make(map[string][]byte),
 			runtimeRecorded: make(map[string]bool),
 			userResponses:   make(map[int]*string),

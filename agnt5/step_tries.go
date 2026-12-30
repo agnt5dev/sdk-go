@@ -35,7 +35,8 @@ type stepBody struct {
 	// scope names the step in what is counted inside it. Of a step that is run
 	// again under another key, it is the first one's.
 	scope string
-	// attempt is the highest one of the step and those around it.
+	// attempt is how often the function has run at most. It counts the runs under
+	// the step's earlier keys too, and is no lower than for the steps around it.
 	attempt uint32
 	// retried says that this step or one around it has retries.
 	retried bool
@@ -75,10 +76,11 @@ type innerAgain struct {
 func (s *contextShared) inside(outer *stepBody, scope string, attempt uint32) *stepBody {
 	s.stepMu.Lock()
 	defer s.stepMu.Unlock()
+	activation := scope
 	if first := s.firstTry[scope]; first != "" {
 		scope = first
 	}
-	attempt = max(attempt, outer.attempt)
+	attempt = max(s.ranLocked(scope, activation, attempt), outer.attempt)
 	tries := s.tries[scope]
 	if tries == nil {
 		tries = &stepTries{attempt: attempt, calls: map[string][]callNumber{}, mixed: map[string]bool{}}
@@ -88,6 +90,20 @@ func (s *contextShared) inside(outer *stepBody, scope string, attempt uint32) *s
 		scope: scope, attempt: attempt, retried: outer.retried,
 		tries: tries, reached: map[string]int{}, callers: map[string]string{},
 	}
+}
+
+// ranLocked notes the attempt that an activation of a step is at. It returns how
+// often the step has run under all of its keys.
+func (s *contextShared) ranLocked(first, activation string, attempt uint32) uint32 {
+	if s.ran[first] == nil {
+		s.ran[first] = map[string]uint32{}
+	}
+	s.ran[first][activation] = max(s.ran[first][activation], attempt)
+	var all uint32
+	for _, attempts := range s.ran[first] {
+		all += attempts
+	}
+	return all
 }
 
 // stepParentID is the activation that steps and pauses begin under here.
@@ -204,6 +220,11 @@ func runInnerStep[T any](ctx *Context, name string, plan activationPlan, run fun
 		var recorded *ActivationError
 		if !errors.As(err, &recorded) || recorded.ActivationID != current || recorded.recorded == notRecorded {
 			recorded = nil
+		}
+		if recorded != nil {
+			shared.stepMu.Lock()
+			shared.ranLocked(step.first, current, recorded.Attempt)
+			shared.stepMu.Unlock()
 		}
 		if recorded != nil && recorded.recorded == recordedWithTries {
 			if again.due {

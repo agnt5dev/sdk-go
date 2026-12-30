@@ -300,6 +300,50 @@ func TestAStepThatFinishedOnAVeryLateTryIsNotRunAgainAfterACrash(t *testing.T) {
 	}
 }
 
+// The step around it has tries of its own, and is itself run again. So the inner
+// step can fail more often than any one step was tried.
+func TestAStepThatFinishedInALaterRunOfTheStepAroundItIsNotRunAgainAfterACrash(t *testing.T) {
+	for _, writes := range []bool{true, false} {
+		t.Run(fmt.Sprintf("one write=%t", writes), func(t *testing.T) {
+			run := &triedRun{pausingRun: newPausingRun()}
+			run.writes = writes
+			const failures = 5
+			reserved, crashed := 0, false
+			worker := NewWorker("tries-test")
+			for name, tries := range map[string]int{"outer": 4, "middle": 3} {
+				if err := RegisterFunction(worker, name, func(*Context, int) (int, error) { return 0, nil }, WithRetry(tries, 0, 0), WithBackoff("constant", 1)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			middle := func(ctx *Context) (string, error) {
+				_, err := Step(ctx, "reserve", func(*Context) (string, error) {
+					run.log = append(run.log, "reserve")
+					if reserved++; reserved <= failures {
+						return "", errTry
+					}
+					return "", nil
+				})
+				if err == nil && !crashed {
+					crashed = true
+					panic(workerCrash{})
+				}
+				return "", err
+			}
+			err := run.finish(t, func(ctx *Context) error {
+				ctx.shared.registry = worker.registry
+				_, err := Step(ctx, "outer", func(ctx *Context) (string, error) { return Step(ctx, "middle", middle) })
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(run.log) != failures+1 {
+				t.Fatalf("the inner step ran %d times", len(run.log))
+			}
+		})
+	}
+}
+
 // The step went on from a failure. Running it again could succeed, and the step
 // would then do the same thing in two ways.
 func TestATryKeepsAFailureTheStepWentOnFrom(t *testing.T) {
