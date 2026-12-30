@@ -15,10 +15,10 @@ import (
 	"time"
 )
 
-// These tests kill a worker process while a real agnt5-runtime holds its run.
-// Point AGNT5_RUNTIME_BIN at the binary, which ships in the
-// ghcr.io/agnt5dev/agnt5-runtime image at /usr/local/bin/agnt5-runtime.
-// Without it they are skipped.
+// These tests run a worker process against a real agnt5-runtime, and kill the
+// worker in some of them. Point AGNT5_RUNTIME_BIN at the binary, which ships in
+// the ghcr.io/agnt5dev/agnt5-runtime image at /usr/local/bin/agnt5-runtime.
+// Without it they are skipped, unless AGNT5_REQUIRE_RUNTIME=1, as in CI.
 
 const (
 	restartEffectsFileEnv = "AGNT5_TEST_RESTART_EFFECTS"
@@ -30,7 +30,7 @@ const (
 func TestRestartWorkerProcess(t *testing.T) {
 	effects := os.Getenv(restartEffectsFileEnv)
 	if effects == "" {
-		t.Skip("run by TestAPauseSurvivesAWorkerRestart")
+		t.Skip("run by the tests below")
 	}
 	record := func(effect string) func(*Context) (string, error) {
 		return func(*Context) (string, error) {
@@ -43,17 +43,70 @@ func TestRestartWorkerProcess(t *testing.T) {
 			return effect, err
 		}
 	}
-	worker := NewWorker("sdk-restart-tests")
-	if err := RegisterWorkflow(worker, "pause_between_steps", func(ctx *Context, _ map[string]any) (string, error) {
-		if _, err := Step(ctx, "before", record("before")); err != nil {
+	// The body of a step that pauses between two steps of its own.
+	pausing := func(ctx *Context, name string) (string, error) {
+		if _, err := Step(ctx, "before", record(name+"-before")); err != nil {
 			return "", err
 		}
-		if err := ctx.Sleep(restartPause); err != nil {
+		if err := ctx.Sleep(3 * time.Second); err != nil {
 			return "", err
 		}
-		return Step(ctx, "after", record("after"))
-	}); err != nil {
+		return Step(ctx, "after", record(name+"-after"))
+	}
+	declared, err := NewStep("outer", pausing)
+	if err != nil {
 		t.Fatal(err)
+	}
+	inline := func(ctx *Context, name string) error {
+		_, err := Step(ctx, "outer", func(ctx *Context) (string, error) { return pausing(ctx, name) })
+		return err
+	}
+	// The workflow's own pauses come after a step that had one. A run that
+	// numbers them with the step's skips the second, and has no timer for it.
+	thenPauseTwice := func(step func(*Context, string) error) func(*Context, map[string]any) (string, error) {
+		return func(ctx *Context, _ map[string]any) (string, error) {
+			if err := step(ctx, "outer"); err != nil {
+				return "", err
+			}
+			for _, name := range []string{"between", "after"} {
+				if err := ctx.Sleep(time.Second); err != nil {
+					return "", err
+				}
+				if _, err := Step(ctx, name, record(name)); err != nil {
+					return "", err
+				}
+			}
+			return "after", nil
+		}
+	}
+	worker := NewWorker("sdk-restart-tests")
+	for name, workflow := range map[string]func(*Context, map[string]any) (string, error){
+		"pause_between_steps": func(ctx *Context, _ map[string]any) (string, error) {
+			if _, err := Step(ctx, "before", record("before")); err != nil {
+				return "", err
+			}
+			if err := ctx.Sleep(restartPause); err != nil {
+				return "", err
+			}
+			return Step(ctx, "after", record("after"))
+		},
+		"pause_in_step": thenPauseTwice(inline),
+		"pause_in_declared_step": thenPauseTwice(func(ctx *Context, name string) error {
+			_, err := declared.Execute(ctx, name, name)
+			return err
+		}),
+		"pause_in_repeated_steps": func(ctx *Context, _ map[string]any) (string, error) {
+			for _, name := range []string{"first", "second"} {
+				if err := inline(ctx, name); err != nil {
+					return "", err
+				}
+			}
+			return Step(ctx, "after", record("after"))
+		},
+	} {
+		if err := RegisterWorkflow(worker, name, workflow); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := worker.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -61,9 +114,55 @@ func TestRestartWorkerProcess(t *testing.T) {
 }
 
 func TestAPauseSurvivesAWorkerRestart(t *testing.T) {
+	t.Parallel()
+	started := time.Now()
+	runOnRealRuntime(t, realRuntimeRun{workflow: "pause_between_steps", killWorker: true, ran: []string{"before", "after"}, pauses: 1})
+	if elapsed := time.Since(started); elapsed < restartPause {
+		t.Fatalf("the run took %s, less than its pause", elapsed)
+	}
+}
+
+func TestPausesInsideStepsOnARealRuntime(t *testing.T) {
+	t.Parallel()
+	once := []string{"outer-before", "outer-after", "between", "after"}
+	repeated := []string{"first-before", "first-after", "second-before", "second-after", "after"}
+	for name, run := range map[string]realRuntimeRun{
+		"Step":                                {workflow: "pause_in_step", ran: once, pauses: 3},
+		"Step, with a hash":                   {workflow: "pause_in_step", hash: true, ran: once, pauses: 3},
+		"Step, worker killed in the pause":    {workflow: "pause_in_step", killWorker: true, ran: once, pauses: 3},
+		"NewStep":                             {workflow: "pause_in_declared_step", ran: once, pauses: 3},
+		"NewStep, with a hash":                {workflow: "pause_in_declared_step", hash: true, ran: once, pauses: 3},
+		"NewStep, worker killed in the pause": {workflow: "pause_in_declared_step", killWorker: true, ran: once, pauses: 3},
+		"repeated Step":                       {workflow: "pause_in_repeated_steps", ran: repeated, pauses: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runOnRealRuntime(t, run)
+		})
+	}
+}
+
+// realRuntimeRun is one run of a workflow of TestRestartWorkerProcess, and what
+// it must have done by its end.
+type realRuntimeRun struct {
+	workflow string
+	// hash gives the worker the artifact fingerprint a deployed one has.
+	hash bool
+	// killWorker kills the worker in the run's first pause and starts another.
+	killWorker bool
+	ran        []string
+	pauses     int
+}
+
+func runOnRealRuntime(t *testing.T, want realRuntimeRun) {
+	t.Helper()
 	binary := os.Getenv("AGNT5_RUNTIME_BIN")
 	if binary == "" {
-		t.Skip("set AGNT5_RUNTIME_BIN to an agnt5-runtime binary to run this test")
+		const message = "set AGNT5_RUNTIME_BIN to an agnt5-runtime binary to run this test"
+		if os.Getenv("AGNT5_REQUIRE_RUNTIME") == "1" {
+			t.Fatal(message)
+		}
+		t.Skip(message)
 	}
 	dir := t.TempDir()
 	effects := filepath.Join(dir, "effects")
@@ -85,18 +184,22 @@ func TestAPauseSurvivesAWorkerRestart(t *testing.T) {
 		response.Body.Close()
 		return response.StatusCode == http.StatusOK
 	})
+	workerEnv := map[string]string{
+		restartEffectsFileEnv:  effects,
+		envWorkerMode:          string(WorkerModePull),
+		envCoordinatorEndpoint: "http://" + grpcAddress,
+		envEngineURL:           "http://" + grpcAddress,
+		envProjectID:           "sdk-tests",
+		envDeploymentID:        "local",
+	}
+	if want.hash {
+		workerEnv[envActivationArtifactSHA256] = strings.Repeat("ab", 32)
+	}
 	startWorker := func(name string) *exec.Cmd {
 		return startProcess(t, filepath.Join(dir, name+".log"),
-			exec.Command(os.Args[0], "-test.run=^TestRestartWorkerProcess$"), map[string]string{
-				restartEffectsFileEnv:  effects,
-				envWorkerMode:          string(WorkerModePull),
-				envCoordinatorEndpoint: "http://" + grpcAddress,
-				envEngineURL:           "http://" + grpcAddress,
-				envProjectID:           "sdk-tests",
-				envDeploymentID:        "local",
-			})
+			exec.Command(os.Args[0], "-test.run=^TestRestartWorkerProcess$"), workerEnv)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	client, err := NewClient("http://" + httpAddress)
 	if err != nil {
@@ -117,8 +220,7 @@ func TestAPauseSurvivesAWorkerRestart(t *testing.T) {
 	}
 
 	first := startWorker("first-worker")
-	started := time.Now()
-	run, err := client.Submit(ctx, "pause_between_steps", nil, WithSubmitComponentType(ComponentTypeWorkflow))
+	run, err := client.Submit(ctx, want.workflow, nil, WithSubmitComponentType(ComponentTypeWorkflow))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,14 +228,17 @@ func TestAPauseSurvivesAWorkerRestart(t *testing.T) {
 	waitUntil(t, "the runtime to hold the pause", 30*time.Second, func() bool {
 		return eventCount(run.RunID, "timer.scheduled") > 0
 	})
-	if err := first.Process.Kill(); err != nil {
-		t.Fatal(err)
+	if want.killWorker {
+		if err := first.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		startWorker("second-worker")
 	}
-	startWorker("second-worker")
 
 	// WaitForResult would return while the run is paused.
 	var result *RunResponse
-	waitUntil(t, "the run to end", 2*time.Minute, func() bool {
+	// Runtime 0.1.0 can take a minute to go on after each pause.
+	waitUntil(t, "the run to end", 5*time.Minute, func() bool {
 		result, err = client.GetResult(ctx, run.RunID)
 		return err == nil && (result.Status == RunStatusCompleted || result.Status == RunStatusFailed)
 	})
@@ -144,14 +249,11 @@ func TestAPauseSurvivesAWorkerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ran := strings.Fields(string(content)); !slices.Equal(ran, []string{"before", "after"}) {
-		t.Fatalf("steps ran as %v, want each once", ran)
+	if ran := strings.Fields(string(content)); !slices.Equal(ran, want.ran) {
+		t.Fatalf("steps ran as %v, want %v", ran, want.ran)
 	}
-	if timers := eventCount(run.RunID, "timer.scheduled"); timers != 1 {
-		t.Fatalf("the pause was scheduled %d times, want once", timers)
-	}
-	if elapsed := time.Since(started); elapsed < restartPause {
-		t.Fatalf("the run took %s, less than its pause", elapsed)
+	if timers := eventCount(run.RunID, "timer.scheduled"); timers != want.pauses {
+		t.Fatalf("the run scheduled %d pauses, want %d", timers, want.pauses)
 	}
 }
 
