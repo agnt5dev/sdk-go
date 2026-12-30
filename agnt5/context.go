@@ -82,9 +82,14 @@ type contextShared struct {
 	// retry policy a function was registered with. Nil outside a worker.
 	registry *Registry
 
-	hitlMu        sync.Mutex
-	pauseIndex    int
-	userResponses map[int]*string
+	hitlMu sync.Mutex
+	// userResponses holds the answers by their question's number in the run,
+	// and questionIDs which question that is. An answer an earlier version
+	// saved has no ID until it is known whose it is.
+	userResponses    map[int]*string
+	questionIDs      map[int]string
+	questionsReached int
+	stepMayHaveAsked bool
 }
 
 func newContext(parent context.Context, inv Invocation, checkpointWriter stepCheckpointWriter, projectID string, stores ...StateStore) *Context {
@@ -103,6 +108,7 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 			completedSteps:  make(map[string][]byte),
 			runtimeRecorded: make(map[string]bool),
 			userResponses:   make(map[int]*string),
+			questionIDs:     make(map[int]string),
 			activity:        newActivationActivity(),
 			clock:           newRunClock(inv),
 		},

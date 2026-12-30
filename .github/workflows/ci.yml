@@ -50,4 +50,4 @@ jobs:
         # can't pass without running anything.
         env:
           AGNT5_REQUIRE_RUNTIME: "1"
-        run: go test ./agnt5 -count=1 -v -run '^(TestAPauseSurvivesAWorkerRestart|TestPausesInsideStepsOnARealRuntime)$'
+        run: go test ./agnt5 -count=1 -v -run '^(TestAPauseSurvivesAWorkerRestart|TestPausesInsideStepsOnARealRuntime|TestAQuestionInsideAStepHasItsOwnNumberOnARealRuntime)$'

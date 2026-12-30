@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -122,6 +123,9 @@ type pausingRun struct {
 	metadata map[string]string
 	attempt  int
 	log      []string
+	// unhashed is a worker whose artifact hash isn't configured, so the run
+	// may have begun on a version that then used no durable steps.
+	unhashed bool
 }
 
 func newPausingRun() *pausingRun {
@@ -139,10 +143,12 @@ func (r *pausingRun) dispatch(t *testing.T, workflow func(*Context) error) (paus
 	metadata := newActivationTestContext(nil).invocation.Metadata
 	maps.Copy(metadata, r.metadata)
 	metadata[durableSuspensionV1Capability], metadata[resumeStateByReferenceV1Capability] = "true", "true"
-	ctx := newContext(context.Background(), Invocation{
+	invocation := Invocation{
 		ID: "invocation-1", RunID: "run-1", ComponentName: "workflow", ComponentType: ComponentTypeWorkflow,
 		LeaseID: "lease-1", Attempt: r.attempt, Metadata: mergeDurableContinuation(metadata),
-	}, r.runtime, "project-1")
+	}
+	invocation.mayHaveCheckpoints = r.unhashed && invocation.continued()
+	ctx := newContext(context.Background(), invocation, r.runtime, "project-1")
 	err = workflow(ctx)
 	r.runtime.releaseOpen()
 	var suspended *durableSleepSuspensionError
@@ -275,6 +281,39 @@ func TestPausesInsideAStepDoNotShiftTheWorkflows(t *testing.T) {
 				t.Fatal(err)
 			}
 			run.want(t, "wait 1s", "wait 2s", "outer", "wait 3s", "a", "wait 4s", "b")
+		})
+	}
+}
+
+// A key given to WithSleepKey can come from a caller, who may know the key of a
+// step's unnamed pause.
+func TestASleepKeyCantNameAStepsUnnamedPause(t *testing.T) {
+	for how, outer := range pausingSteps {
+		t.Run(how, func(t *testing.T) {
+			run, unnamed := newPausingRun(), ""
+			err := run.finish(t, func(ctx *Context) error {
+				err := outer(run, ctx, "outer", time.Second)
+				if unnamed == "" {
+					var suspended *durableSleepSuspensionError
+					if errors.As(err, &suspended) {
+						unnamed = suspended.suspension.GetTimerKey()
+					}
+				}
+				if err != nil {
+					return err
+				}
+				_, afterPrefix, _ := strings.Cut(unnamed, ":")
+				for i, key := range []string{unnamed, afterPrefix} {
+					if err := ctx.Sleep(time.Duration(i+2)*time.Second, WithSleepKey(key)); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run.want(t, "wait 1s", "outer", "wait 2s", "wait 3s")
 		})
 	}
 }

@@ -489,6 +489,9 @@ func parentActivationID(ctx *Context) string {
 	return ctx.Metadata("parent_activation_id")
 }
 
+// activationIDPrefix starts every activation ID.
+const activationIDPrefix = "actv1_"
+
 func activationID(projectID, runID, parentID string, kind pb.ActivationKind, stableKey string) string {
 	h := sha256.New()
 	h.Write([]byte("agnt5.activation.identity.v1\x00"))
@@ -505,7 +508,7 @@ func activationID(projectID, runID, parentID string, kind pb.ActivationKind, sta
 	binary.BigEndian.PutUint64(stableKeyLength[:], uint64(len([]byte(stableKey))))
 	h.Write(stableKeyLength[:])
 	h.Write([]byte(stableKey))
-	return "actv1_" + base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+	return activationIDPrefix + base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
 func decodeSHA256(value string) ([]byte, error) {
