@@ -92,6 +92,11 @@ type activationPlan struct {
 	// numbered says the key ends in a count of the calls before it, not in a
 	// key of the caller's.
 	numbered bool
+	// earlierKey is the key a version without durable steps gave the step, if
+	// this attempt skipped none before it, and earlierNumber the count in it.
+	// It is empty for what such a version didn't have.
+	earlierKey    string
+	earlierNumber int
 }
 
 // activationInputDataLimit caps the display-oriented input_data carried on
@@ -407,7 +412,8 @@ func (w *Worker) withActivationMetadata(inv Invocation, component Component) Inv
 		if inv.Metadata[activationArtifactSHA256Metadata] == "" {
 			inv.Metadata[activationArtifactSHA256Metadata] = artifact
 		}
-		inv.mayHaveCheckpoints = derived && inv.continued()
+		inv.mayHaveCheckpoints = derived && inv.continued() && !inv.beganWithDurableSteps()
+		inv.noCheckpoints = derived && !inv.mayHaveCheckpoints
 		inv.Metadata[activationDefinitionVersionMetadata] = w.serviceVersion
 		if componentConfig, err := canonicalActivationValue(component.Config); err == nil {
 			inv.Metadata[activationDefinitionConfigMetadata] = string(componentConfig)

@@ -1,15 +1,14 @@
 package serverless
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/agnt5dev/sdk-go/internal/goroutine"
 	"github.com/agnt5dev/sdk-go/internal/steperror"
 )
 
@@ -115,7 +114,7 @@ func cutLast(text, sep string) (before, after string, found bool) {
 func (s *savedSteps) next(name string) stepCall {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	call := stepCall{name: name, inside: s.running[goroutineID()]}
+	call := stepCall{name: name, inside: s.running[goroutine.ID()]}
 	first := call
 	call.number = s.calls[first]
 	s.calls[first]++
@@ -126,7 +125,7 @@ func (s *savedSteps) next(name string) stepCall {
 // A call from a goroutine the function starts isn't: it can't be told from a
 // step the workflow runs at the same time.
 func (s *savedSteps) run(call stepCall, fn func()) {
-	id := goroutineID()
+	id := goroutine.ID()
 	s.mu.Lock()
 	outer, nested := s.running[id]
 	s.running[id] = call.label()
@@ -141,19 +140,6 @@ func (s *savedSteps) run(call stepCall, fn func()) {
 		}
 	}()
 	fn()
-}
-
-// goroutineID tells a call made by a step's function from one the workflow makes
-// at the same time. Both use the workflow's *Context, because the function gets
-// a plain context.Context, so nothing passed to the call says which it is.
-func goroutineID() string {
-	var buf [64]byte
-	// "goroutine 18 [running]: ..."
-	fields := bytes.Fields(buf[:runtime.Stack(buf[:], false)])
-	if len(fields) < 2 {
-		return ""
-	}
-	return string(fields[1])
 }
 
 // escapeName keeps a name from holding the characters that join the parts of a
