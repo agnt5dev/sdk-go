@@ -307,14 +307,31 @@ func (c *Context) loadReplayMetadata(metadata map[string]string) {
 	if len(metadata) == 0 {
 		return
 	}
-	// A sleep's continuation holds the answers given before it, which the
-	// timer's dispatch doesn't otherwise carry. Answers in the metadata are as
-	// new or newer, so they load after it.
-	if continuation, ok := decodeDurableContinuation(metadata); ok && len(continuation.StepEvents) > 0 {
-		c.loadStepEvents(string(continuation.StepEvents))
+	// The runtime keeps what each pause saved until another of its kind replaces
+	// it. So a timer's dispatch still has what the last question saved, beside the
+	// sleep's continuation, and an answer's can still have the continuation of an
+	// earlier sleep. An answer comes with user_response. The newer of the two
+	// loads last.
+	//
+	// Some runtimes also send the old answer after a timer. So loading must not
+	// depend on the order: it takes everything that either has, and the larger
+	// count. The newer one has all that the older one had, and counts only grow.
+	fromQuestion := func() {
+		c.loadStepEvents(metadata["step_events"])
+		c.loadCompletedSteps(metadata["completed_steps"])
 	}
-	c.loadStepEvents(metadata["step_events"])
-	c.loadCompletedSteps(metadata["completed_steps"])
+	fromSleep := func() {
+		continuation, _ := decodeDurableContinuation(metadata)
+		c.loadStepEvents(string(continuation.StepEvents))
+		c.loadCompletedSteps(string(continuation.CompletedSteps))
+	}
+	if _, answered := metadata["user_response"]; answered {
+		fromSleep()
+		fromQuestion()
+	} else {
+		fromQuestion()
+		fromSleep()
+	}
 	if raw, ok := metadata["user_response"]; ok {
 		pauseIndex := 0
 		if parsed, err := strconv.Atoi(metadata["pause_index"]); err == nil && parsed >= 0 {
@@ -357,12 +374,13 @@ func (c *Context) loadStepEvents(raw string) {
 			if parent, namespace, ok := strings.Cut(call, " "); isCall && ok && value != nil {
 				if count, err := strconv.Atoi(*value); err == nil && count > 0 {
 					counter := activationCounter{parentID: parent, namespace: namespace}
+					count = max(count, c.shared.callsBefore[counter])
 					c.shared.stepCounts[counter], c.shared.callsBefore[counter] = count, count
 				}
 			}
 			if first, isStep := strings.CutPrefix(key, againKeyPrefix); isStep && value != nil {
 				if times, err := strconv.Atoi(*value); err == nil && times > 0 {
-					c.shared.again[first] = innerAgain{times: times}
+					c.shared.again[first] = innerAgain{times: max(times, c.shared.again[first].times)}
 				}
 			}
 			c.shared.triesCounted = c.shared.triesCounted || key == triesCountedKey

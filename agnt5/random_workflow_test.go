@@ -268,7 +268,7 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 		plan := &randomWorkflow{random: rand.New(rand.NewSource(seed))}
 		nodes := plan.steps(3, false)
 		run := &randomRun{pausingRun: newPausingRun(), random: rand.New(rand.NewSource(-seed)), did: map[string]int{}, failed: map[string]int{}, lastAsked: map[string]string{}, asked: map[string]bool{}, asksInBody: seed%4 < 2}
-		run.writes = seed%2 == 0
+		run.writes, run.keepsAnswer = seed%2 == 0, seed%3 == 0
 		var err error
 		for paused := true; paused; {
 			if len(run.log) > 2000 {
