@@ -75,6 +75,14 @@ func IsWaitingForUserInput(err error) bool {
 // amount, in the inner step's key (StepWithKey). Do the same for a step that asks
 // and is called from a goroutine: without a key, it asks again in each try, and
 // a resumed run can read the first answer.
+//
+// Two more things to know in a step with retries. When it calls a model or runs an
+// agent itself, not in a step inside it, that runs again in each try. A later try
+// can't ask a new question after it, and gets an error that matches
+// ErrNondeterministicReplay: put the model call in a step of its own. And when a
+// worker is lost right after a try failed, before the run paused again, the next
+// question asked in the same place can get the answer that the failed try used,
+// also if it asks something else.
 func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	if c.cannotPause != nil {
 		return "", c.cannotPause
@@ -100,6 +108,12 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 		}
 		c.emitHITLResume(pauseIndex, response)
 		return response, nil
+	}
+	c.shared.stepMu.Lock()
+	renumbered := c.body.renumbered
+	c.shared.stepMu.Unlock()
+	if renumbered {
+		return "", newActivationError(ActivationErrorNondeterministicReplay, renumberedCallMessage, "", 0, nil)
 	}
 	// Pausing releases the run lease and a person may take days to answer, so
 	// let other steps finish first: under a released lease they never can. This
@@ -339,6 +353,10 @@ func (c *Context) loadStepEvents(raw string) {
 			if idx, err := strconv.Atoi(number); isAsked && err == nil && idx >= 0 && value != nil {
 				c.shared.questionsAsked[idx] = *value
 			}
+			number, isUsed := strings.CutPrefix(key, usedKeyPrefix)
+			if idx, err := strconv.Atoi(number); isUsed && err == nil && idx >= 0 {
+				c.shared.answersUsed[idx] = true
+			}
 			if first, isStep := strings.CutPrefix(key, againKeyPrefix); isStep && value != nil {
 				if times, err := strconv.Atoi(*value); err == nil && times > 0 {
 					c.shared.again[first] = innerAgain{times: times}
@@ -451,6 +469,10 @@ func (c *Context) userResponsesJSON() string {
 		counts = counts || strings.Contains(id, ":")
 		if asked := c.shared.questionsAsked[idx]; asked != "" {
 			out[askedKeyPrefix+strconv.Itoa(idx)] = &asked
+		}
+		if c.shared.answersUsed[idx] {
+			used := "true"
+			out[usedKeyPrefix+strconv.Itoa(idx)] = &used
 		}
 	}
 	c.shared.stepMu.Lock()

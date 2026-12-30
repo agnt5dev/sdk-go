@@ -18,6 +18,9 @@ type randomNode struct {
 	// fails is how often it fails before it succeeds.
 	fails  int
 	inside []*randomNode
+	// pauses says how the run pauses between a failed try and the next question:
+	// not at all, for a time, or for a question in an inner step.
+	pauses int
 }
 
 type randomWorkflow struct {
@@ -37,19 +40,23 @@ func (w *randomWorkflow) steps(depth int, retried bool) []*randomNode {
 			kinds = append(kinds, "step", "step", "retried", "retried")
 		}
 		if retried {
-			kinds = append(kinds, "fail")
+			kinds = append(kinds, "fail", "charge")
 		}
 		switch node.kind = kinds[w.random.Intn(len(kinds))]; node.kind {
 		case "work":
 			if retried {
 				node.fails = w.random.Intn(3)
 			}
-		case "fail", "fallback":
+		case "fail", "fallback", "charge":
 			node.fails = 1 + w.random.Intn(2)
 		case "step":
 			node.inside = w.steps(depth-1, retried)
 		case "retried":
 			node.inside = w.steps(depth-1, true)
+		}
+		if node.kind == "charge" {
+			// What the next try does before it asks.
+			node.pauses = w.random.Intn(3)
 		}
 		nodes = append(nodes, node)
 	}
@@ -65,10 +72,13 @@ type randomRun struct {
 	// wrong is a result that wasn't the step's own. The next try would hide it.
 	wrong  error
 	failed map[string]int
+	// unsaved says that a try failed that used an answer, and that the run hasn't
+	// paused since. A worker lost now takes that with it, a known limit.
+	unsaved bool
 }
 
 func (r *randomRun) mayCrash() {
-	if r.crashes < 4 && r.random.Intn(12) == 0 {
+	if !r.unsaved && r.crashes < 4 && r.random.Intn(12) == 0 {
 		r.crashes++
 		r.log = append(r.log, "worker lost")
 		panic(workerCrash{})
@@ -137,6 +147,32 @@ func (r *randomRun) step(ctx *Context, node *randomNode) error {
 	case "sleep":
 		number, _ := strconv.Atoi(node.id)
 		return ctx.Sleep(time.Second + time.Duration(number)*time.Millisecond)
+	case "charge":
+		// It asks something else each time it failed itself.
+		failed := min(r.failed[node.id], node.fails)
+		for try := range failed {
+			pause := &randomNode{id: fmt.Sprintf("%s before try %d", node.id, try)}
+			var err error
+			switch node.pauses {
+			case 1:
+				number, _ := strconv.Atoi(node.id)
+				err = ctx.Sleep(time.Duration(try+1)*time.Hour + time.Duration(number)*time.Millisecond)
+			case 2:
+				pause.kind = "ask"
+				err = own(Step(ctx, node.name, func(ctx *Context) (string, error) { return node.id, r.step(ctx, pause) }))
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if err := r.step(ctx, &randomNode{kind: "ask", id: fmt.Sprintf("%s in try %d", node.id, failed)}); err != nil {
+			return err
+		}
+		if err := r.fail(node); err != nil {
+			r.unsaved = true
+			return err
+		}
+		return nil
 	default:
 		answer, err := ctx.AskUser(UserInputRequest{Prompt: node.id})
 		if err == nil && answer != "to "+node.id {
@@ -172,6 +208,8 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 				ctx.shared.registry = worker.registry
 				return run.steps(ctx, nodes)
 			})
+			// A lost worker ends a dispatch too, but not while something is unsaved.
+			run.unsaved = false
 			if waiting := (*WaitingForUserInputError)(nil); errors.As(err, &waiting) {
 				run.log = append(run.log, "asked "+waiting.Request.Prompt)
 				run.metadata = maps.Clone(waiting.pause)

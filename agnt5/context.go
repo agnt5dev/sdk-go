@@ -104,6 +104,7 @@ type contextShared struct {
 	questionIDs      map[int]string
 	latestAnswerRead bool
 	questionsAsked   map[int]string
+	answersUsed      map[int]bool
 	questionsReached int
 	stepMayHaveAsked bool
 }
@@ -130,6 +131,7 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 			userResponses:   make(map[int]*string),
 			questionIDs:     make(map[int]string),
 			questionsAsked:  make(map[int]string),
+			answersUsed:     make(map[int]bool),
 			activity:        newActivationActivity(),
 			clock:           newRunClock(inv),
 		},
@@ -450,7 +452,15 @@ func (c *Context) prependEvents(events []Event) {
 // inside it, so a count shared with other parents would shift their keys.
 func (c *Context) nextActivationKey(kind, name string) string {
 	namespace := kind + ":" + name
-	return namespace + ":" + intString(c.nextCount(parentActivationID(c), namespace))
+	number := c.nextCount(parentActivationID(c), namespace)
+	if c.body.retried {
+		c.shared.stepMu.Lock()
+		defer c.shared.stepMu.Unlock()
+		// A resumed run counts from the start of the step.
+		c.body.renumbered = c.body.renumbered || number != c.body.reached[namespace]
+		c.body.reached[namespace]++
+	}
+	return namespace + ":" + intString(number)
 }
 
 func (c *Context) nextCount(parentID, namespace string) int {

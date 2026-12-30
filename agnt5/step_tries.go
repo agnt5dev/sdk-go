@@ -52,6 +52,11 @@ type stepBody struct {
 	// something else than the ones before it.
 	questions int
 	path      string
+	// answers has the numbers of those that had an answer.
+	answers []int
+	// renumbered says that a model call or a child agent in this try, or in one
+	// around it, has another number than it will have when the run is resumed.
+	renumbered bool
 }
 
 // stepTries is what the tries of one step have in common.
@@ -98,7 +103,7 @@ func (s *contextShared) inside(outer *stepBody, scope string, attempt uint32) *s
 	}
 	return &stepBody{
 		scope: scope, attempt: attempt, retried: outer.retried, again: outer.again || tries.failed,
-		tries: tries, reached: map[string]int{}, goroutine: goroutine.ID(),
+		tries: tries, reached: map[string]int{}, goroutine: goroutine.ID(), renumbered: outer.renumbered,
 	}
 }
 
@@ -181,13 +186,19 @@ func (c *Context) finishedStep() {
 	}
 }
 
-// bodyEnded lets the next try run the steps again that made this one fail.
+// bodyEnded lets the next try run the steps again that made this one fail, and
+// marks the answers it used.
 func (c *Context) bodyEnded(err error) {
 	var suspension *durableSleepSuspensionError
 	if err == nil || errors.As(err, &suspension) || IsWaitingForUserInput(err) {
 		return
 	}
 	shared := c.shared
+	shared.hitlMu.Lock()
+	for _, number := range c.body.answers {
+		shared.answersUsed[number] = true
+	}
+	shared.hitlMu.Unlock()
 	shared.stepMu.Lock()
 	defer shared.stepMu.Unlock()
 	c.body.tries.failed = true
