@@ -392,8 +392,9 @@ func TestATryKeepsAFailureTheStepWentOnFrom(t *testing.T) {
 }
 
 // Nothing says which of two calls made at the same time comes first, so a later
-// try can't tell whose result is whose.
-func TestStepsOfOneNameAtTheSameTimeAreRunAgain(t *testing.T) {
+// try can't tell whose result is whose. A key does, and a step that has one can
+// have tries of its own.
+func TestStepsCalledFromGoroutinesAreRunAgain(t *testing.T) {
 	eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
 		run := start()
 		try := 0
@@ -412,10 +413,23 @@ func TestStepsOfOneNameAtTheSameTimeAreRunAgain(t *testing.T) {
 						if err != nil || got != branch {
 							t.Errorf("branch %s got %q, %v", branch, got, err)
 						}
-						if _, err := Step(ctx, "save "+branch, func(*Context) (string, error) {
-							run.log = append(run.log, "save "+branch)
+						if err := run.did(ctx, "save "+branch, nil); err != nil {
+							t.Error(err)
+						}
+						failed := false
+						keyed, err := NewStep("send", func(*Context, string) (string, error) {
+							if !failed {
+								failed = true
+								return "", errTry
+							}
+							run.log = append(run.log, "send "+branch)
 							return "", nil
-						}); err != nil {
+						}, StepConfig{MaxAttempts: 2})
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						if _, err := keyed.Execute(ctx, "", branch); err != nil {
 							t.Error(err)
 						}
 					})
@@ -431,8 +445,157 @@ func TestStepsOfOneNameAtTheSameTimeAreRunAgain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		run.want(t, "save a", "save b")
+		run.want(t, "save a", "send a", "save b", "send b", "save b", "save a")
 	})
+}
+
+// A branch that fails before its step leaves no call behind. In the next try it
+// can come first, and must not get what another branch did.
+func TestABranchDoesntGetAnothersStepInALaterTry(t *testing.T) {
+	eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+		run := start()
+		var mu sync.Mutex
+		uploaded, got, try := map[string]int{}, map[string]string{}, 0
+		_, err := run.dispatch(t, func(ctx *Context) error {
+			_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+				try++
+				var group sync.WaitGroup
+				var failed error
+				first := make(chan struct{})
+				for _, file := range []string{"a", "b"} {
+					group.Go(func() {
+						if file == "b" {
+							defer close(first)
+							if try == 1 {
+								failed = errTry
+								return
+							}
+						} else {
+							<-first
+						}
+						url, err := Step(ctx, "upload", func(*Context) (string, error) {
+							mu.Lock()
+							defer mu.Unlock()
+							uploaded[file]++
+							return "url of " + file, nil
+						})
+						mu.Lock()
+						defer mu.Unlock()
+						if got[file] = url; err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				group.Wait()
+				return "", failed
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uploaded["a"] == 0 || uploaded["b"] == 0 || got["a"] != "url of a" || got["b"] != "url of b" {
+			t.Fatalf("uploads %v, results %v", uploaded, got)
+		}
+	})
+}
+
+// The same for a branch beside the step's own function, and for one that runs an
+// agent whose tool has the step inside it.
+func TestAGoroutineDoesntGetAStepOfTheFunctionItself(t *testing.T) {
+	for _, inAgent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("agent=%t", inAgent), func(t *testing.T) {
+			eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+				run := start()
+				try := 0
+				did := map[string]int{}
+				_, err := run.dispatch(t, func(ctx *Context) error {
+					_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+						save := func(ctx *Context, who string) (string, error) {
+							return Step(ctx, "save", func(*Context) (string, error) { did[who]++; return who, nil })
+						}
+						if try++; try == 1 {
+							for _, who := range []string{"first", "second"} {
+								if got, err := save(ctx, who); err != nil || got != who {
+									t.Errorf("%s got %q, %v", who, got, err)
+								}
+							}
+							return "", errTry
+						}
+						if got, err := save(ctx, "first"); err != nil || got != "first" {
+							t.Errorf("first got %q, %v", got, err)
+						}
+						done := make(chan error)
+						go func() {
+							if !inAgent {
+								got, err := save(ctx, "beside")
+								if err == nil && got != "beside" {
+									err = fmt.Errorf("it got the result of %s", got)
+								}
+								done <- err
+								return
+							}
+							tool, err := NewTool("save", func(ctx context.Context, _ map[string]any) (any, error) {
+								return save(ctx.(*Context), "beside")
+							}, WithoutDurableToolActivation())
+							if err != nil {
+								done <- err
+								return
+							}
+							result, err := pausingAgent(t, tool, nil).Run(ctx, AgentInput{Message: "go"})
+							if err == nil && result.Response != "got beside" {
+								err = fmt.Errorf("the agent %s", result.Response)
+							}
+							done <- err
+						}()
+						return "", <-done
+					})
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if did["first"] != 1 || did["beside"] != 1 {
+					t.Fatalf("saved %v", did)
+				}
+			})
+		})
+	}
+}
+
+// An earlier version recorded the failure of a step that the function went on
+// from. Running that step again could succeed, so that the fallback's result
+// would go to a later step of its name.
+func TestATryKeepsAFailureFromAnEarlierVersion(t *testing.T) {
+	run := &triedRun{pausingRun: newPausingRun()}
+	const kind = pb.ActivationKind_ACTIVATION_KIND_STEP
+	outer := run.runtime.before("", "step:outer:0", kind, pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY, "")
+	card := run.runtime.before(outer, "step:card:0", kind, pb.ActivationStatus_ACTIVATION_STATUS_FAILED, "")
+	run.runtime.failures[card] = &pb.FailActivationRequest{ErrorCode: stepFailedCode, ErrorData: inlineActivationPayload([]byte(`{"message":"card down"}`))}
+	run.runtime.before(outer, "step:bank:0", kind, pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED, `"for the card"`)
+	tries := 0
+	err := run.finish(t, func(ctx *Context) error {
+		_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+			if err := run.did(ctx, "card", nil); err != nil {
+				if err := run.did(ctx, "bank", nil); err != nil {
+					return "", err
+				}
+			}
+			if tries++; tries == 1 {
+				return "", errTry
+			}
+			got, err := Step(ctx, "bank", func(*Context) (string, error) { run.log = append(run.log, "bank"); return "for the fee", nil })
+			if err == nil && got != "for the fee" {
+				err = fmt.Errorf("the fee got the result %q", got)
+			}
+			return "", err
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.want(t, "bank")
 }
 
 // A try that ran out of time can leave a step running. The next try can't wait

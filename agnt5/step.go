@@ -29,10 +29,15 @@ import (
 // When name is a function registered with WithRetry, Step retries the closure
 // with that policy. A retried attempt runs the whole closure again. Steps inside
 // it that finished return their results, also after a worker is lost, and the one
-// that failed runs again. They are known by name and order, so give steps of one
-// name that are called at the same time a key each (StepWithKey): without one,
-// they can run again. Values the closure captures are shared by every attempt, so
-// do not change them before returning an error.
+// that failed runs again. If the closure went on from that failure to another
+// step, it gets the failure again. Values the closure captures are shared by
+// every attempt, so do not change them before returning an error.
+//
+// All of this is for steps that the closure calls itself. They are known by name
+// and order, and calls from goroutines have no order. So steps that the closure
+// calls from goroutines run again in every attempt, whether they finished or
+// failed. To keep the result of one, give it a key (StepWithKey). To try it again
+// too, make it with NewStep and MaxAttempts.
 //
 // When a run is replayed, a step that failed returns its error again, inside an
 // *ActivationError. errors.Is then knows a sentinel by its type and text, because

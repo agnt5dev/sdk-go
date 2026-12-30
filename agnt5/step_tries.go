@@ -43,8 +43,9 @@ type stepBody struct {
 	retried bool
 	tries   *stepTries
 	reached map[string]int
-	callers map[string]string
-	inside  []*innerStep
+	// goroutine is the one that the function runs in.
+	goroutine string
+	inside    []*innerStep
 }
 
 // stepTries is what the tries of one step have in common.
@@ -52,8 +53,8 @@ type stepTries struct {
 	// attempt is the one that the first of them on this worker is.
 	attempt uint32
 	calls   map[string][]callNumber
-	// mixed has the names that were called at the same time, so that nothing
-	// says which call is which.
+	// mixed has the names that another goroutine called too. Calls can then come
+	// in any order, or be missing in a try, and nothing says which is which.
 	mixed map[string]bool
 }
 
@@ -90,7 +91,7 @@ func (s *contextShared) inside(outer *stepBody, scope string, attempt uint32) *s
 	}
 	return &stepBody{
 		scope: scope, attempt: attempt, retried: outer.retried,
-		tries: tries, reached: map[string]int{}, callers: map[string]string{},
+		tries: tries, reached: map[string]int{}, goroutine: goroutine.ID(),
 	}
 }
 
@@ -120,7 +121,9 @@ func (c *Context) stepParentID() string {
 }
 
 // nextNumber numbers a call. In a later try of a step, the first call of a name
-// gets the number that it had in the first try, and so on.
+// gets the number that it had in the first try, and so on. A call from another
+// goroutine than the function's always gets a new one: with the number of an
+// earlier try it could get the result of another branch, and never run.
 func (c *Context) nextNumber(namespace string) callNumber {
 	parentID, body, shared := c.stepParentID(), c.body, c.shared
 	caller := ""
@@ -140,12 +143,12 @@ func (c *Context) nextNumber(namespace string) callNumber {
 		return newNumber()
 	}
 	calls := body.tries.calls[namespace]
+	body.tries.mixed[namespace] = body.tries.mixed[namespace] || caller != body.goroutine
 	next, called := body.reached[namespace]
-	if !called && body.tries.mixed[namespace] {
+	if caller != body.goroutine || !called && body.tries.mixed[namespace] {
 		next = len(calls)
 	}
-	body.tries.mixed[namespace] = body.tries.mixed[namespace] || called && body.callers[namespace] != caller
-	body.reached[namespace], body.callers[namespace] = next+1, caller
+	body.reached[namespace] = next + 1
 	if next < len(calls) {
 		if parentID != "" {
 			shared.callsInside++
@@ -185,9 +188,12 @@ func (c *Context) bodyEnded(err error) {
 		ended := step.err != nil && errors.Is(err, step.err) && !slices.ContainsFunc(c.body.inside[i+1:], func(later *innerStep) bool {
 			return errors.Is(later.err, step.err)
 		})
+		if step.wentOn && !ended {
+			continue
+		}
 		if step.uncounted {
 			c.body.tries.mixed[step.namespace] = true
-		} else if !step.wentOn || ended {
+		} else {
 			shared.again[step.first] = innerAgain{shared.again[step.first].times + 1, true}
 		}
 	}
