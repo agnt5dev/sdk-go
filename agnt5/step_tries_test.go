@@ -22,6 +22,8 @@ type triedRun struct {
 	asked   []string
 	numbers []string
 	declare bool
+	// earlier takes out of a pause what earlier versions don't save in it.
+	earlier func(map[string]string)
 }
 
 // tried is the step under test. It has nine tries: after a crash, each recorded
@@ -66,6 +68,9 @@ func (r *triedRun) finish(t *testing.T, workflow func(*Context) error) error {
 			r.metadata = maps.Clone(waiting.pause)
 			r.metadata["user_response"] = r.answers[len(r.asked)]
 			r.asked, r.numbers = append(r.asked, waiting.Request.Prompt), append(r.numbers, waiting.pause["pause_index"])
+			if r.earlier != nil {
+				r.earlier(r.metadata)
+			}
 		} else if !paused {
 			return err
 		}
@@ -101,7 +106,7 @@ var errTry = errors.New("card network down")
 
 // Each try asked again. A resumed run starts the step from the top, where it
 // read the first answer, so a later no was never read and the card was charged.
-func TestAQuestionInsideAStepThatIsTriedAgainIsAskedOnce(t *testing.T) {
+func TestAQuestionOfAStepThatIsTriedAgainIsAskedOnce(t *testing.T) {
 	charge := func(run *triedRun, asking func(*Context) (string, error)) func(*Context) error {
 		tries := 0
 		return func(ctx *Context) error {
@@ -123,6 +128,9 @@ func TestAQuestionInsideAStepThatIsTriedAgainIsAskedOnce(t *testing.T) {
 		}
 	}
 	for name, asking := range map[string]func(*triedRun) func(*Context) (string, error){
+		"in the step": func(run *triedRun) func(*Context) (string, error) {
+			return func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") }
+		},
 		"in a step inside it": func(run *triedRun) func(*Context) (string, error) {
 			return func(ctx *Context) (string, error) {
 				return Step(ctx, "confirm", func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") })

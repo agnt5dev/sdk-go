@@ -12,8 +12,9 @@ import (
 )
 
 // A step with retries runs its function again when it fails. Each try counts
-// the steps and pauses inside it from the start, as a resumed run does. So the
-// first of them is the same one in every try, and what finished isn't done again.
+// the steps, pauses and questions inside it from the start, as a resumed run
+// does. So the first of them is the same one in every try, what finished isn't
+// done again, and no question is asked twice.
 //
 // The failure of a step inside is final in the runtime. The next try runs that
 // step again under another key, and the steps inside that one keep the first
@@ -39,19 +40,25 @@ type stepBody struct {
 	// attempt is how often the function has run at most. It counts the runs under
 	// the step's earlier keys too, and is no lower than for the steps around it.
 	attempt uint32
-	// retried says that this step or one around it has retries.
-	retried bool
-	tries   *stepTries
-	reached map[string]int
+	// retried says that this step or one around it has retries, and again that
+	// a try of one of them failed on this worker.
+	retried, again bool
+	tries          *stepTries
+	reached        map[string]int
 	// goroutine is the one that the function runs in.
 	goroutine string
 	inside    []*innerStep
+	// questions is how many were asked so far. path is set once this try asked
+	// something else than the ones before it.
+	questions int
+	path      string
 }
 
 // stepTries is what the tries of one step have in common.
 type stepTries struct {
 	// attempt is the one that the first of them on this worker is.
 	attempt uint32
+	failed  bool
 	calls   map[string][]callNumber
 	// mixed has the names that another goroutine called too. Calls can then come
 	// in any order, or be missing in a try, and nothing says which is which.
@@ -90,7 +97,7 @@ func (s *contextShared) inside(outer *stepBody, scope string, attempt uint32) *s
 		s.tries[scope] = tries
 	}
 	return &stepBody{
-		scope: scope, attempt: attempt, retried: outer.retried,
+		scope: scope, attempt: attempt, retried: outer.retried, again: outer.again || tries.failed,
 		tries: tries, reached: map[string]int{}, goroutine: goroutine.ID(),
 	}
 }
@@ -183,6 +190,7 @@ func (c *Context) bodyEnded(err error) {
 	shared := c.shared
 	shared.stepMu.Lock()
 	defer shared.stepMu.Unlock()
+	c.body.tries.failed = true
 	for i, step := range c.body.inside {
 		// Two steps can fail with the same error. The later one ended this try.
 		ended := step.err != nil && errors.Is(err, step.err) && !slices.ContainsFunc(c.body.inside[i+1:], func(later *innerStep) bool {
