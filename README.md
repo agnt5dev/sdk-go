@@ -491,6 +491,4 @@ for steps that the closure calls itself: steps that it calls from goroutines run
 again in every attempt, whether they finished or failed. So does a step of the
 closure itself, if a goroutine calls one of the same name. To keep the result of
 one, give it a key (`StepWithKey`). To try it again too, use `NewStep` with
-`MaxAttempts`. Put a model call or an agent in a step of its own when the retried
-step asks a person something after it: it runs again in every attempt, and a new
-question after it then ends the run with `ErrNondeterministicReplay`.
+`MaxAttempts`.

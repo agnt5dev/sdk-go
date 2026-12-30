@@ -28,12 +28,15 @@ type pausingRuntime struct {
 	outputs  map[string][]byte
 	results  map[string][]byte
 	failures map[string]*pb.FailActivationRequest
+	// inputs has what each model call and child agent was begun with.
+	inputs map[string]string
 }
 
 func newPausingRuntime() *pausingRuntime {
 	return &pausingRuntime{
 		statuses: map[string]pb.ActivationStatus{}, attempts: map[string]uint32{}, keys: map[string]string{},
 		outputs: map[string][]byte{}, results: map[string][]byte{}, failures: map[string]*pb.FailActivationRequest{},
+		inputs: map[string]string{},
 	}
 }
 
@@ -42,6 +45,14 @@ func (r *pausingRuntime) BeginActivation(_ context.Context, request *pb.BeginAct
 	defer r.mu.Unlock()
 	id := activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), request.GetStableKey())
 	response := &pb.BeginActivationResponse{ActivationId: id, Attempt: r.attempts[id]}
+	if kind := request.GetKind(); kind == pb.ActivationKind_ACTIVATION_KIND_MODEL || kind == pb.ActivationKind_ACTIVATION_KIND_CHILD {
+		input := string(request.GetInputDigest())
+		if before, begun := r.inputs[id]; begun && before != input {
+			response.Outcome = pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT
+			return response, nil
+		}
+		r.inputs[id] = input
+	}
 	switch r.statuses[id] {
 	case pb.ActivationStatus_ACTIVATION_STATUS_UNSPECIFIED, pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY:
 		r.attempts[id]++

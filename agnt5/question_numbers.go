@@ -48,10 +48,6 @@ const askedKeyPrefix = "h:"
 // Earlier versions skip them too.
 const usedKeyPrefix = "f:"
 
-const renumberedCallMessage = "a step with retries asks a question after a model call or an agent that ran again in this " +
-	"try. The run would go on from the first try's result, not the one the question is about, so nobody was asked. " +
-	"Put the model call or the agent in a step of its own, which keeps its result"
-
 const unknownQuestionMessage = "this run holds an answer that an earlier version of the SDK saved without saying which " +
 	"question it was for, and this worker can't tell. Finish waiting runs on the earlier version before you upgrade, " +
 	"or start this run again"

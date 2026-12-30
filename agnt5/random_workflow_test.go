@@ -1,6 +1,7 @@
 package agnt5
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -35,7 +36,7 @@ func (w *randomWorkflow) steps(depth int, retried bool) []*randomNode {
 	for range 1 + w.random.Intn(4) {
 		w.nodes++
 		node := &randomNode{name: string(rune('a' + w.random.Intn(3))), id: fmt.Sprint(w.nodes)}
-		kinds := []string{"work", "work", "keyed", "sleep", "fallback", "ask"}
+		kinds := []string{"work", "work", "keyed", "sleep", "fallback", "ask", "plan"}
 		if depth > 0 {
 			kinds = append(kinds, "step", "step", "retried", "retried")
 		}
@@ -69,6 +70,11 @@ type randomRun struct {
 	random  *rand.Rand
 	crashes int
 	did     map[string]int
+	plans   int
+	// lastAsked has the last question about each plan. When a step asks them
+	// itself, what it asks after one that is new is asked again.
+	lastAsked  map[string]string
+	asksInBody bool
 	// wrong is a result that wasn't the step's own. The next try would hide it.
 	wrong  error
 	failed map[string]int
@@ -90,6 +96,8 @@ func (r *randomRun) fail(node *randomNode) error {
 		return nil
 	}
 	r.log = append(r.log, "failed "+node.id)
+	// The next try can ask about another plan.
+	r.unsaved = r.unsaved || r.plans > 0
 	// The error says which failure it is: a try that ends with the error of a
 	// step runs that step again.
 	return fmt.Errorf("%s, time %d: %w", node.id, r.failed[node.id], errTry)
@@ -147,6 +155,27 @@ func (r *randomRun) step(ctx *Context, node *randomNode) error {
 	case "sleep":
 		number, _ := strconv.Atoi(node.id)
 		return ctx.Sleep(time.Second + time.Duration(number)*time.Millisecond)
+	case "plan":
+		// Every call says something else, and the question is about that.
+		model := modelFunc(func(context.Context) (GenerateResponse, error) {
+			r.plans++
+			return GenerateResponse{Content: fmt.Sprint(r.plans)}, nil
+		})
+		plan, err := ctx.Generate(model, GenerateRequest{Model: node.name, Messages: []Message{{Role: MessageRoleUser, Content: node.id}}})
+		if err != nil {
+			return err
+		}
+		question := &randomNode{kind: "ask", id: node.id + " as in plan " + plan.Content}
+		if r.asksInBody {
+			err = r.step(ctx, question)
+		} else {
+			_, err = StepWithKey(ctx, "confirm", question.id, func(ctx *Context) (string, error) { return "", r.step(ctx, question) })
+		}
+		// The try goes on with the plan that was asked about last, not an earlier one.
+		if err == nil && r.lastAsked[node.id] != question.id {
+			r.wrong = errors.Join(r.wrong, fmt.Errorf("went on with %q after the question %q", question.id, r.lastAsked[node.id]))
+		}
+		return err
 	case "charge":
 		// It asks something else each time it failed itself.
 		failed := min(r.failed[node.id], node.fails)
@@ -196,7 +225,7 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 	for seed := range int64(400) {
 		plan := &randomWorkflow{random: rand.New(rand.NewSource(seed))}
 		nodes := plan.steps(3, false)
-		run := &randomRun{pausingRun: newPausingRun(), random: rand.New(rand.NewSource(-seed)), did: map[string]int{}, failed: map[string]int{}}
+		run := &randomRun{pausingRun: newPausingRun(), random: rand.New(rand.NewSource(-seed)), did: map[string]int{}, failed: map[string]int{}, lastAsked: map[string]string{}, asksInBody: seed%4 < 2}
 		run.writes = seed%2 == 0
 		var err error
 		for paused := true; paused; {
@@ -212,6 +241,9 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 			run.unsaved = false
 			if waiting := (*WaitingForUserInputError)(nil); errors.As(err, &waiting) {
 				run.log = append(run.log, "asked "+waiting.Request.Prompt)
+				if id, _, about := strings.Cut(waiting.Request.Prompt, " as in plan "); about {
+					run.lastAsked[id] = waiting.Request.Prompt
+				}
 				run.metadata = maps.Clone(waiting.pause)
 				run.metadata["user_response"] = "to " + waiting.Request.Prompt
 				paused = true
@@ -221,7 +253,7 @@ func TestRandomWorkflowsDoEverythingOnce(t *testing.T) {
 		times := map[string]int{}
 		for _, did := range run.log {
 			times[did]++
-			if again := strings.HasPrefix(did, "did ") || strings.HasPrefix(did, "asked ") || strings.HasPrefix(did, "wait "); again && times[did] == 2 {
+			if again := strings.HasPrefix(did, "did ") || strings.HasPrefix(did, "asked ") && !(run.asksInBody && run.plans > 0) || strings.HasPrefix(did, "wait "); again && times[did] == 2 {
 				err = errors.Join(err, fmt.Errorf("%s twice", did))
 			}
 			if strings.HasPrefix(did, "asked ") || strings.HasPrefix(did, "wait ") {
