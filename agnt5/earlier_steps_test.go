@@ -1,6 +1,7 @@
 package agnt5
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -18,8 +19,9 @@ import (
 )
 
 // journalRuntime keeps a run's records as the runtime does. A lookup finds what
-// an earlier version saved under a key, whichever step it is of: a result before
-// a failure, and either before a result from since the upgrade.
+// the first result under a key, whichever step it is of. A failure that an
+// earlier version saved takes the place of a result from since the upgrade, or
+// of none.
 type journalRuntime struct {
 	recordingActivationWriter
 	mu       sync.Mutex
@@ -55,18 +57,20 @@ func (r *journalRuntime) FindByStepKey(_ context.Context, request *pb.FindByStep
 		return &pb.FindByStepKeyResponse{}, nil
 	}
 	// Tries of a step with a retry policy share a key.
-	for _, matches := range []func(kind string) bool{
-		func(kind string) bool { return kind == checkpointCreated },
-		func(kind string) bool { return kind == checkpointFailed },
-		func(string) bool { return true },
-	} {
-		for _, record := range r.records {
-			if record.StepKey == request.GetStepKey() && matches(record.EventType) {
-				return &pb.FindByStepKeyResponse{Found: true, Record: record}, nil
-			}
+	var failure, result *pb.Record
+	for _, record := range r.records {
+		switch {
+		case record.StepKey != request.GetStepKey():
+		case record.EventType != checkpointFailed:
+			result = cmp.Or(result, record)
+		default:
+			failure = cmp.Or(failure, record)
 		}
 	}
-	return &pb.FindByStepKeyResponse{}, nil
+	if failure != nil && result.GetEventType() != checkpointCreated {
+		result = failure
+	}
+	return &pb.FindByStepKeyResponse{Found: result != nil, Record: result}, nil
 }
 
 func (r *journalRuntime) BeginActivation(ctx context.Context, request *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {
