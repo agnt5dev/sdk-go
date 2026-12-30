@@ -66,6 +66,15 @@ func IsWaitingForUserInput(err error) bool {
 // Questions are told apart by their order: in the workflow, and in each step by
 // itself. So a run must ask them in the same order each time it is resumed, and
 // questions asked at the same time belong in a step each.
+//
+// When a step with retries is tried again, a question with the same text, type
+// and options has the answer it got before. Another one is asked. That is for
+// questions the step asks itself, and for those in a step inside it that hasn't
+// finished. One that finished keeps its result and asks nothing, also when what
+// it asks about has changed. So put what an approval depends on, such as the
+// amount, in the inner step's key (StepWithKey). Do the same for a step that asks
+// and is called from a goroutine: without a key, it asks again in each try, and
+// a resumed run can read the first answer.
 func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	if c.cannotPause != nil {
 		return "", c.cannotPause
@@ -76,7 +85,11 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	if request.Type == "" {
 		request.Type = HITLText
 	}
-	pauseIndex, answer, answered, err := c.answerTo(c.nextQuestion())
+	asked, err := c.nextQuestion(request)
+	if err != nil {
+		return "", err
+	}
+	pauseIndex, answer, answered, err := c.answerTo(asked)
 	if err != nil {
 		return "", err
 	}
@@ -322,6 +335,10 @@ func (c *Context) loadStepEvents(raw string) {
 			if idx, err := strconv.Atoi(number); isQuestion && err == nil && idx >= 0 && value != nil {
 				c.shared.questionIDs[idx] = *value
 			}
+			number, isAsked := strings.CutPrefix(key, askedKeyPrefix)
+			if idx, err := strconv.Atoi(number); isAsked && err == nil && idx >= 0 && value != nil {
+				c.shared.questionsAsked[idx] = *value
+			}
 			if first, isStep := strings.CutPrefix(key, againKeyPrefix); isStep && value != nil {
 				if times, err := strconv.Atoi(*value); err == nil && times > 0 {
 					c.shared.again[first] = innerAgain{times: times}
@@ -432,6 +449,9 @@ func (c *Context) userResponsesJSON() string {
 		// Also when the question was in a step that finishes before one with
 		// retries starts.
 		counts = counts || strings.Contains(id, ":")
+		if asked := c.shared.questionsAsked[idx]; asked != "" {
+			out[askedKeyPrefix+strconv.Itoa(idx)] = &asked
+		}
 	}
 	c.shared.stepMu.Lock()
 	defer c.shared.stepMu.Unlock()

@@ -103,6 +103,7 @@ type contextShared struct {
 	userResponses    map[int]*string
 	questionIDs      map[int]string
 	latestAnswerRead bool
+	questionsAsked   map[int]string
 	questionsReached int
 	stepMayHaveAsked bool
 }
@@ -128,6 +129,7 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 			runtimeRecorded: make(map[string]bool),
 			userResponses:   make(map[int]*string),
 			questionIDs:     make(map[int]string),
+			questionsAsked:  make(map[int]string),
 			activity:        newActivationActivity(),
 			clock:           newRunClock(inv),
 		},
