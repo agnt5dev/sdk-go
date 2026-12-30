@@ -122,6 +122,9 @@ type pausingRun struct {
 	metadata map[string]string
 	attempt  int
 	log      []string
+	// unhashed is a worker whose artifact hash isn't configured, so the run
+	// may have begun on a version that then used no durable steps.
+	unhashed bool
 }
 
 func newPausingRun() *pausingRun {
@@ -139,10 +142,12 @@ func (r *pausingRun) dispatch(t *testing.T, workflow func(*Context) error) (paus
 	metadata := newActivationTestContext(nil).invocation.Metadata
 	maps.Copy(metadata, r.metadata)
 	metadata[durableSuspensionV1Capability], metadata[resumeStateByReferenceV1Capability] = "true", "true"
-	ctx := newContext(context.Background(), Invocation{
+	invocation := Invocation{
 		ID: "invocation-1", RunID: "run-1", ComponentName: "workflow", ComponentType: ComponentTypeWorkflow,
 		LeaseID: "lease-1", Attempt: r.attempt, Metadata: mergeDurableContinuation(metadata),
-	}, r.runtime, "project-1")
+	}
+	invocation.mayHaveCheckpoints = r.unhashed && invocation.continued()
+	ctx := newContext(context.Background(), invocation, r.runtime, "project-1")
 	err = workflow(ctx)
 	r.runtime.releaseOpen()
 	var suspended *durableSleepSuspensionError

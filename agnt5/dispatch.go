@@ -221,6 +221,12 @@ func dispatchPausedResponse(req *pb.DispatchComponentRequest, result InvocationR
 	output := map[string]any{"_paused": true}
 	var target *WaitingForUserInputError
 	if errors.As(pauseErr, &target) {
+		// The event may be gone: another write can have flushed it, and a
+		// streaming run writes it at once. Without its metadata the answer
+		// would come back for the question before this one.
+		for key, value := range target.pause {
+			metadata[key] = value
+		}
 		output["question"] = target.Request.Prompt
 		if value := metadata["pause_index"]; value != "" {
 			output["pause_index"] = value

@@ -40,6 +40,9 @@ type UserInputRequest struct {
 // WaitingForUserInputError marks an invocation as waiting for user input.
 type WaitingForUserInputError struct {
 	Request UserInputRequest
+	// pause is the metadata of the workflow.paused event, which comes back with
+	// the answer.
+	pause map[string]string
 }
 
 func (e *WaitingForUserInputError) Error() string {
@@ -59,6 +62,10 @@ func IsWaitingForUserInput(err error) bool {
 // approval.requested and workflow.paused before returning WaitingForUserInputError.
 // Inside a durable tool call or a delegated agent, where a run cannot pause, it
 // returns a ToolCannotPauseError and asks nothing.
+//
+// Questions are told apart by their order: in the workflow, and in each step by
+// itself. So a run must ask them in the same order each time it is resumed, and
+// questions asked at the same time belong in a step each.
 func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	if c.cannotPause != nil {
 		return "", c.cannotPause
@@ -69,8 +76,15 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	if request.Type == "" {
 		request.Type = HITLText
 	}
-	pauseIndex := c.nextPauseIndex()
-	if response, ok := c.userResponse(pauseIndex); ok {
+	pauseIndex, answer, answered, err := c.answerTo(c.nextQuestion())
+	if err != nil {
+		return "", err
+	}
+	if answered {
+		response := ""
+		if answer != nil {
+			response = *answer
+		}
 		c.emitHITLResume(pauseIndex, response)
 		return response, nil
 	}
@@ -166,7 +180,7 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	// they cannot overwrite the correlation metadata of post-resume children.
 	workflowPaused.Metadata = cloneStringMap(metadata)
 	_ = c.Emit(workflowPaused)
-	return "", &WaitingForUserInputError{Request: request}
+	return "", &WaitingForUserInputError{Request: request, pause: metadata}
 }
 
 func (c *Context) emitHITLResume(pauseIndex int, response string) {
@@ -270,27 +284,6 @@ func (c *Context) RequestApproval(prompt string, metadata map[string]any) (bool,
 	return strings.EqualFold(response, "approve") || strings.EqualFold(response, "approved") || strings.EqualFold(response, "yes"), nil
 }
 
-func (c *Context) nextPauseIndex() int {
-	c.shared.hitlMu.Lock()
-	defer c.shared.hitlMu.Unlock()
-	idx := c.shared.pauseIndex
-	c.shared.pauseIndex++
-	return idx
-}
-
-func (c *Context) userResponse(pauseIndex int) (string, bool) {
-	c.shared.hitlMu.Lock()
-	defer c.shared.hitlMu.Unlock()
-	response, ok := c.shared.userResponses[pauseIndex]
-	if !ok {
-		return "", false
-	}
-	if response == nil {
-		return "", true
-	}
-	return *response, true
-}
-
 func (c *Context) loadReplayMetadata(metadata map[string]string) {
 	if len(metadata) == 0 {
 		return
@@ -324,6 +317,10 @@ func (c *Context) loadStepEvents(raw string) {
 			idx, err := strconv.Atoi(key)
 			if err == nil && idx >= 0 {
 				c.shared.userResponses[idx] = value
+			}
+			number, isQuestion := strings.CutPrefix(key, questionKeyPrefix)
+			if idx, err := strconv.Atoi(number); isQuestion && err == nil && idx >= 0 && value != nil {
+				c.shared.questionIDs[idx] = *value
 			}
 		}
 		return
@@ -415,12 +412,15 @@ func (c *Context) pauseMetadata(
 func (c *Context) userResponsesJSON() string {
 	c.shared.hitlMu.Lock()
 	defer c.shared.hitlMu.Unlock()
-	if len(c.shared.userResponses) == 0 {
+	if len(c.shared.userResponses)+len(c.shared.questionIDs) == 0 {
 		return ""
 	}
-	out := make(map[string]*string, len(c.shared.userResponses))
+	out := make(map[string]*string, len(c.shared.userResponses)+len(c.shared.questionIDs))
 	for idx, response := range c.shared.userResponses {
 		out[strconv.Itoa(idx)] = response
+	}
+	for idx, id := range c.shared.questionIDs {
+		out[questionKeyPrefix+strconv.Itoa(idx)] = &id
 	}
 	payload, err := json.Marshal(out)
 	if err != nil {

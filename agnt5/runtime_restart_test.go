@@ -2,6 +2,7 @@ package agnt5
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -79,6 +81,22 @@ func TestRestartWorkerProcess(t *testing.T) {
 			return "after", nil
 		}
 	}
+	// The workflow asks, and then a step asks.
+	askTwice := func(askInStep func(*Context) error) func(*Context, map[string]any) (string, error) {
+		return func(ctx *Context, _ map[string]any) (string, error) {
+			if _, err := ctx.AskUser(UserInputRequest{Prompt: "the workflow's"}); err != nil {
+				return "", err
+			}
+			return "after", askInStep(ctx)
+		}
+	}
+	askInStep := func(ctx *Context, _ string) (string, error) {
+		return ctx.AskUser(UserInputRequest{Prompt: "the step's"})
+	}
+	declaredAsk, err := NewStep("ask", askInStep)
+	if err != nil {
+		t.Fatal(err)
+	}
 	worker := NewWorker("sdk-restart-tests")
 	for name, workflow := range map[string]func(*Context, map[string]any) (string, error){
 		"pause_between_steps": func(ctx *Context, _ map[string]any) (string, error) {
@@ -103,6 +121,14 @@ func TestRestartWorkerProcess(t *testing.T) {
 			}
 			return Step(ctx, "after", record("after"))
 		},
+		"ask_then_ask_in_step": askTwice(func(ctx *Context) error {
+			_, err := Step(ctx, "ask", func(ctx *Context) (string, error) { return askInStep(ctx, "") })
+			return err
+		}),
+		"ask_then_ask_in_declared_step": askTwice(func(ctx *Context) error {
+			_, err := declaredAsk.Execute(ctx, "", "ask")
+			return err
+		}),
 	} {
 		if err := RegisterWorkflow(worker, name, workflow); err != nil {
 			t.Fatal(err)
@@ -142,6 +168,53 @@ func TestPausesInsideStepsOnARealRuntime(t *testing.T) {
 	}
 }
 
+// The run is left waiting for its second answer: runtime 0.1.0 drops it, and
+// can't go on after a question inside a step.
+func TestAQuestionInsideAStepHasItsOwnNumberOnARealRuntime(t *testing.T) {
+	t.Parallel()
+	for _, workflow := range []string{"ask_then_ask_in_step", "ask_then_ask_in_declared_step"} {
+		for name, hash := range map[string]bool{"": false, ", with a hash": true} {
+			t.Run(workflow+name, func(t *testing.T) {
+				t.Parallel()
+				runtime := startRealRuntime(t, hash)
+				runtime.startWorker("worker")
+				run, err := runtime.client.Submit(t.Context(), workflow, nil, WithSubmitComponentType(ComponentTypeWorkflow))
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitForPauses := func(count int) []RunEvent {
+					var pauses []RunEvent
+					waitUntil(t, fmt.Sprintf("question %d", count), 2*time.Minute, func() bool {
+						pauses = runtime.events(run.RunID, "workflow.paused")
+						return len(pauses) >= count
+					})
+					return pauses
+				}
+				waitForPauses(1)
+				if _, err := runtime.client.ResumeWorkflow(t.Context(), run.RunID, "yes"); err != nil {
+					t.Fatal(err)
+				}
+				pauses := waitForPauses(2)
+				for number, prompt := range []string{"the workflow's", "the step's"} {
+					pause := pauses[number].Metadata
+					if pause["pause_index"] != strconv.Itoa(number) || pause["question"] != prompt {
+						t.Fatalf("question %d paused the run with %v", number, pause)
+					}
+				}
+				// The answer, and which questions the two numbers are of.
+				var held map[string]string
+				saved, _ := pauses[1].Metadata["step_events"].(string)
+				if err := json.Unmarshal([]byte(saved), &held); err != nil {
+					t.Fatalf("step_events = %q: %v", saved, err)
+				}
+				if held["0"] != "yes" || held["q:0"] != "0" || !strings.HasSuffix(held["q:1"], ":0") {
+					t.Fatalf("the second pause holds %v", held)
+				}
+			})
+		}
+	}
+}
+
 // realRuntimeRun is one run of a workflow of TestRestartWorkerProcess, and what
 // it must have done by its end.
 type realRuntimeRun struct {
@@ -154,7 +227,13 @@ type realRuntimeRun struct {
 	pauses     int
 }
 
-func runOnRealRuntime(t *testing.T, want realRuntimeRun) {
+type realRuntime struct {
+	client      *Client
+	startWorker func(name string) *exec.Cmd
+	dir         string
+}
+
+func startRealRuntime(t *testing.T, hash bool) realRuntime {
 	t.Helper()
 	binary := os.Getenv("AGNT5_RUNTIME_BIN")
 	if binary == "" {
@@ -165,7 +244,6 @@ func runOnRealRuntime(t *testing.T, want realRuntimeRun) {
 		t.Skip(message)
 	}
 	dir := t.TempDir()
-	effects := filepath.Join(dir, "effects")
 	httpAddress, grpcAddress := freeAddress(t), freeAddress(t)
 	startProcess(t, filepath.Join(dir, "runtime.log"), exec.Command(binary), map[string]string{
 		"AGNT5_DATABASE_BACKEND":  "sqlite",
@@ -185,74 +263,74 @@ func runOnRealRuntime(t *testing.T, want realRuntimeRun) {
 		return response.StatusCode == http.StatusOK
 	})
 	workerEnv := map[string]string{
-		restartEffectsFileEnv:  effects,
+		restartEffectsFileEnv:  filepath.Join(dir, "effects"),
 		envWorkerMode:          string(WorkerModePull),
 		envCoordinatorEndpoint: "http://" + grpcAddress,
 		envEngineURL:           "http://" + grpcAddress,
 		envProjectID:           "sdk-tests",
 		envDeploymentID:        "local",
 	}
-	if want.hash {
+	if hash {
 		workerEnv[envActivationArtifactSHA256] = strings.Repeat("ab", 32)
 	}
 	startWorker := func(name string) *exec.Cmd {
 		return startProcess(t, filepath.Join(dir, name+".log"),
 			exec.Command(os.Args[0], "-test.run=^TestRestartWorkerProcess$"), workerEnv)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
-	defer cancel()
 	client, err := NewClient("http://" + httpAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventCount := func(runID, eventType string) int {
-		events, err := client.GetEvents(ctx, runID)
-		if err != nil {
-			return 0
-		}
-		count := 0
-		for _, event := range events.Items {
-			if event.EventType == eventType {
-				count++
-			}
-		}
-		return count
-	}
+	return realRuntime{client: client, startWorker: startWorker, dir: dir}
+}
 
-	first := startWorker("first-worker")
-	run, err := client.Submit(ctx, want.workflow, nil, WithSubmitComponentType(ComponentTypeWorkflow))
+func (r realRuntime) events(runID, eventType string) []RunEvent {
+	response, err := r.client.GetEvents(context.Background(), runID)
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(response.Items, func(event RunEvent) bool { return event.EventType != eventType })
+}
+
+func runOnRealRuntime(t *testing.T, want realRuntimeRun) {
+	t.Helper()
+	runtime := startRealRuntime(t, want.hash)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	defer cancel()
+	first := runtime.startWorker("first-worker")
+	run, err := runtime.client.Submit(ctx, want.workflow, nil, WithSubmitComponentType(ComponentTypeWorkflow))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A pause kept inside the worker never gets here.
 	waitUntil(t, "the runtime to hold the pause", 30*time.Second, func() bool {
-		return eventCount(run.RunID, "timer.scheduled") > 0
+		return len(runtime.events(run.RunID, "timer.scheduled")) > 0
 	})
 	if want.killWorker {
 		if err := first.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
-		startWorker("second-worker")
+		runtime.startWorker("second-worker")
 	}
 
 	// WaitForResult would return while the run is paused.
 	var result *RunResponse
 	// Runtime 0.1.0 can take a minute to go on after each pause.
 	waitUntil(t, "the run to end", 5*time.Minute, func() bool {
-		result, err = client.GetResult(ctx, run.RunID)
+		result, err = runtime.client.GetResult(ctx, run.RunID)
 		return err == nil && (result.Status == RunStatusCompleted || result.Status == RunStatusFailed)
 	})
 	if string(result.Output) != `"after"` {
 		t.Fatalf("result = %+v", result)
 	}
-	content, err := os.ReadFile(effects)
+	content, err := os.ReadFile(filepath.Join(runtime.dir, "effects"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ran := strings.Fields(string(content)); !slices.Equal(ran, want.ran) {
 		t.Fatalf("steps ran as %v, want %v", ran, want.ran)
 	}
-	if timers := eventCount(run.RunID, "timer.scheduled"); timers != want.pauses {
+	if timers := len(runtime.events(run.RunID, "timer.scheduled")); timers != want.pauses {
 		t.Fatalf("the run scheduled %d pauses, want %d", timers, want.pauses)
 	}
 }
