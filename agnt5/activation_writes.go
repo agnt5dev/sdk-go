@@ -725,6 +725,30 @@ func (s *contextShared) recordStartOf(ctx *Context, activationID string) error {
 	return step.recordStartNow(ctx)
 }
 
+// startRecorded reports whether the runtime is known to have a step's start.
+func (s *contextShared) startRecorded(activationID string) bool {
+	s.writes.mu.Lock()
+	step := s.writes.unstarted[activationID]
+	s.writes.mu.Unlock()
+	if step == nil {
+		return true
+	}
+	select {
+	case <-step.done:
+	default:
+		return false
+	}
+	if step.started != nil {
+		return true
+	}
+	// Held during a begin, which hasn't recorded anything until it is answered.
+	if !step.beginMu.TryLock() {
+		return false
+	}
+	defer step.beginMu.Unlock()
+	return step.admitted != nil
+}
+
 // writtenStep is a step running under a write, before its outcome is written.
 // A step still running after lateStartedAfter has its start recorded on its
 // own (the late begin), so it shows as running; its outcome is written after

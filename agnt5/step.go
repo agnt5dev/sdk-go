@@ -627,7 +627,12 @@ func runStepBody[T any](ctx *Context, policy *StepConfig, fn func(context.Contex
 		if policy != nil {
 			attempt := int(attempt) - 1
 			scope.stepAttempt = &attempt
-			scope.body.retried = scope.body.retried || policy.MaxAttempts > 1
+			if policy.MaxAttempts > 1 {
+				scope.body.retried = true
+				ctx.shared.stepMu.Lock()
+				ctx.shared.runningAttempts[activationID] = execution.Attempt
+				ctx.shared.stepMu.Unlock()
+			}
 		}
 		if scope.body.scope != activationID {
 			// The steps inside begin under the first try's activation. Show them here.
@@ -657,11 +662,11 @@ func bodyErrorEndsStep(policy *StepConfig, err error) bool {
 	return policy != nil && errors.As(err, &activationErr) && !activationErr.triesAgain
 }
 
-// stepRetryable reports whether a failed attempt should be retried. An error
+// stepRetryable reports whether a failed try should be retried. An error
 // that says it fails the same way every time is not retried, so a refused
 // file doesn't spend the step's attempts.
-func stepRetryable(policy *StepConfig, attempt uint32, err error) bool {
-	return policy != nil && int(attempt) < policy.MaxAttempts && !permanentError(err)
+func stepRetryable(policy *StepConfig, try uint32, err error) bool {
+	return policy != nil && int(try) < policy.MaxAttempts && !permanentError(err)
 }
 
 const stepFailedCode = "STEP_FAILED"
@@ -676,7 +681,7 @@ var stepErrorKinds = steperror.Kinds{
 	Package: reflect.TypeFor[ActivationError]().PkgPath(),
 	Instruction: func(err error) bool {
 		switch err.(type) {
-		case *durableSleepSuspensionError, *WaitingForUserInputError, *stepRetryReady, *unrecordedToolCallError:
+		case *durableSleepSuspensionError, *WaitingForUserInputError, *stepRetryReady, *unrecordedToolCallError, *questionNotAskedError:
 			return true
 		}
 		return false
@@ -745,7 +750,11 @@ func settleStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, b
 		if bodyErrorEndsStep(policy, userErr) {
 			return zero, userErr
 		}
-		retryable := stepRetryable(policy, begin.GetAttempt(), userErr)
+		try := ctx.tryNumber(begin.GetActivationId(), begin.GetAttempt())
+		retryable := stepRetryable(policy, try, userErr)
+		if !retryable && questionNotAsked(userErr) {
+			return zero, userErr
+		}
 		request := stepFailureRequest(ctx, userErr, retryable, result.startedAt)
 		request.ProjectId = ctx.projectID
 		request.RunId = ctx.RunID()
@@ -760,7 +769,7 @@ func settleStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, b
 			return zero, newActivationError(ActivationErrorUnknownOutcome, "runtime did not accept the step failure", begin.GetActivationId(), begin.GetAttempt(), userErr)
 		}
 		if retryable && failed.GetStatus() == pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY {
-			return zero, &stepRetryReady{cause: userErr, attempt: begin.GetAttempt()}
+			return zero, &stepRetryReady{cause: userErr, attempt: try}
 		}
 		return zero, userErr
 	}
@@ -841,7 +850,10 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 		if bodyErrorEndsStep(policy, result.err) {
 			return zero, result.err
 		}
-		retryable = stepRetryable(policy, attempt, result.err)
+		retryable = stepRetryable(policy, ctx.tryNumber(activationID, attempt), result.err)
+		if !retryable && questionNotAsked(result.err) {
+			return zero, result.err
+		}
 		write.Outcome = &pb.ActivationWrite_Failed{Failed: stepFailureRequest(ctx, result.err, retryable, step.startedAt)}
 	} else {
 		var marshalErr error
@@ -890,7 +902,7 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 		if result.err != nil {
 			if retryable && written.GetStatus() == pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY {
 				ctx.shared.recordWriteRetry(activationID, attempt)
-				return zero, &stepRetryReady{cause: result.err, attempt: attempt}
+				return zero, &stepRetryReady{cause: result.err, attempt: ctx.tryNumber(activationID, attempt)}
 			}
 			return zero, result.err
 		}

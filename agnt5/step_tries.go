@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -36,6 +37,46 @@ const triesCountedKey = "counts_tries"
 // callsKeyPrefix marks the entries that say how many model calls or child agents
 // of one name the failed tries of an activation made. Earlier versions skip them.
 const callsKeyPrefix = "n:"
+
+// pausedKeyPrefix marks the entries that say at which attempt a pause ended a try
+// of a step, and which try that was. Earlier versions skip them.
+const pausedKeyPrefix = "p:"
+
+// pausedStep is the latest attempt of a step with retries that a pause ended. The
+// next attempt is the same try.
+type pausedStep struct{ attempt, try uint32 }
+
+// tryNumber is an attempt of a step without those that only a pause ended. A lost
+// worker does use up a try.
+func (c *Context) tryNumber(activationID string, attempt uint32) uint32 {
+	c.shared.stepMu.Lock()
+	defer c.shared.stepMu.Unlock()
+	return c.shared.tryNumberLocked(activationID, attempt)
+}
+
+func (s *contextShared) tryNumberLocked(activationID string, attempt uint32) uint32 {
+	paused, ok := s.paused[activationID]
+	if !ok || attempt <= paused.attempt {
+		return attempt
+	}
+	return attempt - paused.attempt - 1 + paused.try
+}
+
+// pausedSteps is what a pause inside the enclosing steps saves. stepMu is held.
+func (s *contextShared) pausedSteps(enclosing []string) map[string]pausedStep {
+	paused := maps.Clone(s.paused)
+	for _, id := range enclosing {
+		if attempt, retried := s.runningAttempts[id]; retried {
+			try := s.tryNumberLocked(id, attempt)
+			if !s.startRecorded(id) {
+				// The step begins as this attempt again when the run goes on.
+				attempt--
+			}
+			paused[id] = pausedStep{attempt, try}
+		}
+	}
+	return paused
+}
 
 // stepBody is one run of a step's function, or of the workflow's.
 type stepBody struct {

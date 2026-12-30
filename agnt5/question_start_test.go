@@ -1,0 +1,153 @@
+package agnt5
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+// The runtime gives a step that paused another attempt when the run goes on. The
+// step has as many tries as if it hadn't paused, and a lost worker takes one.
+func TestAPauseDoesntUseUpATry(t *testing.T) {
+	for name, pause := range map[string]func(*triedRun, *Context) error{
+		"question": func(run *triedRun, ctx *Context) error { _, err := run.ask(ctx, "Charge?"); return err },
+		"question in a step inside it": func(run *triedRun, ctx *Context) error {
+			_, err := Step(ctx, "confirm", func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") })
+			return err
+		},
+		"sleep": func(_ *triedRun, ctx *Context) error { return ctx.Sleep(time.Second) },
+		"two of them": func(run *triedRun, ctx *Context) error {
+			if err := ctx.Sleep(time.Second); err != nil {
+				return err
+			}
+			_, err := run.ask(ctx, "Charge?")
+			return err
+		},
+	} {
+		for _, crash := range []bool{false, true} {
+			t.Run(name+map[bool]string{true: ", worker lost"}[crash], func(t *testing.T) {
+				eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+					run := start("yes")
+					// Counting the pauses would also make the wait before the next try long.
+					run.config = StepConfig{MaxAttempts: 2, InitialInterval: time.Millisecond, MaxInterval: time.Hour, Backoff: "exponential", Multiplier: 1e9}
+					failed, crashed := 0, false
+					began := time.Now()
+					err := run.finish(t, func(ctx *Context) error {
+						_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+							if err := pause(run, ctx); err != nil {
+								return "", err
+							}
+							if crash && !crashed {
+								crashed = true
+								panic(workerCrash{})
+							}
+							if failed++; failed == 1 {
+								return "", errTry
+							}
+							return "charged", nil
+						})
+						return err
+					})
+					if crash {
+						if !errors.Is(err, errTry) || failed != 1 {
+							t.Fatalf("failed %d times: %v, want the lost worker to use up a try", failed, err)
+						}
+						return
+					}
+					if err != nil || failed != 2 {
+						t.Fatalf("%d tries: %v", failed, err)
+					}
+					if waited := time.Since(began); waited > 10*time.Second {
+						t.Fatalf("waited %s for the second try", waited)
+					}
+				})
+			})
+		}
+	}
+}
+
+// The question can be asked when the run is tried again: that its step's start
+// couldn't be recorded says nothing about the step.
+func TestAStepWhoseQuestionCouldntBeAskedHasNoOutcome(t *testing.T) {
+	fakeLateBeginClock(t)
+	for name, step := range map[string]func(*triedRun, *Context, func(*Context) (string, error)) error{
+		"a step": func(_ *triedRun, ctx *Context, ask func(*Context) (string, error)) error {
+			_, err := Step(ctx, "ask", ask)
+			return err
+		},
+		"a step inside another": func(_ *triedRun, ctx *Context, ask func(*Context) (string, error)) error {
+			_, err := Step(ctx, "outer", func(ctx *Context) (string, error) { return Step(ctx, "ask", ask) })
+			return err
+		},
+		"a step on its last try": func(run *triedRun, ctx *Context, ask func(*Context) (string, error)) error {
+			_, err := run.tried(ctx, ask)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := &triedRun{pausingRun: newPausingRun(), answers: []string{"yes"}, declare: true, config: StepConfig{MaxAttempts: 1}}
+			run.writes, run.startsRefused = true, 1
+			workflow := func(ctx *Context) error {
+				return step(run, ctx, func(ctx *Context) (string, error) { return run.ask(ctx, "Go on?") })
+			}
+			if _, err := run.dispatch(t, workflow); err == nil || IsWaitingForUserInput(err) {
+				t.Fatalf("err = %v, want the refusal", err)
+			}
+			if err := run.finish(t, workflow); err != nil {
+				t.Fatalf("the run can't ask when it is tried again: %v", err)
+			}
+			run.wantAsked(t, "Go on?")
+		})
+	}
+}
+
+// A step with tries left asks in the next one, without failing the run.
+func TestAStepWithRetriesAsksInItsNextTry(t *testing.T) {
+	fakeLateBeginClock(t)
+	for _, declare := range []bool{true, false} {
+		run := &triedRun{pausingRun: newPausingRun(), answers: []string{"yes"}, declare: declare}
+		run.writes, run.startsRefused = true, 1
+		if err := run.finish(t, func(ctx *Context) error {
+			_, err := run.tried(ctx, func(ctx *Context) (string, error) { return run.ask(ctx, "Go on?") })
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		run.wantAsked(t, "Go on?")
+	}
+}
+
+type modelThatConfirms struct{ told []string }
+
+func (m *modelThatConfirms) Generate(_ context.Context, request GenerateRequest) (GenerateResponse, error) {
+	if last := request.Messages[len(request.Messages)-1]; last.Role == MessageRoleTool {
+		m.told = append(m.told, last.Content)
+		return GenerateResponse{Content: "went ahead"}, nil
+	}
+	return GenerateResponse{ToolCalls: []ToolCall{{ID: "call-1", Name: "confirm", Arguments: map[string]any{}}}}, nil
+}
+
+// A model that reads that the question failed can decide to go on without it.
+func TestAnAgentStopsWhenItsQuestionCouldntBeAsked(t *testing.T) {
+	fakeLateBeginClock(t)
+	model := &modelThatConfirms{}
+	agent, err := NewAgent("careful", WithAgentModel(model), WithAgentTools(Tool{
+		Name: "confirm", DisableDurableActivation: true,
+		Handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			return ctx.(*Context).AskUser(UserInputRequest{Prompt: "Go on?"})
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := newPausingRun()
+	run.writes, run.startsRefused = true, 1
+	_, err = run.dispatch(t, func(ctx *Context) error {
+		_, err := Step(ctx, "agent", func(ctx *Context) (AgentResult, error) { return agent.Run(ctx, AgentInput{Message: "go"}) })
+		return err
+	})
+	if err == nil || len(model.told) > 0 {
+		t.Fatalf("err = %v, and the model read %q", err, model.told)
+	}
+}

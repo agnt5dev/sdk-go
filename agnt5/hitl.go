@@ -120,7 +120,7 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	// and a step that is saved with one write hasn't said so yet.
 	for _, activationID := range c.enclosingActivations {
 		if err := c.shared.recordStartOf(c, activationID); err != nil {
-			return "", err
+			return "", &questionNotAskedError{&unrecordedToolCallError{err}}
 		}
 	}
 	stepName := fmt.Sprintf("wait_for_user_%d", pauseIndex)
@@ -391,6 +391,12 @@ func (c *Context) loadStepEvents(raw string) {
 					c.shared.again[first] = innerAgain{times: max(times, c.shared.again[first].times)}
 				}
 			}
+			if id, isStep := strings.CutPrefix(key, pausedKeyPrefix); isStep && value != nil {
+				var paused pausedStep
+				if _, err := fmt.Sscanf(*value, "%d:%d", &paused.attempt, &paused.try); err == nil {
+					c.shared.paused[id] = paused
+				}
+			}
 			c.shared.triesCounted = c.shared.triesCounted || key == triesCountedKey
 		}
 		return
@@ -525,6 +531,10 @@ func (c *Context) userResponsesJSON() string {
 	for counter, count := range c.shared.callsBefore {
 		calls := intString(count)
 		out[callsKeyPrefix+counter.parentID+" "+counter.namespace] = &calls
+	}
+	for id, paused := range c.shared.pausedSteps(c.enclosingActivations) {
+		at := fmt.Sprintf("%d:%d", paused.attempt, paused.try)
+		out[pausedKeyPrefix+id] = &at
 	}
 	if len(out) == 0 {
 		return ""

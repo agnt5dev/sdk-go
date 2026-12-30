@@ -14,6 +14,8 @@ import (
 	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // pausingRuntime keeps activations as the runtime does: a timer stays
@@ -145,13 +147,26 @@ type pausingRun struct {
 	unhashed bool
 	// writes records a step with one write on the run's first dispatch.
 	writes bool
+	// startsRefused is how many starts of a step the runtime can't record.
+	startsRefused int
 }
 
 // workerCrash ends a dispatch as the loss of its worker does.
 type workerCrash struct{}
 
 // oneWriteRuntime also takes a step as one write after the step has run.
-type oneWriteRuntime struct{ *pausingRuntime }
+type oneWriteRuntime struct {
+	*pausingRuntime
+	startsRefused *int
+}
+
+func (r oneWriteRuntime) BeginActivation(ctx context.Context, request *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {
+	if *r.startsRefused > 0 && request.GetKind() == pb.ActivationKind_ACTIVATION_KIND_STEP {
+		*r.startsRefused--
+		return nil, status.Error(codes.PermissionDenied, "not yet")
+	}
+	return r.pausingRuntime.BeginActivation(ctx, request)
+}
 
 func (r oneWriteRuntime) activationWritesAvailable() bool { return true }
 
@@ -162,11 +177,14 @@ func (r oneWriteRuntime) queueActivationWrite(ctx context.Context, target activa
 
 func (r oneWriteRuntime) WriteActivation(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
 	request := write.GetBegin()
+	if *r.startsRefused > 0 && write.GetOutcome() == nil {
+		return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_REFUSED, Attempt: write.GetAttempt()}, nil
+	}
 	id := activationID(target.ProjectID, target.RunID, request.GetParentActivationId(), request.GetKind(), request.GetStableKey())
 	r.mu.Lock()
-	status, attempt := r.statuses[id], r.attempts[id]
+	state, attempt := r.statuses[id], r.attempts[id]
 	r.mu.Unlock()
-	if status != pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE {
+	if state != pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE {
 		begin, err := r.BeginActivation(ctx, request)
 		if err != nil {
 			return nil, err
@@ -225,7 +243,7 @@ func (r *pausingRun) dispatch(t *testing.T, workflow func(*Context) error) (paus
 	var writer stepCheckpointWriter = r.runtime
 	if r.writes && len(r.runtime.statuses) == 0 {
 		invocation.Metadata[activationWritesV1Capability] = "true"
-		writer = oneWriteRuntime{r.runtime}
+		writer = oneWriteRuntime{r.runtime, &r.startsRefused}
 	}
 	ctx := newContext(context.Background(), invocation, writer, "project-1")
 	invocation.Metadata = mergeDurableContinuation(r.metadata)

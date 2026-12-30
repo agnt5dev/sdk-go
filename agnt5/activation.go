@@ -24,10 +24,14 @@ const (
 	durableActivationV1Capability      = "durable_activation_v1"
 	durableSuspensionV1Capability      = "durable_suspension_v1"
 	resumeStateByReferenceV1Capability = "resume_state_by_reference_v1"
-	// stepScopedQuestionsV1Capability says that a question gets its own answer
-	// only, inside a step or not, also after a step that a resumed run skips, and
-	// that the start of every step around a question is recorded before the run
-	// pauses. A runtime then lets a question inside a step be answered.
+	// stepScopedQuestionsV1Capability says two things, so that a runtime can let a
+	// question inside a step be answered. The start of every step around a
+	// question is recorded before the run pauses; if it can't be, nothing is asked.
+	// And questions are numbered within their step, so in a run that began with
+	// this, one asked after another never gets the other's answer, also when the
+	// resumed run skips a step that asked. It says less about questions asked at
+	// the same time in one step, which are numbered as they come, and about runs
+	// that began on an earlier version: the changelog's upgrade notes list those.
 	stepScopedQuestionsV1Capability     = "step_scoped_questions_v1"
 	activationArtifactSHA256Metadata    = "activation_artifact_sha256"
 	activationDefinitionVersionMetadata = "activation_definition_version"
