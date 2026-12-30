@@ -616,6 +616,12 @@ func (c *Client) GetStatus(ctx context.Context, runID string) (*StatusResponse, 
 }
 
 // GetResult returns the terminal result for a run.
+//
+// During a brief server outage (HTTP 503), the result's Status is
+// RunStatusUnknown. IsError is true for it too, but it doesn't mean the run
+// failed: call again, or use WaitForResult, which keeps trying until its
+// timeout. If the 503's body isn't JSON, as from a proxy, GetResult returns a
+// *ClientError instead.
 func (c *Client) GetResult(ctx context.Context, runID string) (*RunResponse, error) {
 	response, _, err := c.readResult(ctx, runID)
 	return response, err
