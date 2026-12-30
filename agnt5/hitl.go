@@ -115,6 +115,14 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	if err := c.shared.activity.waitToPause(c, c.enclosingActivations); err != nil {
 		return "", err
 	}
+	// The runtime keeps a run that asked inside a step from workers that would
+	// mix up its answers. It can only tell when it knows that the step started,
+	// and a step that is saved with one write hasn't said so yet.
+	for _, activationID := range c.enclosingActivations {
+		if err := c.shared.recordStartOf(c, activationID); err != nil {
+			return "", err
+		}
+	}
 	stepName := fmt.Sprintf("wait_for_user_%d", pauseIndex)
 	stepCorrelationID := newCorrelationID("step")
 	stepParentCorrelationID := c.parentCorrelationID()

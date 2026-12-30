@@ -25,8 +25,9 @@ const (
 	durableSuspensionV1Capability      = "durable_suspension_v1"
 	resumeStateByReferenceV1Capability = "resume_state_by_reference_v1"
 	// stepScopedQuestionsV1Capability says that a question gets its own answer
-	// only, inside a step or not, also after a step that a resumed run skips. A
-	// runtime then lets a question inside a step be answered.
+	// only, inside a step or not, also after a step that a resumed run skips, and
+	// that the start of every step around a question is recorded before the run
+	// pauses. A runtime then lets a question inside a step be answered.
 	stepScopedQuestionsV1Capability     = "step_scoped_questions_v1"
 	activationArtifactSHA256Metadata    = "activation_artifact_sha256"
 	activationDefinitionVersionMetadata = "activation_definition_version"
