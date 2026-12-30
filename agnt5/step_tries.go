@@ -244,7 +244,7 @@ func (c *Context) finishedLater(times int, keyOf func(int) string) (int, error) 
 	if c.checkpointWriter == nil {
 		return 0, nil
 	}
-	for later := times + 1; later < int(min(c.body.attempt, 32)); later++ {
+	for later := times + 1; later < int(c.body.attempt); later++ {
 		response, err := findByStepKey(c, keyOf(later))
 		if err != nil {
 			return 0, err

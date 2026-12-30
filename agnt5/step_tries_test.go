@@ -271,6 +271,35 @@ func TestAStepThatFinishedOnALaterTryIsNotRunAgainAfterACrash(t *testing.T) {
 	})
 }
 
+// However many tries a step takes.
+func TestAStepThatFinishedOnAVeryLateTryIsNotRunAgainAfterACrash(t *testing.T) {
+	run := &triedRun{pausingRun: newPausingRun()}
+	const failures = 33
+	tries := 0
+	outer, err := NewStep("outer", func(ctx *Context, _ string) (string, error) {
+		tries++
+		if tries <= failures {
+			return "", run.did(ctx, "reserve", errTry)
+		}
+		if err := run.did(ctx, "reserve", nil); err != nil {
+			return "", err
+		}
+		if tries == failures+1 {
+			panic(workerCrash{})
+		}
+		return "done", nil
+	}, StepConfig{MaxAttempts: failures + 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.finish(t, func(ctx *Context) error { _, err := outer.Execute(ctx, "", "k"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if len(run.log) != failures+1 || tries != failures+2 {
+		t.Fatalf("the inner step ran %d times in %d tries", len(run.log), tries)
+	}
+}
+
 // The step went on from a failure. Running it again could succeed, and the step
 // would then do the same thing in two ways.
 func TestATryKeepsAFailureTheStepWentOnFrom(t *testing.T) {
