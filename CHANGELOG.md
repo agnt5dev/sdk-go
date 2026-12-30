@@ -26,6 +26,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A run started with `Client` from inside a run names that run as its parent: `Run`, `Submit`, `Stream`, `StreamEvents`, `Batch` and `Chat`, when they get the handler's context or one made from it. The Runs page shows it under the run that started it, and a runtime that keeps a dev session's saved data apart gives it the same data. A per-user agent that calls and waits for its own instance is refused at once instead of waiting forever. An `X-Parent-Run-ID` set with `WithRunHeader` still wins, and so does a `parent_run_id` in a batch's or an item's metadata.
 - Telemetry that a worker sends to AGNT5 carries the worker's runtime token, so AGNT5 can tell who sent it. The token goes only to the host of the worker's runtime endpoint, and only over TLS; a collector of your own never gets it. An `authorization` value in `OTEL_EXPORTER_OTLP_HEADERS` is kept.
 - Workers name their run when they read state, and when they write session, user and global state. A runtime that keeps a dev session's saved state apart from production's needs this. Workers announce it as `saved_data_environment_v1`.
+- Workers with durable steps announce `step_scoped_questions_v1`: a question asked inside a step is numbered within it, so it never gets another's answer. A runtime that knows this lets a person answer such a question, and the run goes on.
 
 ### Changed
 

@@ -21,9 +21,13 @@ import (
 )
 
 const (
-	durableActivationV1Capability       = "durable_activation_v1"
-	durableSuspensionV1Capability       = "durable_suspension_v1"
-	resumeStateByReferenceV1Capability  = "resume_state_by_reference_v1"
+	durableActivationV1Capability      = "durable_activation_v1"
+	durableSuspensionV1Capability      = "durable_suspension_v1"
+	resumeStateByReferenceV1Capability = "resume_state_by_reference_v1"
+	// stepScopedQuestionsV1Capability says that a question gets its own answer
+	// only, inside a step or not, also after a step that a resumed run skips. A
+	// runtime then lets a question inside a step be answered.
+	stepScopedQuestionsV1Capability     = "step_scoped_questions_v1"
 	activationArtifactSHA256Metadata    = "activation_artifact_sha256"
 	activationDefinitionVersionMetadata = "activation_definition_version"
 	activationDefinitionConfigMetadata  = "activation_definition_config"
@@ -153,7 +157,7 @@ func activationPlanForStep(ctx *Context, stableKey string, input any) (activatio
 
 func (w *Worker) protocolRegistrationCapabilities() (supported, required []string) {
 	if w.durableActivationMode != DurableActivationDisabled {
-		supported = []string{durableActivationV1Capability, durableSuspensionV1Capability, resumeStateByReferenceV1Capability}
+		supported = []string{durableActivationV1Capability, durableSuspensionV1Capability, resumeStateByReferenceV1Capability, stepScopedQuestionsV1Capability}
 		if w.durableActivationMode == DurableActivationRequired {
 			required = []string{durableActivationV1Capability}
 		}
