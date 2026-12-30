@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
@@ -203,6 +204,71 @@ func TestARunThatAskedOnceInAStepOnAnEarlierVersionGoesOn(t *testing.T) {
 			run.wantAsked(t, "Charge?")
 		})
 	}
+}
+
+// A finished step inside keeps its result, so what its question depends on goes
+// in its key. A key also tells the steps of goroutines apart.
+func TestAnApprovalWithTheAmountInItsKeyIsAskedForEachAmount(t *testing.T) {
+	for _, inGoroutine := range []bool{false, true} {
+		t.Run(fmt.Sprintf("goroutine=%t", inGoroutine), func(t *testing.T) {
+			eachTriedRun(t, func(t *testing.T, start func(...string) *triedRun) {
+				run := start("yes", "no")
+				amount := 10
+				err := run.finish(t, func(ctx *Context) error {
+					_, err := run.tried(ctx, func(ctx *Context) (answer string, err error) {
+						confirm := func() {
+							answer, err = StepWithKey(ctx, "confirm", fmt.Sprint(amount), func(ctx *Context) (string, error) {
+								return run.ask(ctx, fmt.Sprintf("Charge %d?", amount))
+							})
+						}
+						if inGoroutine {
+							var group sync.WaitGroup
+							group.Go(confirm)
+							group.Wait()
+						} else {
+							confirm()
+						}
+						if err != nil || answer != "yes" {
+							return answer, err
+						}
+						if amount == 10 {
+							amount = 500
+							return "", errTry
+						}
+						run.log = append(run.log, "charged")
+						return "", nil
+					})
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				run.wantAsked(t, "Charge 10?", "Charge 500?")
+				run.want(t)
+			})
+		})
+	}
+}
+
+// The first answer can be for the step's question in this try, or for one in a
+// try that failed: 0.14.1 saved no more than the numbers.
+func TestARunThatAskedInAStepAndThenInsideItOnAnEarlierVersionStops(t *testing.T) {
+	run := &triedRun{pausingRun: newPausingRun(), answers: []string{"yes", "no"}, earlier: func(metadata map[string]string) {
+		metadata["step_events"] = keepEvents(t, metadata["step_events"], "")
+	}}
+	err := run.finish(t, func(ctx *Context) error {
+		_, err := run.tried(ctx, func(ctx *Context) (string, error) {
+			if _, err := run.ask(ctx, "Start?"); err != nil {
+				return "", err
+			}
+			return Step(ctx, "confirm", func(ctx *Context) (string, error) { return run.ask(ctx, "Charge?") })
+		})
+		return err
+	})
+	if !errors.Is(err, ErrNondeterministicReplay) || !strings.Contains(err.Error(), "earlier version") {
+		t.Errorf("error = %v, want ErrNondeterministicReplay with what to do", err)
+	}
+	run.wantAsked(t, "Start?", "Charge?")
 }
 
 // keepEvents keeps the answers of a pause, and the entries that start with prefix.
