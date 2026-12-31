@@ -82,22 +82,28 @@ type Worker struct {
 	durableSuspensionOn   bool
 	resumeByReferenceOn   bool
 	durableActivationWhy  string
-	pullLifecycleOn       bool
-	serverSlotScalingOn   bool
-	activationWritesOn    bool
-	foldMu                sync.Mutex
-	lifecycleFolds        map[string]*lifecycleFold
-	externalMu            sync.Mutex
-	externalSession       *externalWorkerSession
-	externalTLSOption     int
-	hostedToken           *hostedWorkloadTokenSource
-	warnWriter            io.Writer
-	legacyRoutingSet      bool
-	startupWriter         io.Writer
-	telemetryMu           sync.Mutex
-	telemetry             *telemetry
-	telemetryInitialized  bool
-	coreMetrics           *coreMetrics
+	// durableRefusal is why steps and pauses are refused, when they are.
+	durableRefusal string
+	// activationArtifactID is the artifact identity in use, configured or
+	// derived. It stays out of metadata, which is sent at registration.
+	activationArtifactID      string
+	activationArtifactDerived bool
+	pullLifecycleOn           bool
+	serverSlotScalingOn       bool
+	activationWritesOn        bool
+	foldMu                    sync.Mutex
+	lifecycleFolds            map[string]*lifecycleFold
+	externalMu                sync.Mutex
+	externalSession           *externalWorkerSession
+	externalTLSOption         int
+	hostedToken               *hostedWorkloadTokenSource
+	warnWriter                io.Writer
+	legacyRoutingSet          bool
+	startupWriter             io.Writer
+	telemetryMu               sync.Mutex
+	telemetry                 *telemetry
+	telemetryInitialized      bool
+	coreMetrics               *coreMetrics
 }
 
 // NewWorker constructs a Go worker with environment-compatible defaults.

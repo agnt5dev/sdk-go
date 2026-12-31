@@ -46,6 +46,10 @@ func (w *orderedLifecycleWriter) Checkpoint(context.Context, *pb.CheckpointReque
 	return nil, errors.New("legacy checkpoint must not be used after durable activation negotiation")
 }
 
+func (*orderedLifecycleWriter) FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return &pb.FindByStepKeyResponse{}, nil
+}
+
 func (w *orderedLifecycleWriter) BeginActivation(_ context.Context, request *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {
 	w.append("workflow.step.started")
 	return &pb.BeginActivationResponse{
@@ -156,6 +160,10 @@ type notifyingActivationWriter struct {
 
 func (w *notifyingActivationWriter) Checkpoint(context.Context, *pb.CheckpointRequest) (*pb.CheckpointResponse, error) {
 	return &pb.CheckpointResponse{Success: true}, nil
+}
+
+func (*notifyingActivationWriter) FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return &pb.FindByStepKeyResponse{}, nil
 }
 
 func (w *notifyingActivationWriter) BeginActivation(_ context.Context, request *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {

@@ -538,7 +538,8 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 					))
 				}
 				var unrecorded *unrecordedToolCallError
-				if errors.Is(err, ErrToolCannotPause) || errors.As(err, &unrecorded) {
+				// Nor may its model go on when a question couldn't be asked.
+				if errors.Is(err, ErrToolCannotPause) || errors.Is(err, ErrNondeterministicReplay) || errors.As(err, &unrecorded) {
 					a.emitLifecycle(ctx, lifecycleEvent(
 						"agent.failed",
 						a.Name,

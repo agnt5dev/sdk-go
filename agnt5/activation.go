@@ -89,6 +89,14 @@ type activationPlan struct {
 	inputDigest      []byte
 	definitionDigest []byte
 	input            any
+	// numbered says the key ends in a count of the calls before it, not in a
+	// key of the caller's.
+	numbered bool
+	// earlierKey is the key a version without durable steps gave the step, if
+	// this attempt skipped none before it, and earlierNumber the count in it.
+	// It is empty for what such a version didn't have.
+	earlierKey    string
+	earlierNumber int
 }
 
 // activationInputDataLimit caps the display-oriented input_data carried on
@@ -111,6 +119,9 @@ func activationInputData(value any) []byte {
 }
 
 func activationPlanForStep(ctx *Context, stableKey string, input any) (activationPlan, bool, error) {
+	if err := ctx.durableStepsRefused(); err != nil {
+		return activationPlan{}, false, err
+	}
 	if ctx.Metadata(durableActivationV1Capability) != "true" {
 		return activationPlan{}, false, nil
 	}
@@ -175,15 +186,19 @@ func (w *Worker) applyProtocolNegotiation(runtimeSupported, runtimeRequired []st
 	suspensionEnabled := stringSliceContains(runtimeSupported, durableSuspensionV1Capability) &&
 		stringSliceContains(workerSupported, durableSuspensionV1Capability)
 	definitionReason := ""
+	artifact, artifactDerived := "", false
 	if enabled {
-		artifact, err := decodeSHA256(w.metadata[activationArtifactSHA256Metadata])
-		if err != nil {
-			enabled = false
-			definitionReason = "activation artifact identity is unavailable; configure activation_artifact_sha256"
-		} else if expected, ok := deploymentArtifactSHA256(w.deploymentID); ok && !bytes.Equal(artifact, expected) {
-			enabled = false
-			definitionReason = "activation artifact identity does not match the control-plane deployment identity"
-		}
+		artifact, artifactDerived, definitionReason = w.activationArtifact()
+		enabled = definitionReason == ""
+	}
+	// The runtime offers durable steps and only this worker's settings stand
+	// in the way. Its own checkpoints don't survive a restart, so steps and
+	// pauses are refused. A runtime that offers none keeps the old checkpoints:
+	// nothing the worker's owner can set would change that.
+	refusal := definitionReason
+	if w.durableActivationMode == DurableActivationDisabled && stringSliceContains(runtimeSupported, durableActivationV1Capability) {
+		refusal = "durable steps are turned off for this worker; remove " + envDurableActivationMode +
+			"=" + string(DurableActivationDisabled) + " or the WithDurableActivationMode option"
 	}
 	if w.durableActivationMode == DurableActivationRequired && !enabled {
 		message := "worker requires durable_activation_v1 but the runtime did not negotiate it"
@@ -201,7 +216,7 @@ func (w *Worker) applyProtocolNegotiation(runtimeSupported, runtimeRequired []st
 	reason := ""
 	if w.durableActivationMode == DurableActivationPreferred && !enabled {
 		if definitionReason != "" {
-			reason = definitionReason + "; legacy checkpoints remain enabled"
+			reason = definitionReason + "; until then, steps and pauses fail on this worker"
 		} else {
 			reason = "runtime did not advertise durable_activation_v1; legacy checkpoints remain enabled"
 		}
@@ -220,11 +235,14 @@ func (w *Worker) applyProtocolNegotiation(runtimeSupported, runtimeRequired []st
 		stringSliceContains(runtimeSupported, activationWritesV1Capability) &&
 		stringSliceContains(workerSupported, activationWritesV1Capability)
 	w.protocolMu.Lock()
-	previousReason := w.durableActivationWhy
+	previousReason, previousRefusal := w.durableActivationWhy, w.durableRefusal
 	w.durableActivationOn = enabled
 	w.durableSuspensionOn = enabled && suspensionEnabled
 	w.resumeByReferenceOn = resumeByReferenceEnabled
 	w.durableActivationWhy = reason
+	w.durableRefusal = refusal
+	w.activationArtifactID = artifact
+	w.activationArtifactDerived = artifactDerived
 	w.pullLifecycleOn = pullLifecycleEnabled
 	w.serverSlotScalingOn = serverSlotScalingEnabled
 	w.activationWritesOn = activationWritesEnabled
@@ -240,29 +258,118 @@ func (w *Worker) applyProtocolNegotiation(runtimeSupported, runtimeRequired []st
 	}
 	if reason != "" && reason != previousReason {
 		fmt.Fprintf(os.Stderr, "[WARN] agnt5 durable activation degraded: %s\n", reason)
+	} else if reason == "" && refusal != "" && refusal != previousRefusal {
+		fmt.Fprintf(os.Stderr, "[WARN] agnt5 steps and pauses fail on this worker: %s\n", refusal)
 	}
 	return nil
 }
 
-func deploymentArtifactSHA256(deploymentID string) ([]byte, bool) {
-	canonical := strings.ToLower(strings.TrimSpace(deploymentID))
-	if len(canonical) != 36 {
-		return nil, false
-	}
-	for _, index := range []int{8, 13, 18, 23} {
-		if canonical[index] != '-' {
-			return nil, false
+// activationArtifact returns the identity of the code this worker runs: the
+// configured one, or else the one its deployment ID gives, as the other SDKs
+// do. The deployment ID is read here, not when the worker is made, because a
+// customer-hosted worker learns it when it connects. The third result says why
+// there is no usable identity, and how to fix it.
+func (w *Worker) activationArtifact() (artifact string, derived bool, problem string) {
+	configured := w.metadata[activationArtifactSHA256Metadata]
+	if configured == "" {
+		digest, ok := derivedArtifactSHA256(w.deploymentID)
+		if !ok {
+			return "", false, "the worker has no deployment to identify its code by; set " + envDeploymentID +
+				" or " + envActivationArtifactSHA256
 		}
+		return hex.EncodeToString(digest), true, ""
 	}
-	if decoded, err := hex.DecodeString(strings.ReplaceAll(canonical, "-", "")); err != nil || len(decoded) != 16 {
+	const unset = "; unset " + envActivationArtifactSHA256 + " (or the WithDurableActivationArtifact option) to use the deployment's own"
+	digest, err := decodeSHA256(configured)
+	if err != nil {
+		return "", false, "the configured activation artifact is not a SHA-256" + unset
+	}
+	if expected, ok := deploymentArtifactSHA256(w.deploymentID); ok && !bytes.Equal(digest, expected) {
+		return "", false, "the configured activation artifact does not match the worker's deployment" + unset
+	}
+	return configured, false, ""
+}
+
+// durableStepsRefusal is why this worker refuses steps and pauses, or empty.
+func (w *Worker) durableStepsRefusal() string {
+	w.protocolMu.RLock()
+	defer w.protocolMu.RUnlock()
+	return w.durableRefusal
+}
+
+// durableStepsRefused is the error a step or a pause gets on a worker that
+// can't record it, instead of running it and forgetting it in a restart.
+func (c *Context) durableStepsRefused() error {
+	if c.invocation.durableRefusal == "" {
+		return nil
+	}
+	return newActivationError(ActivationErrorDurabilityUnavailable,
+		"this worker can't record steps or pauses, so a restart would run them again: "+c.invocation.durableRefusal, "", 0, nil)
+}
+
+// deploymentArtifactSHA256 is the artifact identity of a control-plane
+// deployment, whose ID is a UUID.
+func deploymentArtifactSHA256(deploymentID string) ([]byte, bool) {
+	canonical, ok := canonicalUUID(strings.TrimSpace(deploymentID))
+	if !ok {
 		return nil, false
 	}
-	digest := sha256.Sum256([]byte(deploymentArtifactIdentityDomain + canonical))
-	return digest[:], true
+	return artifactDigest(canonical), true
+}
+
+// derivedArtifactSHA256 also takes an ID that isn't a UUID, such as the
+// "local" of a self-hosted runtime, which is hashed as written.
+func derivedArtifactSHA256(deploymentID string) ([]byte, bool) {
+	if digest, ok := deploymentArtifactSHA256(deploymentID); ok {
+		return digest, true
+	}
+	trimmed := strings.TrimSpace(deploymentID)
+	if trimmed == "" {
+		return nil, false
+	}
+	return artifactDigest(trimmed), true
+}
+
+func artifactDigest(identity string) []byte {
+	digest := sha256.Sum256([]byte(deploymentArtifactIdentityDomain + identity))
+	return digest[:]
+}
+
+// canonicalUUID returns the lowercase hyphenated form of a UUID written in
+// that form, without hyphens, in braces, or as a URN: the forms the other SDKs
+// read, so one deployment has one identity in all of them.
+func canonicalUUID(value string) (string, bool) {
+	switch len(value) {
+	case 45:
+		if !strings.HasPrefix(value, "urn:uuid:") {
+			return "", false
+		}
+		value = value[9:]
+	case 38:
+		if value[0] != '{' || value[37] != '}' {
+			return "", false
+		}
+		value = value[1:37]
+	}
+	digits := value
+	if len(value) == 36 {
+		if value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
+			return "", false
+		}
+		digits = value[:8] + value[9:13] + value[14:18] + value[19:23] + value[24:]
+	}
+	raw, err := hex.DecodeString(digits)
+	if err != nil || len(raw) != 16 {
+		return "", false
+	}
+	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[:4], raw[4:6], raw[6:8], raw[8:10], raw[10:]), true
 }
 
 func (w *Worker) validateActivationArtifactPin(metadata map[string]string) error {
-	if !w.DurableActivationStatus().Enabled {
+	w.protocolMu.RLock()
+	enabled, artifact := w.durableActivationOn, w.activationArtifactID
+	w.protocolMu.RUnlock()
+	if !enabled {
 		return nil
 	}
 	runArtifact := metadata[activationArtifactSHA256Metadata]
@@ -270,7 +377,7 @@ func (w *Worker) validateActivationArtifactPin(metadata map[string]string) error
 		return nil
 	}
 	runDigest, runErr := decodeSHA256(runArtifact)
-	workerDigest, workerErr := decodeSHA256(w.metadata[activationArtifactSHA256Metadata])
+	workerDigest, workerErr := decodeSHA256(artifact)
 	if runErr != nil || workerErr != nil || !bytes.Equal(runDigest, workerDigest) {
 		return newActivationError(
 			ActivationErrorNondeterministicReplay,
@@ -294,8 +401,19 @@ func stringSliceContains(values []string, wanted string) bool {
 
 func (w *Worker) withActivationMetadata(inv Invocation, component Component) Invocation {
 	inv.Metadata = w.invocationMetadata(inv)
-	if status := w.DurableActivationStatus(); status.Enabled {
+	w.protocolMu.RLock()
+	enabled := w.durableActivationOn
+	artifact, derived := w.activationArtifactID, w.activationArtifactDerived
+	inv.durableRefusal = w.durableRefusal
+	w.protocolMu.RUnlock()
+	if enabled {
 		inv.Metadata[durableActivationV1Capability] = "true"
+		// A run pinned to an artifact keeps its own spelling of it.
+		if inv.Metadata[activationArtifactSHA256Metadata] == "" {
+			inv.Metadata[activationArtifactSHA256Metadata] = artifact
+		}
+		inv.mayHaveCheckpoints = derived && inv.continued() && !inv.beganWithDurableSteps()
+		inv.noCheckpoints = derived && !inv.mayHaveCheckpoints
 		inv.Metadata[activationDefinitionVersionMetadata] = w.serviceVersion
 		if componentConfig, err := canonicalActivationValue(component.Config); err == nil {
 			inv.Metadata[activationDefinitionConfigMetadata] = string(componentConfig)
@@ -377,6 +495,9 @@ func parentActivationID(ctx *Context) string {
 	return ctx.Metadata("parent_activation_id")
 }
 
+// activationIDPrefix starts every activation ID.
+const activationIDPrefix = "actv1_"
+
 func activationID(projectID, runID, parentID string, kind pb.ActivationKind, stableKey string) string {
 	h := sha256.New()
 	h.Write([]byte("agnt5.activation.identity.v1\x00"))
@@ -393,7 +514,7 @@ func activationID(projectID, runID, parentID string, kind pb.ActivationKind, sta
 	binary.BigEndian.PutUint64(stableKeyLength[:], uint64(len([]byte(stableKey))))
 	h.Write(stableKeyLength[:])
 	h.Write([]byte(stableKey))
-	return "actv1_" + base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+	return activationIDPrefix + base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
 func decodeSHA256(value string) ([]byte, error) {

@@ -178,29 +178,32 @@ type agentToolCallOptions struct {
 	failureIsResult bool
 }
 
-// recordedToolError is the error a tool returned on an earlier attempt.
-type recordedToolError struct{ message string }
+// recordedError is the error a tool or a step returned on an earlier attempt.
+type recordedError struct{ message string }
 
-func (e *recordedToolError) Error() string { return e.message }
+func (e *recordedError) Error() string { return e.message }
 
 // recordedToolFailure returns the tool's own error from an earlier attempt, or
-// nil. Any other recorded code, such as a worker lost mid-call, means nobody
-// saw the tool fail, so its outcome stays unknown.
+// nil.
 func recordedToolFailure(begin *pb.BeginActivationResponse) error {
-	if begin.GetUnknownOutcome().GetErrorCode() != toolFailedCode {
-		return nil
-	}
-	payload, err := inlineActivationBytes(begin.GetUnknownOutcome().GetErrorData())
-	if err != nil {
-		return nil
-	}
 	var recorded struct {
 		Message *string `json:"message"`
 	}
-	if json.Unmarshal(payload, &recorded) != nil || recorded.Message == nil {
+	if !readRecordedFailure(begin, toolFailedCode, &recorded) || recorded.Message == nil {
 		return nil
 	}
-	return &recordedToolError{message: *recorded.Message}
+	return &recordedError{message: *recorded.Message}
+}
+
+// readRecordedFailure reads the error recorded under code by the call itself.
+// Any other recorded code, such as a worker lost mid-call, means nobody saw the
+// call fail, so its outcome stays unknown.
+func readRecordedFailure(begin *pb.BeginActivationResponse, code string, into any) bool {
+	if begin.GetUnknownOutcome().GetErrorCode() != code {
+		return false
+	}
+	payload, err := inlineActivationBytes(begin.GetUnknownOutcome().GetErrorData())
+	return err == nil && json.Unmarshal(payload, into) == nil
 }
 
 const toolFailedCode = "TOOL_FAILED"
@@ -312,6 +315,9 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			begin.GetAttempt(),
 			nil,
 		)}
+	}
+	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+		ctx.shared.skippedEarlierStep(0)
 	}
 	// These say the call can't go ahead now, not how it ended.
 	switch begin.GetOutcome() {
