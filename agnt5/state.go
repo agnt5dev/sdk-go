@@ -29,6 +29,22 @@ type StateStore interface {
 	List(ctx context.Context, scope StateScope, namespace string) (map[string]any, error)
 }
 
+// turns has room for one value, held by the one whose turn it is. Unlike a mutex,
+// waiting for it ends with the context. A nil one lets everyone go at once.
+type turns chan struct{}
+
+func (t turns) take(ctx context.Context) (done func(), err error) {
+	if t == nil {
+		return func() {}, nil
+	}
+	select {
+	case t <- struct{}{}:
+		return func() { <-t }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // StateManager provides scoped key/value state access.
 type StateManager struct {
 	store     StateStore

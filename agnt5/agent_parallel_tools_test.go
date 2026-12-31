@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // replyModel asks for its calls, then answers with the results it was sent.
@@ -377,6 +382,97 @@ func TestGroupToolCalls(t *testing.T) {
 			if got := strings.Join(groups, ", "); got != test.want {
 				t.Errorf("grouped as %q, want %q", got, test.want)
 			}
+		})
+	}
+}
+
+// versionedState refuses a write that didn't read the latest version, as the
+// runtime does. Reading takes time, so reads made at once see the same version.
+type versionedState struct {
+	pb.EngineServiceClient
+	mu      sync.Mutex
+	version int64
+	state   []byte
+}
+
+func (s *versionedState) GetEntityState(context.Context, *pb.GetEntityStateRequest, ...grpc.CallOption) (*pb.GetEntityStateResponse, error) {
+	time.Sleep(time.Millisecond)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &pb.GetEntityStateResponse{Found: s.version > 0, Version: s.version, StateJson: s.state}, nil
+}
+
+func (s *versionedState) PutEntityState(_ context.Context, request *pb.PutEntityStateRequest, _ ...grpc.CallOption) (*pb.PutEntityStateResponse, error) {
+	time.Sleep(time.Millisecond)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if request.GetExpectedVersion() != s.version {
+		return nil, status.Error(codes.FailedPrecondition, "version conflict: another write came first")
+	}
+	s.version++
+	s.state = request.GetStateJson()
+	return &pb.PutEntityStateResponse{NewVersion: s.version}, nil
+}
+
+// savingContext is of a run whose saved state is in the runtime.
+func savingContext(client pb.EngineServiceClient) *Context {
+	invocation := newActivationTestContext(&recordingActivationWriter{}).invocation
+	invocation.Metadata["worker_id"] = "worker-1"
+	invocation.Metadata["session_id"] = "chat-1"
+	store := newEngineStateStore(client, "project-1").(*engineStateStore).forInvocation()
+	return newContext(context.Background(), invocation, newReplayJournal(), "project-1", store)
+}
+
+func TestToolCallsThatRunTogetherEachKeepWhatTheySave(t *testing.T) {
+	values := []string{"a", "b", "c", "d", "e"}
+	for name, test := range map[string]struct {
+		save func(ctx *Context, x string) error
+		read func(ctx *Context) ([]string, error)
+	}{
+		"state": {
+			save: func(ctx *Context, x string) error { return ctx.State().Set(ctx, x, true) },
+			read: func(ctx *Context) ([]string, error) {
+				saved, err := ctx.State().List(ctx)
+				return slices.Collect(maps.Keys(saved)), err
+			},
+		},
+		"conversation": {
+			save: func(ctx *Context, x string) error {
+				return ctx.Memory().Conversation().Append(ctx, MemoryMessage{Role: "user", Content: x})
+			},
+			read: func(ctx *Context) ([]string, error) {
+				messages, err := ctx.Memory().Conversation().Messages(ctx)
+				var saved []string
+				for _, message := range messages {
+					saved = append(saved, message.Content)
+				}
+				return saved, err
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				save := parallelTool(t, "save", func(ctx context.Context, x string) (any, error) {
+					return x, test.save(ctx.(*Context), x)
+				})
+				ctx := savingContext(&versionedState{})
+				result, err := parallelAgent(t, "assistant", callsTo("save", values...), WithAgentTools(save)).Run(ctx, AgentInput{Message: "go"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, call := range result.ToolCallDetails {
+					if call.Error != "" {
+						t.Errorf("saving %v failed: %s", call.Arguments["x"], call.Error)
+					}
+				}
+				saved, err := test.read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if slices.Sort(saved); !slices.Equal(saved, values) {
+					t.Errorf("saved %v, want %v", saved, values)
+				}
+			})
 		})
 	}
 }
