@@ -199,6 +199,40 @@ func TestKeptThinkingStaysOutOfTraceMessages(t *testing.T) {
 	}
 }
 
+// Each reply is under the limit for one, but their thinking together isn't.
+func TestAnAgentsResultLeavesTheThinkingOut(t *testing.T) {
+	big := strings.Repeat("s", 70<<10)
+	turn := claudeReply(`[{"type":"thinking","thinking":"","signature":"` + big + `"},{"type":"tool_use","id":"toolu_1","name":"weather","input":{}}]`)
+	model, seen := stubClaude(t, turn, turn, turn, turn, claudeReply(claudeTextTurn))
+	tool, err := NewTool("weather", func(context.Context, map[string]any) (any, error) { return "20C", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := NewAgent("forecaster", WithAgentModel(model), WithAgentTools(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := newContext(context.Background(), Invocation{ID: "run-1", RunID: "run-1", ComponentType: ComponentTypeAgent}, nil, "")
+	result, err := agent.Run(ctx, AgentInput{Message: "Weather in Paris?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > 16<<10 || !strings.Contains(string(encoded), "toolu_1") {
+		t.Fatalf("the result is %d bytes", len(encoded))
+	}
+	last, err := json.Marshal((*seen)[len(*seen)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(last), big); got != 4 {
+		t.Fatalf("the last request had %d of the 4 thinking blocks", got)
+	}
+}
+
 func TestEffortReachesTheClaudeModelsThatTakeIt(t *testing.T) {
 	for _, test := range []struct{ model, effort, sent string }{
 		{"claude-opus-5-6", "high", "high"},

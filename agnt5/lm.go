@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -484,6 +485,7 @@ func (m *AnthropicModel) Generate(ctx context.Context, request GenerateRequest) 
 		// before it changed, as when old messages are trimmed. It has no error
 		// code of its own for that. The run goes on without the thinking.
 		if without, had := messagesWithoutThinking(messages); had {
+			slog.Warn("agnt5: Claude refused the thinking from earlier steps; sending the request without it", "model", model, "error", err)
 			payload["messages"] = anthropicMessages(without)
 			decoded, _, err = m.send(ctx, payload)
 		}

@@ -90,6 +90,14 @@ func messagesWithoutThinking(messages []Message) ([]Message, bool) {
 	return out, true
 }
 
+// resultMessages is messages as an agent's result holds them. The size limit on
+// kept thinking is per reply, so all of a loop's thinking together could make
+// the result, or a parent's record of a child agent, too large to store.
+func resultMessages(messages []Message) []Message {
+	messages, _ = messagesWithoutThinking(cloneMessages(messages))
+	return messages
+}
+
 // anthropicContentWithThinking is a reply's content with its thinking back in
 // place. It reports false when the reply kept none or was edited since: Claude
 // signs thinking for the reply it wrote.
