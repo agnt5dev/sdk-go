@@ -60,8 +60,11 @@ type Agent struct {
 	Tools        []Tool
 	Handoffs     []Handoff
 	MaxTurns     int
-	Cache        *PromptCache
-	Sandbox      SandboxRunner
+	// MaxParallelTools is how many tool calls of one model reply run at once;
+	// see WithAgentMaxParallelTools.
+	MaxParallelTools int
+	Cache            *PromptCache
+	Sandbox          SandboxRunner
 	// ReasoningEffort is passed to the model on every turn; see
 	// GenerateRequest.ReasoningEffort.
 	ReasoningEffort string
@@ -136,6 +139,20 @@ func WithAgentMaxTurns(maxTurns int) AgentOption {
 			a.MaxTurns = maxTurns
 		}
 	}
+}
+
+// WithAgentMaxParallelTools limits how many tool calls of one model reply run at
+// once. The calls start in the order of the reply. 0, the default, is no limit,
+// and NewAgent refuses a negative number.
+//
+// With 1, a call starts only when the one before it is done. Use that when a
+// tool depends on an earlier call of the same reply, such as "click" then "type"
+// on one page.
+//
+// The limit is for this agent's own calls. An agent that it calls, through
+// AsTool or a handoff, has its own.
+func WithAgentMaxParallelTools(limit int) AgentOption {
+	return func(a *Agent) { a.MaxParallelTools = limit }
 }
 
 func WithAgentCacheControl(enabled bool, ttl string) AgentOption {
@@ -227,6 +244,9 @@ func NewAgent(name string, opts ...AgentOption) (*Agent, error) {
 	}
 	if agent.Model == nil {
 		return nil, ErrAgentModelRequired
+	}
+	if agent.MaxParallelTools < 0 {
+		return nil, fmt.Errorf("agnt5: MaxParallelTools must be 0, for no limit, or more, got %d", agent.MaxParallelTools)
 	}
 	resolved, err := ResolveSkills(agent.skillNames, agent.skillsDir)
 	if err != nil {
@@ -416,25 +436,23 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 				calls[callIndex].ID = fmt.Sprintf("call_%d_%d", iteration, callIndex+1)
 			}
 		}
-		for _, group := range a.groupToolCalls(iterationContext, calls, handoffsByTool) {
-			// A group's calls run together. Each is announced in the order the
-			// model made them.
-			for _, run := range group {
-				run.record = AgentToolCall{
-					ID:        run.call.ID,
-					Name:      run.call.Name,
-					Arguments: cloneAnyMap(run.call.Arguments),
-					Iteration: iteration,
-				}
-				run.correlationID = newCorrelationID("tool")
-				run.startedAt = time.Now()
-				a.emitToolCall(iterationContext, "tool_call.started", run, map[string]any{
-					"input_data": cloneAnyMap(run.call.Arguments),
-				})
+		starting := func(run *toolCallRun) {
+			run.record = AgentToolCall{
+				ID:        run.call.ID,
+				Name:      run.call.Name,
+				Arguments: cloneAnyMap(run.call.Arguments),
+				Iteration: iteration,
 			}
-
+			run.correlationID = newCorrelationID("tool")
+			run.startedAt = time.Now()
+			a.emitToolCall(iterationContext, "tool_call.started", run, map[string]any{
+				"input_data": cloneAnyMap(run.call.Arguments),
+			})
+		}
+		for _, group := range a.groupToolCalls(iterationContext, calls, handoffsByTool) {
 			if handoff, isHandoff := handoffsByTool[group[0].call.Name]; isHandoff {
 				run := group[0]
+				starting(run)
 				result, err := a.runHandoff(
 					iterationContext,
 					handoff,
@@ -458,7 +476,7 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 				return result, nil
 			}
 
-			runToolCalls(iterationContext, group, func(run *toolCallRun) {
+			runToolCalls(iterationContext, group, a.MaxParallelTools, starting, func(run *toolCallRun) {
 				if !run.found {
 					run.err = fmt.Errorf("%w: %s", ErrToolNotFound, run.call.Name)
 				}

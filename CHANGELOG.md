@@ -26,6 +26,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A run started with `Client` from inside a run names that run as its parent: `Run`, `Submit`, `Stream`, `StreamEvents`, `Batch` and `Chat`, when they get the handler's context or one made from it. The Runs page shows it under the run that started it, and a runtime that keeps a dev session's saved data apart gives it the same data. A per-user agent that calls and waits for its own instance is refused at once instead of waiting forever. An `X-Parent-Run-ID` set with `WithRunHeader` still wins, and so does a `parent_run_id` in a batch's or an item's metadata.
 - Telemetry that a worker sends to AGNT5 carries the worker's runtime token, so AGNT5 can tell who sent it. The token goes only to the host of the worker's runtime endpoint, and only over TLS; a collector of your own never gets it. An `authorization` value in `OTEL_EXPORTER_OTLP_HEADERS` is kept.
 - Workers name their run when they read state, and when they write session, user and global state. A runtime that keeps a dev session's saved state apart from production's needs this. Workers announce it as `saved_data_environment_v1`.
+- `WithAgentMaxParallelTools` limits how many tool calls of one model reply an agent runs at once, and `Agent.MaxParallelTools` holds the limit. With 1, calls run one at a time in the order of the reply, for tools that depend on an earlier call, such as "click" then "type". The default is no limit. An agent called by another has a limit of its own. Changing the limit doesn't affect how a run that is under way resumes.
 
 ### Changed
 
@@ -34,7 +35,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   - Two calls to agents that work in the same sandbox run one after the other, and so do a call to an agent that works in its caller's sandbox and the calls beside it. Handlers of one run can now be called from several goroutines at once.
   - In a hosted run whose runtime doesn't record each tool call, calls still run one at a time. They also do when a worker without `AGNT5_ACTIVATION_ARTIFACT_SHA256` continues a run that may have begun on an earlier version.
   - When one call fails, the others finish. An error that stops the run is raised once they have.
-  - A tool that relies on an earlier call of the same reply being done, such as "click" then "type" on one page, may now start before it. Do both in one tool call.
+  - A tool that relies on an earlier call of the same reply being done, such as "click" then "type" on one page, may now start before it. Give that agent `WithAgentMaxParallelTools(1)`, or do both in one tool call.
 - **Breaking for misconfigured workers:** a worker that can't use the runtime's durable steps now refuses to run steps and pauses. `Step`, `StepWithKey`, `Sleep`, `Now` and a declared step's `Execute` return an error that matches `ErrDurabilityUnavailable` and says what to change. Before, the worker logged a warning and kept pauses in memory, so a restart started them again. It happens with `AGNT5_DURABLE_ACTIVATION_MODE=disabled`, with an `AGNT5_ACTIVATION_ARTIFACT_SHA256` that isn't a SHA-256 or doesn't match the deployment, and on a worker with no deployment ID. Functions that use none of these keep working, and so do workers on a runtime that offers no durable steps.
 
 ### Fixed

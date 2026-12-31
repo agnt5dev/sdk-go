@@ -127,7 +127,8 @@ func (a *Agent) groupToolCalls(ctx *Context, calls []ToolCall, handoffs map[stri
 	// order it happened in, and calls that overlap could swap places. A run
 	// nobody hosts has no metadata, and nothing replays it.
 	// A run that went without records earlier has steps matched that way.
-	inOrder := (!recorded && len(ctx.invocation.Metadata) > 0) || ctx.invocation.mayHaveCheckpoints
+	inOrder := (!recorded && len(ctx.invocation.Metadata) > 0) || ctx.invocation.mayHaveCheckpoints ||
+		a.MaxParallelTools == 1
 	idCounts := map[string]int{}
 	for _, call := range calls {
 		idCounts[call.ID]++
@@ -219,21 +220,27 @@ func (r *toolCallRun) invoke(ctx *Context) {
 	r.duration = time.Since(r.startedAt)
 }
 
-// runToolCalls runs a group's calls together and passes each to finished as it
-// ends. One call failing doesn't stop the others: a call cut short may have
-// done its work, and a retry of the run couldn't tell.
-func runToolCalls(ctx *Context, runs []*toolCallRun, finished func(*toolCallRun)) {
+// runToolCalls runs a group's calls together, at most limit at once unless it
+// is 0. It passes each to starting right before it starts, in the order of the
+// reply, and to finished as it ends. One call failing doesn't stop the others:
+// a call cut short may have done its work, and a retry of the run couldn't tell.
+func runToolCalls(ctx *Context, runs []*toolCallRun, limit int, starting, finished func(*toolCallRun)) {
 	if len(runs) == 1 {
+		starting(runs[0])
 		runs[0].invoke(ctx)
 		finished(runs[0])
 		return
 	}
+	// Every key is taken before any call starts, so that neither the limit nor
+	// how long a call takes can change one.
 	contexts := make([]*Context, len(runs))
 	for index, run := range runs {
 		contexts[index] = run.contextBesideOthers(ctx)
 	}
 	done := make(chan *toolCallRun, len(runs))
-	for index, run := range runs {
+	start := func(index int) {
+		run := runs[index]
+		starting(run)
 		go func() {
 			returned := false
 			defer func() {
@@ -247,7 +254,12 @@ func runToolCalls(ctx *Context, runs []*toolCallRun, finished func(*toolCallRun)
 			returned = true
 		}()
 	}
-	for range runs {
+	started := 0
+	for ended := range runs {
+		for started < len(runs) && (limit <= 0 || started-ended < limit) {
+			start(started)
+			started++
+		}
 		if run := <-done; !run.exited && run.panicked == nil {
 			finished(run)
 		}

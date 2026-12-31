@@ -512,3 +512,99 @@ func TestAnUpgradedRunKeepsTheStepsThatItsToolCallsFinished(t *testing.T) {
 		t.Fatalf("the model was sent %q", result.Response)
 	}
 }
+
+func TestMaxParallelToolsLimitsHowManyCallsRunAtOnce(t *testing.T) {
+	calls := callsTo("look", "a", "b", "c", "d", "e")
+	for limit, rounds := range map[int]int{0: 1, 1: 5, 2: 3, 4: 2, 9: 1} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				look := parallelTool(t, "look", func(_ context.Context, x string) (any, error) { time.Sleep(time.Second); return x, nil })
+				agent := parallelAgent(t, "assistant", calls, WithAgentTools(look), WithAgentMaxParallelTools(limit))
+				ctx, began := newContext(context.Background(), Invocation{ID: "i"}, nil, ""), time.Now()
+				result, err := agent.Run(ctx, AgentInput{Message: "go"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if took := time.Since(began); took != time.Duration(rounds)*time.Second {
+					t.Errorf("five calls of 1 s took %s, want %d s", took, rounds)
+				}
+				if result.Response != "a | b | c | d | e" {
+					t.Errorf("the model was sent %q", result.Response)
+				}
+				var started []string
+				for _, event := range ctx.Events() {
+					if data, ok := event.Data.(map[string]any); ok && event.Type == "tool_call.started" {
+						started = append(started, data["tool_call_id"].(string))
+					}
+					if data, ok := event.Data.(map[string]any); ok && event.Type == "tool_call.completed" && data["duration_ms"] != int64(1000) {
+						t.Errorf("a call of 1 s is reported with %v ms", data["duration_ms"])
+					}
+				}
+				if want := []string{"call-a", "call-b", "call-c", "call-d", "call-e"}; !slices.Equal(started, want) {
+					t.Errorf("calls started as %v, want %v", started, want)
+				}
+			})
+		})
+	}
+}
+
+func TestWithOneToolCallAtATimeAnErrorThatStopsTheRunKeepsLaterCallsFromStarting(t *testing.T) {
+	log := &callLog{}
+	look := parallelTool(t, "look", func(ctx context.Context, x string) (any, error) {
+		log.add(x)
+		if x == "b" {
+			return ctx.(*Context).AskUser(UserInputRequest{Prompt: "Go on?"})
+		}
+		return x, nil
+	})
+	agent := parallelAgent(t, "assistant", callsTo("look", "a", "b", "c"), WithAgentTools(look), WithAgentMaxParallelTools(1))
+	if _, err := agent.Run(journalContext(newReplayJournal()), AgentInput{Message: "go"}); !errors.Is(err, ErrToolCannotPause) {
+		t.Fatalf("error = %v", err)
+	}
+	if !slices.Equal(log.entries, []string{"a", "b"}) {
+		t.Errorf("the tool ran for %v", log.entries)
+	}
+}
+
+func TestChangingMaxParallelToolsBetweenAttemptsKeepsEveryKey(t *testing.T) {
+	log := &callLog{}
+	look := parallelTool(t, "look", func(_ context.Context, x string) (any, error) { log.add(x); return x, nil })
+	specialist := parallelAgent(t, "specialist", callsTo("look", "inner"), WithAgentTools(look))
+	ask := func(id, message string) ToolCall {
+		return ToolCall{ID: id, Name: "ask_specialist", Arguments: map[string]any{"message": message}}
+	}
+	calls := []ToolCall{ask("1", "cats"), callsTo("look", "a")[0], ask("2", ""), ask("3", "dogs"), callsTo("look", "b")[0], ask("4", "birds")}
+	for _, limits := range [][]int{{0, 1, 2}, {1, 2, 0}, {2, 0, 1}} {
+		t.Run(fmt.Sprint(limits), func(t *testing.T) {
+			log.entries = nil
+			journal := &losingJournal{newReplayJournal(), "tool:look:call-b"}
+			for attempt, limit := range limits {
+				parent := parallelAgent(t, "parent", calls, WithAgentTools(look, specialist.AsTool()), WithAgentMaxParallelTools(limit))
+				result, err := parent.Run(journalContext(journal), AgentInput{Message: "go"})
+				if attempt == 0 {
+					if err == nil {
+						t.Fatal("the run carried on without a record of its tool call")
+					}
+					journal.lose = ""
+					continue
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := `inner | a | Error: agnt5: "message" must be a non-empty string | inner | b | inner`; result.Response != want {
+					t.Fatalf("the model was sent %q, want %q", result.Response, want)
+				}
+			}
+			if got, want := log.sorted(), []string{"a", "b", "b", "inner", "inner", "inner"}; !slices.Equal(got, want) {
+				t.Errorf("the tool ran for %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestNewAgentRefusesANegativeMaxParallelTools(t *testing.T) {
+	_, err := NewAgent("assistant", WithAgentModel(replyModel{}), WithAgentMaxParallelTools(-1))
+	if err == nil || !strings.Contains(err.Error(), "MaxParallelTools") {
+		t.Fatalf("error = %v", err)
+	}
+}
