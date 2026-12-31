@@ -333,6 +333,12 @@ func TestGroupToolCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	shared := &namedSandbox{name: "shared"}
+	insideShared := newContext(context.Background(), Invocation{ID: "i"}, nil, "")
+	insideShared.SetSandbox(shared)
+	sharedTools, err := SandboxTools(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
 	unrecordedHost := newContext(context.Background(), Invocation{ID: "i", Metadata: map[string]string{"project_id": "p"}}, nil, "")
 	recorded := journalContext(newReplayJournal())
 	for _, test := range []struct {
@@ -353,6 +359,8 @@ func TestGroupToolCalls(t *testing.T) {
 		{name: "agents with their own sandboxes", tools: []Tool{child("a", WithAgentSandbox(&namedSandbox{name: "1"})), child("b", WithAgentSandbox(&namedSandbox{name: "2"}))}, want: "a b"},
 		{name: "agents sharing a sandbox", tools: []Tool{child("a", WithAgentSandbox(shared)), child("b", WithAgentSandbox(shared))}, want: "a, b"},
 		{name: "an agent with its caller's sandbox", tools: []Tool{plain("a"), child("b", WithAgentSandbox(shared))}, sandbox: shared, want: "a, b"},
+		{name: "an agent with the sandbox its caller inherited", tools: []Tool{plain("a"), child("b", WithAgentSandbox(shared))}, ctx: insideShared, want: "a, b"},
+		{name: "an agent with the sandbox of its caller's tools", tools: []Tool{sharedTools[2], child("b", WithAgentSandbox(shared))}, want: "sandbox_read_file, b"},
 		{name: "a repeated id", tools: []Tool{plain("a"), plain("b")}, ctx: recorded, ids: []string{"same", "same"}, want: "a, b"},
 		{name: "a hosted run without records", tools: []Tool{plain("a"), plain("b")}, ctx: unrecordedHost, want: "a, b"},
 	} {

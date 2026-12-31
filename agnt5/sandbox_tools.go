@@ -133,6 +133,7 @@ func SandboxTools(sandbox SandboxRunner) ([]Tool, error) {
 		}
 		// What these change, the calls after them may read.
 		tool.runsInOrder = tool.Name == "sandbox_execute_code" || tool.Name == "sandbox_write_file"
+		tool.sandbox = sandbox
 		tools = append(tools, tool)
 	}
 	return tools, nil

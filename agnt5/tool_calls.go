@@ -98,6 +98,25 @@ func shareSandbox(left, right []SandboxRunner) bool {
 	return false
 }
 
+// sandboxesInUse returns the sandboxes that the agent's own tools may work in:
+// its own, the one it got from its caller or the workflow, and those its tools
+// were made with.
+func (a *Agent) sandboxesInUse(ctx *Context) []SandboxRunner {
+	var sandboxes []SandboxRunner
+	if a.Sandbox != nil {
+		sandboxes = append(sandboxes, a.Sandbox)
+	}
+	if inherited := ctx.Sandbox(); inherited != nil {
+		sandboxes = append(sandboxes, inherited)
+	}
+	for _, tool := range a.Tools {
+		if tool.sandbox != nil {
+			sandboxes = append(sandboxes, tool.sandbox)
+		}
+	}
+	return sandboxes
+}
+
 // groupToolCalls splits a reply's calls into groups that run one after another.
 // The calls of a group run together. A call that must keep its place, such as
 // one that asks a person or hands off, is a group of its own, so the calls
@@ -114,6 +133,7 @@ func (a *Agent) groupToolCalls(ctx *Context, calls []ToolCall, handoffs map[stri
 		idCounts[call.ID]++
 	}
 
+	own := a.sandboxesInUse(ctx)
 	var groups [][]*toolCallRun
 	// open reports whether the next call may join the last group, and inUse the
 	// sandboxes that group's agents bring.
@@ -136,8 +156,7 @@ func (a *Agent) groupToolCalls(ctx *Context, calls []ToolCall, handoffs map[stri
 				sandboxes = use.sandboxes
 				// An agent that works in this one's sandbox changes files the
 				// other calls may read.
-				overlaps = overlaps && use.canOverlap &&
-					(a.Sandbox == nil || !shareSandbox(sandboxes, []SandboxRunner{a.Sandbox}))
+				overlaps = overlaps && use.canOverlap && !shareSandbox(sandboxes, own)
 			} else {
 				// The id names the record, so two calls that share one share a
 				// record.

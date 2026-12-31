@@ -34,6 +34,8 @@ type Tool struct {
 	// calls read needs it: "write the file" then "run it" only works in that
 	// order.
 	runsInOrder bool
+	// sandbox is the one the tool works in, when it was made with one.
+	sandbox SandboxRunner
 }
 
 // ToolOption mutates Tool construction.
