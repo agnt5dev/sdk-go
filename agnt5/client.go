@@ -617,15 +617,10 @@ func (c *Client) GetStatus(ctx context.Context, runID string) (*StatusResponse, 
 
 // GetResult returns the terminal result for a run.
 //
-// When AGNT5 answers 503, as in a brief outage, the result's Status is
-// RunStatusUnknown. IsError is true for it too, but it doesn't mean the run
-// failed: call again, or use WaitForResult, which keeps trying until its
-// timeout.
-//
-// A 503 from something in between, such as a proxy, can differ. One that isn't
-// JSON returns a *ClientError, and a JSON object without fields such as "error"
-// or "status" reads as a completed run. WaitForResult keeps trying through
-// those too.
+// Every 503, as in a brief outage, returns a result with the Status
+// RunStatusUnknown, whatever its body holds, also when it comes from a proxy.
+// IsError is true for it too, but it doesn't mean the run failed: call again, or
+// use WaitForResult, which keeps trying until its timeout.
 func (c *Client) GetResult(ctx context.Context, runID string) (*RunResponse, error) {
 	response, _, err := c.readResult(ctx, runID)
 	return response, err
