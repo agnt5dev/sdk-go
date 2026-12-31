@@ -608,3 +608,36 @@ func TestNewAgentRefusesANegativeMaxParallelTools(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+// Two questions at once would be numbered in either order, and one could get
+// the other's answer.
+func TestTwoOrdinaryToolsNeverAskAtOnce(t *testing.T) {
+	for _, recorded := range []bool{true, false} {
+		t.Run(fmt.Sprintf("recorded=%v", recorded), func(t *testing.T) {
+			log := &callLog{}
+			ask := parallelTool(t, "ask", func(ctx context.Context, x string) (any, error) {
+				log.add(x)
+				return ctx.(*Context).AskUser(UserInputRequest{Prompt: x})
+			})
+			ctx := journalContext(newReplayJournal())
+			want, wantAsked, wantRan := ErrToolCannotPause, 0, []string{"a", "b"}
+			if !recorded {
+				delete(ctx.invocation.Metadata, durableActivationV1Capability)
+				want, wantAsked, wantRan = nil, 1, []string{"a"}
+			}
+			_, err := parallelAgent(t, "assistant", callsTo("ask", "a", "b"), WithAgentTools(ask)).Run(ctx, AgentInput{Message: "go"})
+			if want == nil && !IsWaitingForUserInput(err) || want != nil && !errors.Is(err, want) {
+				t.Fatalf("error = %v", err)
+			}
+			asked := 0
+			for _, event := range ctx.Events() {
+				if event.Type == "approval.requested" {
+					asked++
+				}
+			}
+			if asked != wantAsked || !slices.Equal(log.sorted(), wantRan) {
+				t.Errorf("%d questions asked by %v, want %d by %v", asked, log.sorted(), wantAsked, wantRan)
+			}
+		})
+	}
+}
