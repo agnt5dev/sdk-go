@@ -616,6 +616,11 @@ func (c *Client) GetStatus(ctx context.Context, runID string) (*StatusResponse, 
 }
 
 // GetResult returns the terminal result for a run.
+//
+// Every 503, as in a brief outage, returns a result with the Status
+// RunStatusUnknown, whatever its body holds, also when it comes from a proxy.
+// IsError is true for it too, but it doesn't mean the run failed: call again, or
+// use WaitForResult, which keeps trying until its timeout.
 func (c *Client) GetResult(ctx context.Context, runID string) (*RunResponse, error) {
 	response, _, err := c.readResult(ctx, runID)
 	return response, err
@@ -629,6 +634,13 @@ func (c *Client) readResult(ctx context.Context, runID string) (*RunResponse, in
 	}
 	if statusCode == http.StatusNotFound {
 		return syntheticRunResponse(body, statusCode, RunStatusUnknown, "NOT_READY", "Run not found or not complete"), statusCode, nil
+	}
+	if statusCode == http.StatusServiceUnavailable {
+		// The server can't say how the run is. A proxy can answer with a body of
+		// its own, so nothing in it counts as the run's status or output.
+		response := syntheticRunResponse(body, statusCode, RunStatusUnknown, "SERVICE_UNAVAILABLE", "Service unavailable")
+		response.Status, response.StatusCode = RunStatusUnknown, statusCode
+		return response, statusCode, nil
 	}
 	response, err := parseRunResponse(body, statusCode)
 	if err != nil && statusCode >= http.StatusBadRequest {
@@ -1016,12 +1028,21 @@ func inputOrEmptyObject(input any) any {
 	return input
 }
 
+// errNotARun is why an error answer can't be read as a run. Callers return a
+// ClientError with the answer itself.
+var errNotARun = errors.New("agnt5: the error answer isn't about a run")
+
+// parseRunResponse reads a run, or a run's bare output when the JSON has none of
+// a run's fields. An error answer has no output, so there it is an error.
 func parseRunResponse(body []byte, fallbackStatusCode int) (*RunResponse, error) {
 	data, err := decodeJSONMap(body)
 	if err != nil {
 		value, valueErr := decodeJSONValue(body)
 		if valueErr != nil {
 			return nil, err
+		}
+		if fallbackStatusCode >= http.StatusBadRequest {
+			return nil, errNotARun
 		}
 		return &RunResponse{
 			StatusCode: statusCodeFor(RunStatusCompleted, fallbackStatusCode),
@@ -1031,6 +1052,9 @@ func parseRunResponse(body []byte, fallbackStatusCode int) (*RunResponse, error)
 	}
 	wrapped := hasAny(data, "run_id", "runId", "status", "status_code", "error", "error_code", "output", "result")
 	if !wrapped {
+		if fallbackStatusCode >= http.StatusBadRequest {
+			return nil, errNotARun
+		}
 		return &RunResponse{
 			StatusCode: statusCodeFor(RunStatusCompleted, fallbackStatusCode),
 			Status:     RunStatusCompleted,
