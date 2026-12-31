@@ -185,7 +185,7 @@ func RenderSkillsCatalog(skills map[string]Skill) string {
 // NewLoadSkillTool creates the progressive-disclosure tool for a resolved set
 // of skills. Bundled files are materialized into the configured sandbox.
 func NewLoadSkillTool(skills map[string]Skill, sandbox SandboxRunner) (Tool, error) {
-	return NewTool(
+	tool, err := NewTool(
 		"load_skill",
 		func(ctx context.Context, input map[string]any) (any, error) {
 			skillName, _ := input["skill_name"].(string)
@@ -232,6 +232,14 @@ func NewLoadSkillTool(skills map[string]Skill, sandbox SandboxRunner) (Tool, err
 			"required": []string{"skill_name"},
 		}),
 	)
+	if err != nil {
+		return Tool{}, err
+	}
+	for _, skill := range skills {
+		// It writes the skill's files, which the calls after it may use.
+		tool.runsInOrder = tool.runsInOrder || (sandbox != nil && skill.ResourcesDir != "")
+	}
+	return tool, nil
 }
 
 func materializeSkillResources(ctx context.Context, skill Skill, sandbox SandboxRunner) ([]string, error) {

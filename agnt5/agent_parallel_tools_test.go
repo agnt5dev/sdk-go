@@ -339,6 +339,13 @@ func TestGroupToolCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	loader := func(resourcesDir string, sandbox SandboxRunner) Tool {
+		tool, err := NewLoadSkillTool(map[string]Skill{"s": {Name: "s", ResourcesDir: resourcesDir}}, sandbox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tool
+	}
 	unrecordedHost := newContext(context.Background(), Invocation{ID: "i", Metadata: map[string]string{"project_id": "p"}}, nil, "")
 	recorded := journalContext(newReplayJournal())
 	for _, test := range []struct {
@@ -361,6 +368,9 @@ func TestGroupToolCalls(t *testing.T) {
 		{name: "an agent with its caller's sandbox", tools: []Tool{plain("a"), child("b", WithAgentSandbox(shared))}, sandbox: shared, want: "a, b"},
 		{name: "an agent with the sandbox its caller inherited", tools: []Tool{plain("a"), child("b", WithAgentSandbox(shared))}, ctx: insideShared, want: "a, b"},
 		{name: "an agent with the sandbox of its caller's tools", tools: []Tool{sharedTools[2], child("b", WithAgentSandbox(shared))}, want: "sandbox_read_file, b"},
+		{name: "a skill with files", tools: []Tool{loader("dir", shared), plain("a")}, want: "load_skill, a"},
+		{name: "a skill without files", tools: []Tool{loader("", shared), plain("a")}, want: "load_skill a"},
+		{name: "a skill and no sandbox", tools: []Tool{loader("dir", nil), plain("a")}, want: "load_skill a"},
 		{name: "a repeated id", tools: []Tool{plain("a"), plain("b")}, ctx: recorded, ids: []string{"same", "same"}, want: "a, b"},
 		{name: "a hosted run without records", tools: []Tool{plain("a"), plain("b")}, ctx: unrecordedHost, want: "a, b"},
 	} {

@@ -30,7 +30,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Changed
 
 - An agent runs the tool calls of one model reply together instead of one after another. Three lookups that take 2 s each take about 2 s, not 6. The model still gets the results in the order it made the calls, and a resumed run replays the finished calls and runs only the others.
-  - These keep their place in the reply, with nothing running beside them: a tool that has `WithoutDurableToolActivation`, as `AskUserTool` and `RequestApprovalTool` do; a handoff; and the sandbox tools that run code or write files.
+  - These keep their place in the reply, with nothing running beside them: a tool that has `WithoutDurableToolActivation`, as `AskUserTool` and `RequestApprovalTool` do; a handoff; the sandbox tools that run code or write files; and `load_skill`, when the skill can have files to put in the sandbox.
   - Two calls to agents that work in the same sandbox run one after the other, and so do a call to an agent that works in its caller's sandbox and the calls beside it. Handlers of one run can now be called from several goroutines at once.
   - In a hosted run whose runtime doesn't record each tool call, calls still run one at a time. They also do when a worker without `AGNT5_ACTIVATION_ARTIFACT_SHA256` continues a run that may have begun on an earlier version.
   - When one call fails, the others finish. An error that stops the run is raised once they have.
