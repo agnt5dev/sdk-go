@@ -107,7 +107,8 @@ func (a *Agent) groupToolCalls(ctx *Context, calls []ToolCall, handoffs map[stri
 	// Without a record for each call, a replay matches what tools do by the
 	// order it happened in, and calls that overlap could swap places. A run
 	// nobody hosts has no metadata, and nothing replays it.
-	inOrder := !recorded && len(ctx.invocation.Metadata) > 0
+	// A run that went without records earlier has steps matched that way.
+	inOrder := (!recorded && len(ctx.invocation.Metadata) > 0) || ctx.invocation.mayHaveCheckpoints
 	idCounts := map[string]int{}
 	for _, call := range calls {
 		idCounts[call.ID]++

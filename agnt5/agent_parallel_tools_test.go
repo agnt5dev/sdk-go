@@ -476,3 +476,21 @@ func TestToolCallsThatRunTogetherEachKeepWhatTheySave(t *testing.T) {
 		})
 	}
 }
+
+// A run that began on a version without durable steps numbered the steps inside
+// its tools in the order the tools ran.
+func TestAnUpgradedRunKeepsTheStepsThatItsToolCallsFinished(t *testing.T) {
+	runtime := newJournalRuntime()
+	runtime.save("step:work:0", checkpointCreated, []byte(`"did a"`))
+	runtime.save("step:work:1", checkpointCreated, []byte(`"did b"`))
+	look := parallelTool(t, "look", func(ctx context.Context, x string) (any, error) {
+		return Step(ctx.(*Context), "work", func(*Context) (string, error) { return "did " + x + " again", nil })
+	})
+	result, err := parallelAgent(t, "assistant", callsTo("look", "a", "b"), WithAgentTools(look)).Run(continuedRun(runtime), AgentInput{Message: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Response != "did a | did b" {
+		t.Fatalf("the model was sent %q", result.Response)
+	}
+}
