@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
 )
 
 // The runtime gives a step that paused another attempt when the run goes on. The
@@ -243,5 +245,97 @@ func TestAnAgentStopsWhenItsQuestionCouldntBeAsked(t *testing.T) {
 	})
 	if err == nil || len(model.told) > 0 {
 		t.Fatalf("err = %v, and the model read %q", err, model.told)
+	}
+}
+
+// Only a start that the runtime grants makes it safe to ask. Any other answer says
+// that this attempt isn't the one that runs the step.
+func TestNothingIsAskedWhenTheStartOfItsStepIsntGranted(t *testing.T) {
+	for _, outcome := range []pb.BeginActivationOutcome{
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY,
+	} {
+		t.Run(outcome.String(), func(t *testing.T) {
+			client := &writesEngineClient{
+				answer: lateBeginRecordsNothing(func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult {
+					t.Error("the step got an outcome")
+					return &pb.ActivationWriteResult{}
+				}),
+				beginAnswer: func(request *pb.BeginActivationRequest) *pb.BeginActivationResponse {
+					return &pb.BeginActivationResponse{
+						Outcome:      outcome,
+						ActivationId: stepActivationID(request.GetRunId(), request.GetStableKey()),
+						Attempt:      1,
+					}
+				},
+			}
+			ctx := newWritesTestContext(client, "run-1", true)
+			_, err := Step(ctx, "ask", func(ctx *Context) (string, error) {
+				return ctx.AskUser(UserInputRequest{Prompt: "Go on?"})
+			})
+			if !questionNotAsked(err) || !errors.Is(err, ErrActivationContended) {
+				t.Errorf("err = %v, want that nothing was asked", err)
+			}
+			for _, event := range ctx.Events() {
+				if event.Type == "approval.requested" || event.Type == "workflow.paused" {
+					t.Errorf("sent %s", event.Type)
+				}
+			}
+		})
+	}
+}
+
+// Recording the start takes a call to the runtime, and another step can begin
+// meanwhile. The pause would cut it off, so the question waits for it too.
+func TestAQuestionWaitsForAStepThatBeginsWhileItsStartIsRecorded(t *testing.T) {
+	fakeLateBeginClock(t)
+	run := newPausingRun()
+	run.writes = true
+	var workflow *Context
+	asked, begun, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var finishedFirst bool
+	run.onStart = func() {
+		go func() {
+			defer close(finished)
+			_, _ = Step(workflow, "beside", func(*Context) (string, error) {
+				close(begun)
+				// Runs until the question waits for it, or has gone out without waiting.
+				for {
+					activity := workflow.shared.activity
+					activity.mu.Lock()
+					waiting := len(activity.pausing) > 0
+					activity.mu.Unlock()
+					select {
+					case <-asked:
+						return "", nil
+					default:
+					}
+					if waiting {
+						finishedFirst = true
+						return "done", nil
+					}
+					time.Sleep(time.Millisecond)
+				}
+			})
+		}()
+		<-begun
+	}
+	_, err := run.dispatch(t, func(ctx *Context) error {
+		workflow = ctx
+		_, err := Step(ctx, "ask", func(ctx *Context) (string, error) {
+			defer close(asked)
+			return ctx.AskUser(UserInputRequest{Prompt: "Go on?"})
+		})
+		return err
+	})
+	<-finished
+	if !IsWaitingForUserInput(err) {
+		t.Fatalf("err = %v, want the pause", err)
+	}
+	if !finishedFirst {
+		t.Fatal("the run paused while the step beside it was still running")
 	}
 }

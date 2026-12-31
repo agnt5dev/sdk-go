@@ -725,6 +725,22 @@ func (s *contextShared) recordStartOf(ctx *Context, activationID string) error {
 	return step.recordStartNow(ctx)
 }
 
+// confirmStartOf records a step's start and fails unless the step now runs under
+// it. A child can go on without that, as its own begin gets the runtime's answer.
+// A question can't: nothing after it would show that the step hadn't started.
+func (s *contextShared) confirmStartOf(ctx *Context, activationID string) error {
+	if err := s.recordStartOf(ctx, activationID); err != nil {
+		return err
+	}
+	s.writes.mu.Lock()
+	step := s.writes.unstarted[activationID]
+	s.writes.mu.Unlock()
+	if step == nil || step.started != nil || step.admittedBegin() != nil {
+		return nil
+	}
+	return newActivationError(ActivationErrorContended, "the runtime didn't start the step that asks a question", activationID, step.attempt, nil)
+}
+
 // settleStartOf makes startRecorded certain, before a pause that ends the attempt:
 // a start that is being recorded is waited for, and one that isn't is dropped.
 func (s *contextShared) settleStartOf(activationID string) {

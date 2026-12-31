@@ -107,6 +107,16 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 		c.emitHITLResume(pauseIndex, response)
 		return response, nil
 	}
+	// The runtime keeps a run that asked inside a step from workers that would
+	// mix up its answers. It can only tell when it knows that the step started,
+	// and a step that is saved with one write hasn't said so yet. This comes
+	// before the wait below: a step that begins during this call would otherwise
+	// still be running when the run pauses, and be cut off.
+	for _, activationID := range c.enclosingActivations {
+		if err := c.shared.confirmStartOf(c, activationID); err != nil {
+			return "", &questionNotAskedError{&unrecordedToolCallError{err}}
+		}
+	}
 	// Pausing releases the run lease and a person may take days to answer, so
 	// let other steps finish first: under a released lease they never can. This
 	// comes before the metadata below, so the checkpoint holds the steps they
@@ -114,14 +124,6 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	// that hasn't happened.
 	if err := c.shared.activity.waitToPause(c, c.enclosingActivations); err != nil {
 		return "", err
-	}
-	// The runtime keeps a run that asked inside a step from workers that would
-	// mix up its answers. It can only tell when it knows that the step started,
-	// and a step that is saved with one write hasn't said so yet.
-	for _, activationID := range c.enclosingActivations {
-		if err := c.shared.recordStartOf(c, activationID); err != nil {
-			return "", &questionNotAskedError{&unrecordedToolCallError{err}}
-		}
 	}
 	stepName := fmt.Sprintf("wait_for_user_%d", pauseIndex)
 	stepCorrelationID := newCorrelationID("step")
