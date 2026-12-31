@@ -51,6 +51,31 @@ func isOpenAIReasoningModel(model string) bool {
 // since dropping a sampling parameter degrades quietly while sending one fails
 // the call.
 func claudeRejectsSamplingParams(model string) bool {
+	return claudeIsNewerThan(model, func(family string) int {
+		if family == "haiku" {
+			return 5
+		}
+		return 6
+	})
+}
+
+// claudeAcceptsEffort reports whether a Claude model takes
+// `output_config.effort`: Opus from 4.5, Sonnet from 4.6, Haiku from 5, and
+// every later family. Older ones fail the call.
+func claudeAcceptsEffort(model string) bool {
+	return claudeIsNewerThan(model, func(family string) int {
+		if family == "opus" {
+			return 4
+		}
+		return 5
+	})
+}
+
+// claudeIsNewerThan reports whether a Claude model is newer than its family's
+// cutoff, a minor version of Claude 4. A new or unrecognised Claude model
+// counts as newer; any other model doesn't. Version-first ids
+// (claude-3-5-haiku) are all 3.x or older.
+func claudeIsNewerThan(model string, lastMinor func(family string) int) bool {
 	name := bareModelName(model)
 	rest, ok := strings.CutPrefix(name, "claude-")
 	if !ok {
@@ -77,17 +102,11 @@ func claudeRejectsSamplingParams(model string) bool {
 	if len(version) == 0 {
 		return true
 	}
-	// Newest accepting version per family: Haiku 4.5, Opus/Sonnet 4.6.
-	// Version-first ids (claude-3-5-haiku) are all 3.x or older.
-	lastMinor := 6
-	if family == "haiku" {
-		lastMinor = 5
-	}
 	minor := 0
 	if len(version) > 1 {
 		minor = version[1]
 	}
-	return version[0] > 4 || (version[0] == 4 && minor > lastMinor)
+	return version[0] > 4 || (version[0] == 4 && minor > lastMinor(family))
 }
 
 // claudeDefaultMaxTokens is the output budget for a Claude call that sets
