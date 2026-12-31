@@ -101,3 +101,27 @@ func TestClientWaitForResultDoesNotTryAgainPastItsEnd(t *testing.T) {
 		}
 	}
 }
+
+// A 503 says nothing about the run, whatever its body looks like: a proxy's own
+// JSON must not read as the run's output.
+func TestClientGetResultIsUnknownOn503(t *testing.T) {
+	for _, body := range []string{
+		`{}`,
+		`{"message":"restarting"}`,
+		`{"status":"completed"}`,
+		`"restarting"`,
+		`<html>`,
+		``,
+		`{"error":"the server can't be reached right now","error_code":"LEADER_UNAVAILABLE","retry_after_seconds":1}`,
+	} {
+		client := unavailableAt(t, nil, []int32{1}, body)
+		result, err := client.GetResult(context.Background(), "run-5")
+		if err != nil {
+			t.Errorf("body %q: error=%v", body, err)
+			continue
+		}
+		if result.Status != RunStatusUnknown || result.StatusCode != http.StatusServiceUnavailable || result.IsSuccess() || !result.IsError() || result.Error == nil {
+			t.Errorf("body %q: result=%#v", body, result)
+		}
+	}
+}

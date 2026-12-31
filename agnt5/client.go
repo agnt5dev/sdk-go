@@ -630,6 +630,13 @@ func (c *Client) readResult(ctx context.Context, runID string) (*RunResponse, in
 	if statusCode == http.StatusNotFound {
 		return syntheticRunResponse(body, statusCode, RunStatusUnknown, "NOT_READY", "Run not found or not complete"), statusCode, nil
 	}
+	if statusCode == http.StatusServiceUnavailable {
+		// The server can't say how the run is. A proxy can answer with a body of
+		// its own, so nothing in it counts as the run's status or output.
+		response := syntheticRunResponse(body, statusCode, RunStatusUnknown, "SERVICE_UNAVAILABLE", "Service unavailable")
+		response.Status, response.StatusCode = RunStatusUnknown, statusCode
+		return response, statusCode, nil
+	}
 	response, err := parseRunResponse(body, statusCode)
 	if err != nil && statusCode >= http.StatusBadRequest {
 		return nil, statusCode, &ClientError{Method: http.MethodGet, URL: endpoint, StatusCode: statusCode, Body: string(body)}
