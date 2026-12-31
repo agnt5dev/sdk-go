@@ -28,12 +28,15 @@ type pausingRuntime struct {
 	outputs  map[string][]byte
 	results  map[string][]byte
 	failures map[string]*pb.FailActivationRequest
+	// inputs has what each model call and child agent was begun with.
+	inputs map[string]string
 }
 
 func newPausingRuntime() *pausingRuntime {
 	return &pausingRuntime{
 		statuses: map[string]pb.ActivationStatus{}, attempts: map[string]uint32{}, keys: map[string]string{},
 		outputs: map[string][]byte{}, results: map[string][]byte{}, failures: map[string]*pb.FailActivationRequest{},
+		inputs: map[string]string{},
 	}
 }
 
@@ -42,6 +45,14 @@ func (r *pausingRuntime) BeginActivation(_ context.Context, request *pb.BeginAct
 	defer r.mu.Unlock()
 	id := activationID(request.GetProjectId(), request.GetRunId(), request.GetParentActivationId(), request.GetKind(), request.GetStableKey())
 	response := &pb.BeginActivationResponse{ActivationId: id, Attempt: r.attempts[id]}
+	if kind := request.GetKind(); kind == pb.ActivationKind_ACTIVATION_KIND_MODEL || kind == pb.ActivationKind_ACTIVATION_KIND_CHILD {
+		input := string(request.GetInputDigest())
+		if before, begun := r.inputs[id]; begun && before != input {
+			response.Outcome = pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT
+			return response, nil
+		}
+		r.inputs[id] = input
+	}
 	switch r.statuses[id] {
 	case pb.ActivationStatus_ACTIVATION_STATUS_UNSPECIFIED, pb.ActivationStatus_ACTIVATION_STATUS_RETRY_READY:
 		r.attempts[id]++
@@ -54,7 +65,7 @@ func (r *pausingRuntime) BeginActivation(_ context.Context, request *pb.BeginAct
 		response.ReplayResult = inlineActivationPayload(r.outputs[id])
 	case pb.ActivationStatus_ACTIVATION_STATUS_FAILED:
 		response.Outcome = pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME
-		response.UnknownOutcome = &pb.ActivationUnknownOutcomeReceipt{ErrorCode: r.failures[id].GetErrorCode()}
+		response.UnknownOutcome = &pb.ActivationUnknownOutcomeReceipt{ErrorCode: r.failures[id].GetErrorCode(), ErrorData: r.failures[id].GetErrorData()}
 	default:
 		response.Outcome = pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT
 	}
@@ -121,15 +132,74 @@ func (r *pausingRuntime) before(parentID, key string, kind pb.ActivationKind, st
 type pausingRun struct {
 	runtime  *pausingRuntime
 	metadata map[string]string
-	attempt  int
-	log      []string
+	// kept is what the runtime has of the run. Each pause adds to it, so after a
+	// timer it still has what the last question's pause saved, and after an answer
+	// the continuation of the last timer.
+	kept map[string]string
+	// keepsAnswer is a runtime that still sends the last answer after a timer.
+	keepsAnswer bool
+	attempt     int
+	log         []string
 	// unhashed is a worker whose artifact hash isn't configured, so the run
 	// may have begun on a version that then used no durable steps.
 	unhashed bool
+	// writes records a step with one write on the run's first dispatch.
+	writes bool
+}
+
+// workerCrash ends a dispatch as the loss of its worker does.
+type workerCrash struct{}
+
+// oneWriteRuntime also takes a step as one write after the step has run.
+type oneWriteRuntime struct{ *pausingRuntime }
+
+func (r oneWriteRuntime) activationWritesAvailable() bool { return true }
+
+func (r oneWriteRuntime) queueActivationWrite(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) activationWriteWait {
+	result, err := r.WriteActivation(ctx, target, write)
+	return func() (*pb.ActivationWriteResult, error) { return result, err }
+}
+
+func (r oneWriteRuntime) WriteActivation(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
+	request := write.GetBegin()
+	id := activationID(target.ProjectID, target.RunID, request.GetParentActivationId(), request.GetKind(), request.GetStableKey())
+	r.mu.Lock()
+	status, attempt := r.statuses[id], r.attempts[id]
+	r.mu.Unlock()
+	if status != pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE {
+		begin, err := r.BeginActivation(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		attempt = begin.GetAttempt()
+		if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE || attempt != write.GetAttempt() {
+			return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_DECIDED, Decision: begin}, nil
+		}
+	}
+	result := &pb.ActivationWriteResult{
+		Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN, ActivationId: id, Attempt: attempt,
+		FenceToken: []byte("fence"), Status: pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE,
+	}
+	if completed := write.GetCompleted(); completed != nil {
+		completed.ActivationId = id
+		if _, err := r.CompleteActivation(ctx, completed); err != nil {
+			return nil, err
+		}
+		result.Status = pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED
+	}
+	if failed := write.GetFailed(); failed != nil {
+		failed.ActivationId = id
+		response, err := r.FailActivation(ctx, failed)
+		if err != nil {
+			return nil, err
+		}
+		result.Status = response.GetStatus()
+	}
+	return result, nil
 }
 
 func newPausingRun() *pausingRun {
-	return &pausingRun{runtime: newPausingRuntime(), metadata: map[string]string{}}
+	return &pausingRun{runtime: newPausingRuntime(), metadata: map[string]string{}, kept: map[string]string{}}
 }
 
 func (r *pausingRun) step(ctx *Context, name string) error {
@@ -141,16 +211,43 @@ func (r *pausingRun) step(ctx *Context, name string) error {
 func (r *pausingRun) dispatch(t *testing.T, workflow func(*Context) error) (paused bool, err error) {
 	t.Helper()
 	metadata := newActivationTestContext(nil).invocation.Metadata
-	maps.Copy(metadata, r.metadata)
+	maps.Copy(r.kept, r.metadata)
+	if _, answered := r.metadata["user_response"]; !answered && !r.keepsAnswer {
+		delete(r.kept, "user_response")
+	}
+	maps.Copy(metadata, r.kept)
 	metadata[durableSuspensionV1Capability], metadata[resumeStateByReferenceV1Capability] = "true", "true"
 	invocation := Invocation{
 		ID: "invocation-1", RunID: "run-1", ComponentName: "workflow", ComponentType: ComponentTypeWorkflow,
 		LeaseID: "lease-1", Attempt: r.attempt, Metadata: mergeDurableContinuation(metadata),
 	}
 	invocation.mayHaveCheckpoints = r.unhashed && invocation.continued()
-	ctx := newContext(context.Background(), invocation, r.runtime, "project-1")
-	err = workflow(ctx)
+	var writer stepCheckpointWriter = r.runtime
+	if r.writes && len(r.runtime.statuses) == 0 {
+		invocation.Metadata[activationWritesV1Capability] = "true"
+		writer = oneWriteRuntime{r.runtime}
+	}
+	ctx := newContext(context.Background(), invocation, writer, "project-1")
+	invocation.Metadata = mergeDurableContinuation(r.metadata)
+	newest := newContext(context.Background(), invocation, writer, "project-1")
+	if got, want := ctx.userResponsesJSON()+ctx.completedStepsJSON(), newest.userResponsesJSON()+newest.completedStepsJSON(); got != want {
+		t.Errorf("the run goes on from %s, but its last pause saved %s", got, want)
+	}
+	crashed := func() (crashed bool) {
+		defer func() {
+			if cause := recover(); cause != nil {
+				if _, crashed = cause.(workerCrash); !crashed {
+					panic(cause)
+				}
+			}
+		}()
+		err = workflow(ctx)
+		return false
+	}()
 	r.runtime.releaseOpen()
+	if crashed {
+		return true, nil
+	}
 	var suspended *durableSleepSuspensionError
 	if !errors.As(err, &suspended) {
 		return false, err

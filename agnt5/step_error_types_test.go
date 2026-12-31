@@ -124,7 +124,7 @@ func TestReplayedStepErrorNeverPausesTheRun(t *testing.T) {
 		}
 		_ = charge()
 		for _, recorded := range journal.failures {
-			recorded.ErrorData = stepFailureRequest(fmt.Errorf("charge: %w", pause), false, time.Now()).GetErrorData()
+			recorded.ErrorData = stepFailureRequest(&Context{}, fmt.Errorf("charge: %w", pause), false, time.Now()).GetErrorData()
 		}
 		err := charge()
 		if !errors.Is(err, ErrActivationUnknownOutcome) || len(journal.failures) != 1 {

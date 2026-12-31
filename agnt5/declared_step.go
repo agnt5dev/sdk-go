@@ -144,6 +144,11 @@ func (s *DeclaredStep[In, Out]) Execute(ctx *Context, input In, key string) (out
 	ctx.enclosingActivations = append(slices.Clip(ctx.enclosingActivations), reservation)
 	ctx, finish := ctx.startTelemetrySpan("workflow.step." + s.name)
 	defer finishTelemetryScope(finish, &err)
+	defer func() {
+		if err == nil {
+			ctx.finishedStep()
+		}
+	}()
 	for {
 		result, callErr := runActivatedStep(ctx, s.name, stepKey, plan, func(parent context.Context, cid string) (Out, error) {
 			scope := stepScope(ctx, parent).withParentCorrelationID(cid)

@@ -485,5 +485,10 @@ receipt, err := agnt5.Step(ctx, "charge_payment", func(ctx *agnt5.Context) (Rece
 When the step name is a function registered with `WithRetry`, the step retries
 its closure with that policy; otherwise the closure runs once. A retried
 attempt runs the whole closure again, so do not change captured values before
-returning an error, and give nested work an explicit key (`StepWithKey`) when
-it must not run twice.
+returning an error. Steps inside it that finished return their results, and the
+one that failed runs again. The same holds inside a declared step. It is only
+for steps that the closure calls itself: steps that it calls from goroutines run
+again in every attempt, whether they finished or failed. So does a step of the
+closure itself, if a goroutine calls one of the same name. To keep the result of
+one, give it a key (`StepWithKey`). To try it again too, use `NewStep` with
+`MaxAttempts`.

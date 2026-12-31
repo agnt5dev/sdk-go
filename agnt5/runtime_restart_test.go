@@ -3,6 +3,7 @@ package agnt5
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -63,6 +64,47 @@ func TestRestartWorkerProcess(t *testing.T) {
 		_, err := Step(ctx, "outer", func(ctx *Context) (string, error) { return pausing(ctx, name) })
 		return err
 	}
+	// The body of a step that is tried three times: a step inside it fails once,
+	// and it fails itself once after a pause. failOnce notes a failure in the
+	// file, as another worker may come next.
+	failOnce := func(name string) error {
+		content, err := os.ReadFile(effects)
+		if err != nil || slices.Contains(strings.Fields(string(content)), name) {
+			return err
+		}
+		if _, err := record(name)(nil); err != nil {
+			return err
+		}
+		return errors.New(name)
+	}
+	exitOnce := false
+	retrying := func(ctx *Context, _ string) (string, error) {
+		if exitOnce && ctx.Attempt() > 0 && failOnce("worker-lost") != nil {
+			os.Exit(0)
+		}
+		if _, err := Step(ctx, "reserve", record("reserve")); err != nil {
+			return "", err
+		}
+		if _, err := Step(ctx, "charge", func(ctx *Context) (string, error) {
+			if _, err := Step(ctx, "check", record("check")); err != nil {
+				return "", err
+			}
+			if err := failOnce("charge-failed"); err != nil {
+				return "", err
+			}
+			return record("charge")(ctx)
+		}); err != nil {
+			return "", err
+		}
+		if err := ctx.Sleep(3 * time.Second); err != nil {
+			return "", err
+		}
+		return "after", failOnce("outer-failed")
+	}
+	retried, err := NewStep("retried", retrying, StepConfig{MaxAttempts: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The workflow's own pauses come after a step that had one. A run that
 	// numbers them with the step's skips the second, and has no timer for it.
 	thenPauseTwice := func(step func(*Context, string) error) func(*Context, map[string]any) (string, error) {
@@ -98,6 +140,9 @@ func TestRestartWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker("sdk-restart-tests")
+	if err := RegisterFunction(worker, "retried", retrying, WithRetry(9, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
 	for name, workflow := range map[string]func(*Context, map[string]any) (string, error){
 		"pause_between_steps": func(ctx *Context, _ map[string]any) (string, error) {
 			if _, err := Step(ctx, "before", record("before")); err != nil {
@@ -120,6 +165,16 @@ func TestRestartWorkerProcess(t *testing.T) {
 				}
 			}
 			return Step(ctx, "after", record("after"))
+		},
+		"retry_step": func(ctx *Context, _ map[string]any) (string, error) {
+			return Step(ctx, "retried", func(ctx *Context) (string, error) { return retrying(ctx, "") })
+		},
+		"retry_declared_step_on_a_lost_worker": func(ctx *Context, _ map[string]any) (string, error) {
+			exitOnce = true
+			return retried.Execute(ctx, "", "once")
+		},
+		"retry_declared_step": func(ctx *Context, _ map[string]any) (string, error) {
+			return retried.Execute(ctx, "", "once")
 		},
 		"ask_then_ask_in_step": askTwice(func(ctx *Context) error {
 			_, err := Step(ctx, "ask", func(ctx *Context) (string, error) { return askInStep(ctx, "") })
@@ -152,7 +207,16 @@ func TestPausesInsideStepsOnARealRuntime(t *testing.T) {
 	t.Parallel()
 	once := []string{"outer-before", "outer-after", "between", "after"}
 	repeated := []string{"first-before", "first-after", "second-before", "second-after", "after"}
+	retried := []string{"reserve", "check", "charge-failed", "charge", "outer-failed"}
 	for name, run := range map[string]realRuntimeRun{
+		"retried Step": {workflow: "retry_step", ran: retried, pauses: 1},
+		"retried Step, worker killed in the pause": {workflow: "retry_step", killWorker: true, ran: retried, pauses: 1},
+		"retried NewStep":                          {workflow: "retry_declared_step", ran: retried, pauses: 1},
+		"retried NewStep, worker lost between tries": {
+			workflow: "retry_declared_step_on_a_lost_worker", losesWorker: true,
+			ran: []string{"reserve", "check", "charge-failed", "worker-lost", "charge", "outer-failed"}, pauses: 1,
+		},
+		"retried NewStep, worker killed in the pause": {workflow: "retry_declared_step", killWorker: true, ran: retried, pauses: 1},
 		"Step":                                {workflow: "pause_in_step", ran: once, pauses: 3},
 		"Step, with a hash":                   {workflow: "pause_in_step", hash: true, ran: once, pauses: 3},
 		"Step, worker killed in the pause":    {workflow: "pause_in_step", killWorker: true, ran: once, pauses: 3},
@@ -223,8 +287,10 @@ type realRuntimeRun struct {
 	hash bool
 	// killWorker kills the worker in the run's first pause and starts another.
 	killWorker bool
-	ran        []string
-	pauses     int
+	// losesWorker says that the worker ends on its own, before the first pause.
+	losesWorker bool
+	ran         []string
+	pauses      int
 }
 
 type realRuntime struct {
@@ -302,8 +368,14 @@ func runOnRealRuntime(t *testing.T, want realRuntimeRun) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if want.losesWorker {
+		if err := first.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		runtime.startWorker("second-worker")
+	}
 	// A pause kept inside the worker never gets here.
-	waitUntil(t, "the runtime to hold the pause", 30*time.Second, func() bool {
+	waitUntil(t, "the runtime to hold the pause", 3*time.Minute, func() bool {
 		return len(runtime.events(run.RunID, "timer.scheduled")) > 0
 	})
 	if want.killWorker {
