@@ -168,6 +168,9 @@ func runChildAgent(
 			nil,
 		)}
 	}
+	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+		ctx.shared.skippedEarlierStep(0)
+	}
 	// These say the child can't go ahead now, not how it ended.
 	switch begin.GetOutcome() {
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT,

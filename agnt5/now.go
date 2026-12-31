@@ -139,7 +139,8 @@ func (c *runClock) observe(ns int64) int64 {
 // replayed one, which skips its body, doesn't shift the reads after it.
 type nowReads struct {
 	// path is the enclosing steps' keys, on a runtime that remembers steps by
-	// key alone.
+	// key alone. Each has its length before it: a key can hold any text, and
+	// no two lists of keys may give the same path.
 	path string
 
 	mu   sync.Mutex
@@ -157,6 +158,7 @@ func (r *nowReads) nextKey() string {
 // withKeyedStep scopes the body of a step remembered by key alone.
 func (c *Context) withKeyedStep(stepKey string) *Context {
 	child := c.withParentCorrelationID(c.parentCID)
-	child.nowReads = &nowReads{path: c.nowReads.path + stepKey + "/"}
+	child.nowReads = &nowReads{path: c.nowReads.path + intString(len(stepKey)) + ":" + stepKey + "/"}
+	child.body = c.shared.inside(c.body, child.nowReads.path, 0)
 	return child
 }

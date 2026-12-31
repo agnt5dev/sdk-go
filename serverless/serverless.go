@@ -107,7 +107,7 @@ type Context struct {
 	Metadata      map[string]string
 	deadline      time.Time
 	yieldMargin   time.Duration
-	steps         map[string]json.RawMessage
+	steps         *savedSteps
 	events        []Event
 	agentSessions map[string]AgentSessionCheckpoint
 	pauseIndex    int
@@ -176,28 +176,62 @@ func registerTyped[In any, Out any](h *Handler, kind, name string, fn func(*Cont
 	return nil
 }
 
+// Step runs a named step and saves its result, so an invocation that resumes the
+// run returns it instead of running the step again. Each call is its own step,
+// also when two calls have the same name: they are told apart by their order, so
+// don't start steps of one name at the same time.
+//
+// A step can be called inside another step's function, but only from the
+// goroutine that function runs in. A call from a goroutine the function starts
+// can't be told from one the workflow makes itself. When the run resumes, a later
+// step with the same name can then get its result. If you need such a call, give
+// it a name that nothing else in the workflow uses.
+//
+// When a workflow goes on from a failed step to another call of its name, a
+// resumed run gets that error again. errors.Is then knows a sentinel by its type
+// and text, because a sentinel is another value in each process. So give each
+// sentinel that you check a text of its own.
 func Step[T any](ctx *Context, name string, fn func(context.Context) (T, error)) (T, error) {
 	var zero T
 	if ctx == nil || fn == nil || strings.TrimSpace(name) == "" {
 		return zero, errors.New("serverless step requires a context, name, and function")
 	}
-	key := "step:" + strings.TrimSpace(name)
-	if raw, ok := ctx.steps[key]; ok {
-		if err := json.Unmarshal(raw, &zero); err != nil {
-			return zero, fmt.Errorf("decode checkpoint %q: %w", key, err)
-		}
-		return zero, nil
-	}
-	value, err := fn(ctx)
+	return runStep(ctx, ctx.savedSteps().next(strings.TrimSpace(name)), fn)
+}
+
+func runStep[T any](ctx *Context, call stepCall, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
+	steps := ctx.savedSteps()
+	raw, found, err := steps.result(call)
 	if err != nil {
 		return zero, err
 	}
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return zero, fmt.Errorf("encode checkpoint %q: %w", key, err)
+	if found {
+		if err := json.Unmarshal(raw, &zero); err != nil {
+			return zero, fmt.Errorf("decode the saved result of step %q: %w", call.name, err)
+		}
+		return zero, nil
 	}
-	ctx.steps[key] = raw
+	var value T
+	steps.run(call, func() { value, err = fn(ctx) })
+	if err == nil {
+		if raw, err = json.Marshal(value); err != nil {
+			err = fmt.Errorf("encode the result of step %q: %w", call.name, err)
+		}
+	}
+	if err != nil {
+		steps.fail(ctx, call, err)
+		return zero, err
+	}
+	steps.save(call, raw)
 	return value, nil
+}
+
+func (c *Context) savedSteps() *savedSteps {
+	if c.steps == nil {
+		c.steps = newSavedSteps(map[string]json.RawMessage{})
+	}
+	return c.steps
 }
 
 func (c *Context) YieldIfNeeded() error {
@@ -207,6 +241,8 @@ func (c *Context) YieldIfNeeded() error {
 	return &Suspension{Reason: "budget"}
 }
 
+// Sleep pauses the run. Each call is its own pause, also when two calls have the
+// same name, or no name and the same duration.
 func (c *Context) Sleep(duration time.Duration, name string) error {
 	if duration < 0 {
 		return errors.New("serverless sleep duration must be non-negative")
@@ -217,7 +253,8 @@ func (c *Context) Sleep(duration time.Duration, name string) error {
 	if strings.TrimSpace(name) == "" {
 		name = "sleep_" + strconv.FormatInt(duration.Milliseconds(), 10) + "ms"
 	}
-	started, err := Step(c, name, func(context.Context) (int64, error) { return time.Now().UnixMilli(), nil })
+	call := c.savedSteps().next(strings.TrimSpace(name))
+	started, err := runStep(c, call, func(context.Context) (int64, error) { return time.Now().UnixMilli(), nil })
 	if err != nil {
 		return err
 	}
@@ -225,7 +262,7 @@ func (c *Context) Sleep(duration time.Duration, name string) error {
 	if time.Now().UnixMilli() >= ready {
 		return nil
 	}
-	return &Suspension{Reason: "timer", ReadyAtMS: ready, TimerKey: name}
+	return &Suspension{Reason: "timer", ReadyAtMS: ready, TimerKey: c.steps.timerKey(call)}
 }
 
 func (c *Context) Emit(event Event) {
@@ -297,10 +334,11 @@ func (h *Handler) serveInvoke(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, http.StatusNotFound, "WORKERLESS_COMPONENT_NOT_FOUND", "serverless component was not found")
 		return
 	}
-	ctx := &Context{Context: r.Context(), RunID: payload.RunID, Attempt: payload.Attempt, ComponentName: payload.ComponentName, Metadata: payload.Metadata, steps: payload.Checkpoint.Steps, events: []Event{}, agentSessions: payload.Checkpoint.AgentSessions}
-	if ctx.steps == nil {
-		ctx.steps = make(map[string]json.RawMessage)
+	ctx := &Context{Context: r.Context(), RunID: payload.RunID, Attempt: payload.Attempt, ComponentName: payload.ComponentName, Metadata: payload.Metadata, events: []Event{}, agentSessions: payload.Checkpoint.AgentSessions}
+	if payload.Checkpoint.Steps == nil {
+		payload.Checkpoint.Steps = make(map[string]json.RawMessage)
 	}
+	ctx.steps = newSavedSteps(payload.Checkpoint.Steps)
 	if ctx.agentSessions == nil {
 		ctx.agentSessions = make(map[string]AgentSessionCheckpoint)
 	}
@@ -309,7 +347,7 @@ func (h *Handler) serveInvoke(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx.yieldMargin = time.Duration(payload.Budget.YieldBeforeTimeoutMS) * time.Millisecond
 	output, invokeErr := item.invoke(ctx, input)
-	checkpoint := checkpointEnvelope{Steps: ctx.steps, AgentSessions: ctx.agentSessions}
+	checkpoint := checkpointEnvelope{Steps: ctx.steps.values, AgentSessions: ctx.agentSessions}
 	var suspension *Suspension
 	if errors.As(invokeErr, &suspension) {
 		response := map[string]any{"status": "suspended", "reason": suspension.Reason, "checkpoint": checkpoint, "events": ctx.events}

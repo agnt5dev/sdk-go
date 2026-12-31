@@ -248,7 +248,9 @@ func runToolCalls(ctx *Context, runs []*toolCallRun, finished func(*toolCallRun)
 // the model.
 func (r *toolCallRun) stopsRun() bool {
 	var unrecorded *unrecordedToolCallError
-	return IsWaitingForUserInput(r.err) || errors.Is(r.err, ErrToolCannotPause) || errors.As(r.err, &unrecorded)
+	return IsWaitingForUserInput(r.err) || errors.Is(r.err, ErrToolCannotPause) || errors.As(r.err, &unrecorded) ||
+		// Nor may its model go on when a question couldn't be asked.
+		errors.Is(r.err, ErrNondeterministicReplay)
 }
 
 // firstToolCallStop returns the call that stops the run, or nil. A pause

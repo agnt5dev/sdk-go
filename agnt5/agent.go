@@ -395,7 +395,7 @@ func (a *Agent) Run(ctx *Context, input AgentInput) (AgentResult, error) {
 			result := AgentResult{
 				AgentName:       a.Name,
 				Response:        resp.Content,
-				Messages:        cloneMessages(messages),
+				Messages:        resultMessages(messages),
 				ToolCalls:       len(toolCalls),
 				ToolCallDetails: cloneAgentToolCalls(toolCalls),
 			}
@@ -901,7 +901,7 @@ func (a *Agent) runHandoff(
 	final := AgentResult{
 		AgentName:       a.Name,
 		Response:        result.Response,
-		Messages:        append(cloneMessages(messages), result.Messages...),
+		Messages:        append(resultMessages(messages), result.Messages...),
 		ToolCalls:       len(toolCalls),
 		ToolCallDetails: cloneAgentToolCalls(toolCalls),
 		HandoffTo:       handoff.Agent.Name,

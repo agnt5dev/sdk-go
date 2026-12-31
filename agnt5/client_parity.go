@@ -245,6 +245,7 @@ func (c *Client) Eval(ctx context.Context, request EvalRequest, opts ...RunOptio
 func (c *Client) Chat(ctx context.Context, agent string, message ChatMessage, opts ...RunOption) (*ChatResponse, error) {
 	config := newRunConfig(opts...)
 	headers := c.requestHeaders(config.sessionID, config.userID, config.tenant, config.headers)
+	nameCallingRun(ctx, headers)
 	metadata := make(map[string]string, len(message.Metadata))
 	for key, value := range message.Metadata {
 		text, ok := value.(string)

@@ -70,7 +70,7 @@ func TestAskUserReturnsReplayedResponse(t *testing.T) {
 		ID:            "run-1",
 		RunID:         "run-1",
 		ComponentType: ComponentTypeWorkflow,
-		Metadata:      map[string]string{"pause_index": "0", "user_response": "Alice"},
+		Metadata:      map[string]string{"pause_index": "0", "step_events": `{"q:0":"0"}`, "user_response": "Alice"},
 	}, nil, "")
 
 	response, err := ctx.AskUser(UserInputRequest{Prompt: "Name?", Type: HITLText})
@@ -91,7 +91,7 @@ func TestAskUserDecodesTypedEntryInMultiselectAnswer(t *testing.T) {
 		RunID:         "run-1",
 		ComponentType: ComponentTypeWorkflow,
 		// The pause recorded its question type; the gateway returns it with the answer.
-		Metadata: map[string]string{"pause_index": "0", "input_type": "multiselect", "user_response": `["ai","__custom__:Rust"]`},
+		Metadata: map[string]string{"pause_index": "0", "step_events": `{"q:0":"0"}`, "input_type": "multiselect", "user_response": `["ai","__custom__:Rust"]`},
 	}, nil, "")
 
 	response, err := ctx.AskUser(UserInputRequest{Prompt: "Topics?", Type: HITLMultiSelect, AllowCustom: true})
@@ -109,7 +109,7 @@ func TestAskUserKeepsLiteralArrayAnsweringATextQuestion(t *testing.T) {
 		ID:            "run-1",
 		RunID:         "run-1",
 		ComponentType: ComponentTypeWorkflow,
-		Metadata:      map[string]string{"pause_index": "0", "input_type": "text", "user_response": answer},
+		Metadata:      map[string]string{"pause_index": "0", "step_events": `{"q:0":"0"}`, "input_type": "text", "user_response": answer},
 	}, nil, "")
 
 	response, err := ctx.AskUser(UserInputRequest{Prompt: "Anything else?", Type: HITLText})

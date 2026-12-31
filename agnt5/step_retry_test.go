@@ -141,6 +141,10 @@ func (w *failingCompletionWriter) Checkpoint(_ context.Context, req *pb.Checkpoi
 	return &pb.CheckpointResponse{}, nil
 }
 
+func (*failingCompletionWriter) FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return &pb.FindByStepKeyResponse{}, nil
+}
+
 func TestStepDoesNotRetryAFailedCompletionCheckpoint(t *testing.T) {
 	writer := &failingCompletionWriter{err: errors.New("checkpoint unavailable")}
 	ctx := newContext(context.Background(), Invocation{ID: "run-1", RunID: "run-1", ComponentName: "research", ComponentType: ComponentTypeWorkflow}, writer, "project-1")

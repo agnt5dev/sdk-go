@@ -29,7 +29,10 @@ type Client struct {
 	apiKey       string
 	tenantID     string
 	deploymentID string
-	httpClient   *http.Client
+	// ambientDeployment is set when deploymentID came from the environment and
+	// not from the caller.
+	ambientDeployment bool
+	httpClient        *http.Client
 }
 
 type clientConfig struct {
@@ -135,11 +138,12 @@ func NewClient(gatewayURL string, opts ...ClientOption) (*Client, error) {
 	}
 
 	return &Client{
-		gatewayURL:   parsed,
-		apiKey:       apiKey,
-		tenantID:     tenantID,
-		deploymentID: deploymentID,
-		httpClient:   httpClient,
+		gatewayURL:        parsed,
+		apiKey:            apiKey,
+		tenantID:          tenantID,
+		deploymentID:      deploymentID,
+		ambientDeployment: config.deploymentID == nil,
+		httpClient:        httpClient,
 	}, nil
 }
 
@@ -541,6 +545,7 @@ func WithSubmitIdempotencyKey(key string) SubmitOption {
 func (c *Client) Run(ctx context.Context, component string, input any, opts ...RunOption) (*RunResponse, error) {
 	config := newRunConfig(opts...)
 	headers := c.requestHeaders(config.sessionID, config.userID, config.tenant, config.headers)
+	nameCallingRun(ctx, headers)
 	if config.idempotencyKey != nil {
 		headers.Set("Idempotency-Key", *config.idempotencyKey)
 	}
@@ -582,6 +587,7 @@ func (c *Client) Submit(ctx context.Context, component string, input any, opts .
 		}
 	}
 	headers := c.requestHeaders("", "", config.tenant, nil)
+	nameCallingRun(ctx, headers)
 	if config.idempotencyKey != nil {
 		headers.Set("Idempotency-Key", *config.idempotencyKey)
 	}
@@ -610,25 +616,41 @@ func (c *Client) GetStatus(ctx context.Context, runID string) (*StatusResponse, 
 }
 
 // GetResult returns the terminal result for a run.
+//
+// Every 503, as in a brief outage, returns a result with the Status
+// RunStatusUnknown, whatever its body holds, also when it comes from a proxy.
+// IsError is true for it too, but it doesn't mean the run failed: call again, or
+// use WaitForResult, which keeps trying until its timeout.
 func (c *Client) GetResult(ctx context.Context, runID string) (*RunResponse, error) {
+	response, _, err := c.readResult(ctx, runID)
+	return response, err
+}
+
+// readResult is GetResult with the HTTP status, 0 if there was no answer.
+func (c *Client) readResult(ctx context.Context, runID string) (*RunResponse, int, error) {
 	statusCode, body, endpoint, err := c.doJSON(ctx, http.MethodGet, []string{"v1", "result", runID}, nil, c.requestHeaders("", "", "", nil), 0)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if statusCode == http.StatusNotFound {
-		return syntheticRunResponse(body, statusCode, RunStatusUnknown, "NOT_READY", "Run not found or not complete"), nil
+		return syntheticRunResponse(body, statusCode, RunStatusUnknown, "NOT_READY", "Run not found or not complete"), statusCode, nil
 	}
-	if statusCode >= http.StatusBadRequest {
-		response, parseErr := parseRunResponse(body, statusCode)
-		if parseErr == nil {
-			return response, nil
-		}
-		return nil, &ClientError{Method: http.MethodGet, URL: endpoint, StatusCode: statusCode, Body: string(body)}
+	if statusCode == http.StatusServiceUnavailable {
+		// The server can't say how the run is. A proxy can answer with a body of
+		// its own, so nothing in it counts as the run's status or output.
+		response := syntheticRunResponse(body, statusCode, RunStatusUnknown, "SERVICE_UNAVAILABLE", "Service unavailable")
+		response.Status, response.StatusCode = RunStatusUnknown, statusCode
+		return response, statusCode, nil
 	}
-	return parseRunResponse(body, statusCode)
+	response, err := parseRunResponse(body, statusCode)
+	if err != nil && statusCode >= http.StatusBadRequest {
+		return nil, statusCode, &ClientError{Method: http.MethodGet, URL: endpoint, StatusCode: statusCode, Body: string(body)}
+	}
+	return response, statusCode, err
 }
 
 // WaitForResult polls status until a run reaches a terminal status or timeout expires.
+// It keeps polling when the server answers 503, as it does while it restarts.
 func (c *Client) WaitForResult(ctx context.Context, runID string, timeout, pollInterval time.Duration) (*RunResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -639,27 +661,53 @@ func (c *Client) WaitForResult(ctx context.Context, runID string, timeout, pollI
 	if pollInterval <= 0 {
 		pollInterval = time.Second
 	}
+	endsAt := time.Now().Add(timeout)
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
 	for {
-		status, err := c.GetStatus(ctx, runID)
-		if err != nil {
-			return nil, err
-		}
-		if status.IsComplete() {
-			return c.GetResult(ctx, runID)
+		result, unavailable, err := c.finishedResult(ctx, runID)
+		if err != nil || result != nil {
+			return result, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
 		case <-deadline.C:
-			return timeoutRunResponse(runID, timeout), nil
 		case <-ticker.C:
 		}
+		// After a slow request the next poll can be due along with the end, and
+		// select then picks either. The end has to win.
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !time.Now().Before(endsAt) {
+			response := timeoutRunResponse(runID, timeout)
+			if unavailable {
+				response.Error.Message += "; the server last answered 503"
+			}
+			return response, nil
+		}
 	}
+}
+
+// finishedResult returns the run's result, or nil while it hasn't finished or
+// the server answers 503, which says nothing about the run.
+func (c *Client) finishedResult(ctx context.Context, runID string) (result *RunResponse, unavailable bool, err error) {
+	status, err := c.GetStatus(ctx, runID)
+	var clientErr *ClientError
+	if errors.As(err, &clientErr) && clientErr.StatusCode == http.StatusServiceUnavailable {
+		return nil, true, nil
+	}
+	if err != nil || !status.IsComplete() {
+		return nil, false, err
+	}
+	result, statusCode, err := c.readResult(ctx, runID)
+	if statusCode == http.StatusServiceUnavailable {
+		return nil, true, nil
+	}
+	return result, false, err
 }
 
 // GetEvents returns all journal events for a run as JSON.
@@ -720,6 +768,7 @@ func (c *Client) StreamEvents(ctx context.Context, component string, input any, 
 	}
 	config := newRunConfig(opts...)
 	headers := c.requestHeaders(config.sessionID, config.userID, config.tenant, config.headers)
+	nameCallingRun(ctx, headers)
 	if config.idempotencyKey != nil {
 		headers.Set("Idempotency-Key", *config.idempotencyKey)
 	}
@@ -917,6 +966,34 @@ func (c *Client) requestHeaders(sessionID, userID, tenantOverride string, extra 
 	return headers
 }
 
+// nameCallingRun names the run ctx belongs to, and that run's root, when a
+// call that starts a run is made from inside one. The runtime then knows the
+// new run is its child. Headers the caller set win.
+func nameCallingRun(ctx context.Context, headers http.Header) {
+	parent, root := callingRun(ctx)
+	if parent == "" || headers.Get("X-Parent-Run-ID") != "" {
+		return
+	}
+	headers.Set("X-Parent-Run-ID", parent)
+	if headers.Get("X-Root-Run-ID") == "" {
+		headers.Set("X-Root-Run-ID", root)
+	}
+}
+
+// callingRun returns the run ctx belongs to and that run's root, or nothing
+// outside a run.
+func callingRun(ctx context.Context) (parent, root string) {
+	run := stateRunFromContext(ctx)
+	if run == nil || run.RunID() == "" {
+		return "", ""
+	}
+	root = run.Metadata("root_run_id")
+	if root == "" {
+		root = run.RunID()
+	}
+	return run.RunID(), root
+}
+
 func componentCollection(componentType ComponentType) string {
 	switch componentType {
 	case "", ComponentTypeFunction:
@@ -951,12 +1028,21 @@ func inputOrEmptyObject(input any) any {
 	return input
 }
 
+// errNotARun is why an error answer can't be read as a run. Callers return a
+// ClientError with the answer itself.
+var errNotARun = errors.New("agnt5: the error answer isn't about a run")
+
+// parseRunResponse reads a run, or a run's bare output when the JSON has none of
+// a run's fields. An error answer has no output, so there it is an error.
 func parseRunResponse(body []byte, fallbackStatusCode int) (*RunResponse, error) {
 	data, err := decodeJSONMap(body)
 	if err != nil {
 		value, valueErr := decodeJSONValue(body)
 		if valueErr != nil {
 			return nil, err
+		}
+		if fallbackStatusCode >= http.StatusBadRequest {
+			return nil, errNotARun
 		}
 		return &RunResponse{
 			StatusCode: statusCodeFor(RunStatusCompleted, fallbackStatusCode),
@@ -966,6 +1052,9 @@ func parseRunResponse(body []byte, fallbackStatusCode int) (*RunResponse, error)
 	}
 	wrapped := hasAny(data, "run_id", "runId", "status", "status_code", "error", "error_code", "output", "result")
 	if !wrapped {
+		if fallbackStatusCode >= http.StatusBadRequest {
+			return nil, errNotARun
+		}
 		return &RunResponse{
 			StatusCode: statusCodeFor(RunStatusCompleted, fallbackStatusCode),
 			Status:     RunStatusCompleted,

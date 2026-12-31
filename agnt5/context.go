@@ -3,8 +3,9 @@ package agnt5
 import (
 	"context"
 	"slices"
-	"strings"
 	"sync"
+
+	"github.com/agnt5dev/sdk-go/internal/goroutine"
 )
 
 type contextKey uint8
@@ -53,6 +54,13 @@ type Context struct {
 	// childReservation is for the child agent started on this context itself,
 	// so contexts made from it don't carry it.
 	childReservation *childReservation
+	body             *stepBody
+	// triedAgain says that the step called with this context is run again when
+	// the one around it is.
+	triedAgain bool
+	// earlierFailure is where in the journal the step around this context, or
+	// one around that, failed on a version without durable steps.
+	earlierFailure uint64
 }
 
 type contextShared struct {
@@ -67,9 +75,24 @@ type contextShared struct {
 	memory  *MemoryAccessor
 	sandbox SandboxRunner
 
-	stepMu         sync.Mutex
-	stepCounts     map[activationCounter]int
+	stepMu      sync.Mutex
+	stepCounts  map[activationCounter]int
+	callsInside int
+	// The steps that are tried again: what their tries have in common, how often
+	// each was run again, and which was the first of one run under another key.
+	tries    map[string]*stepTries
+	again    map[string]innerAgain
+	firstTry map[string]string
+	// callsBefore is how many model calls and child agents the tries of a step
+	// that failed made. A resumed run counts on from there, as the try it paused
+	// in did.
+	callsBefore map[activationCounter]int
+	// ran has the attempts of each step's activations, by the first of them.
+	ran map[string]map[string]uint32
+	// triesCounted says that the run's last pause was made by a version that does this.
+	triesCounted   bool
 	completedSteps map[string][]byte
+	earlier        earlierSteps
 	// runtimeRecorded holds the completedSteps keys whose result the runtime
 	// recorded as an activation, so a resumed run replays them from there.
 	runtimeRecorded map[string]bool
@@ -83,9 +106,20 @@ type contextShared struct {
 	// retry policy a function was registered with. Nil outside a worker.
 	registry *Registry
 
-	hitlMu        sync.Mutex
-	pauseIndex    int
-	userResponses map[int]*string
+	hitlMu sync.Mutex
+	// userResponses holds the answers by their question's number in the run,
+	// and questionIDs which question that is. An answer an earlier version
+	// saved has no ID until it is known whose it is.
+	userResponses    map[int]*string
+	questionIDs      map[int]string
+	latestAnswerRead bool
+	questionsAsked   map[int]string
+	// questionsWithin has the steps that each question in one with retries is
+	// inside, by a hash of their scope.
+	questionsWithin  map[int][]string
+	answersUsed      map[int]bool
+	questionsReached int
+	stepMayHaveAsked bool
 }
 
 func newContext(parent context.Context, inv Invocation, checkpointWriter stepCheckpointWriter, projectID string, stores ...StateStore) *Context {
@@ -101,9 +135,18 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 		invocation: inv,
 		shared: &contextShared{
 			stepCounts:      make(map[activationCounter]int),
+			tries:           make(map[string]*stepTries),
+			again:           make(map[string]innerAgain),
+			firstTry:        make(map[string]string),
+			callsBefore:     make(map[activationCounter]int),
+			ran:             make(map[string]map[string]uint32),
 			completedSteps:  make(map[string][]byte),
 			runtimeRecorded: make(map[string]bool),
 			userResponses:   make(map[int]*string),
+			questionIDs:     make(map[int]string),
+			questionsAsked:  make(map[int]string),
+			questionsWithin: make(map[int][]string),
+			answersUsed:     make(map[int]bool),
 			activity:        newActivationActivity(),
 			clock:           newRunClock(inv),
 		},
@@ -112,9 +155,13 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 		stateStore:       stateStore,
 		checkpointWriter: checkpointWriter,
 		nowReads:         &nowReads{},
+		body:             &stepBody{},
 	}
 	if writer, ok := checkpointWriter.(stepActivationWriter); ok {
 		ctx.activationWriter = &trackingActivationWriter{stepActivationWriter: writer, activity: ctx.shared.activity}
+	}
+	if inv.mayHaveCheckpoints {
+		ctx.shared.earlier.workflowGoroutine = goroutine.ID()
 	}
 	ctx.loadReplayMetadata(inv.Metadata)
 	ctx.logger = &Logger{ctx: ctx}
@@ -333,6 +380,9 @@ func (c *Context) withParentCorrelationID(correlationID string) *Context {
 		cannotPause:          c.cannotPause,
 		nowReads:             c.nowReads,
 		ownSandbox:           c.ownSandbox,
+		body:                 c.body,
+		triedAgain:           c.triedAgain,
+		earlierFailure:       c.earlierFailure,
 	}
 	child.logger = &Logger{ctx: child}
 	return child
@@ -363,6 +413,8 @@ func (c *Context) withActivationExecution(execution ActivationExecution) *Contex
 	child.displayParentCID = ""
 	child.enclosingActivations = append(slices.Clip(c.enclosingActivations), execution.ActivationID)
 	child.nowReads = &nowReads{}
+	child.triedAgain = false
+	child.body = c.shared.inside(c.body, execution.ActivationID, execution.Attempt)
 	return child
 }
 
@@ -418,31 +470,46 @@ func (c *Context) prependEvents(events []Event) {
 	c.shared.eventsMu.Unlock()
 }
 
-func (c *Context) nextStepKey(name string) string {
-	return c.nextActivationKey("step", name)
-}
-
-// nextSleepKey counts sleeps across the whole run, whatever they run inside:
-// finished sleeps are remembered by this key alone.
-func (c *Context) nextSleepKey() string {
-	return strings.TrimPrefix(c.nextKeyUnder("", "step", "sleep"), "step:")
-}
-
 // nextActivationKey numbers calls of one kind and name under their parent
 // activation. A resumed run replays a finished parent without running what is
 // inside it, so a count shared with other parents would shift their keys.
 func (c *Context) nextActivationKey(kind, name string) string {
-	return c.nextKeyUnder(parentActivationID(c), kind, name)
-}
-
-func (c *Context) nextKeyUnder(parentID, kind, name string) string {
+	namespace := kind + ":" + name
 	c.shared.stepMu.Lock()
 	defer c.shared.stepMu.Unlock()
-	namespace := kind + ":" + name
+	if c.body.failed {
+		// A goroutine that outlived its try must not take a number of the next.
+		namespace = "late-" + namespace
+	}
+	return namespace + ":" + intString(c.shared.nextCountLocked(parentActivationID(c), namespace))
+}
+
+func (c *Context) nextCount(parentID, namespace string) int {
+	c.shared.stepMu.Lock()
+	defer c.shared.stepMu.Unlock()
+	return c.shared.nextCountLocked(parentID, namespace)
+}
+
+func (s *contextShared) nextCountLocked(parentID, namespace string) int {
 	counter := activationCounter{parentID: parentID, namespace: namespace}
-	idx := c.shared.stepCounts[counter]
-	c.shared.stepCounts[counter] = idx + 1
-	return namespace + ":" + intString(idx)
+	count := s.stepCounts[counter]
+	s.stepCounts[counter] = count + 1
+	if parentID != "" {
+		s.callsInside++
+	}
+	return count
+}
+
+func (c *Context) count(parentID, namespace string) int {
+	c.shared.stepMu.Lock()
+	defer c.shared.stepMu.Unlock()
+	return c.shared.stepCounts[activationCounter{parentID: parentID, namespace: namespace}]
+}
+
+func (c *Context) countFrom(parentID, namespace string, next int) {
+	c.shared.stepMu.Lock()
+	defer c.shared.stepMu.Unlock()
+	c.shared.stepCounts[activationCounter{parentID: parentID, namespace: namespace}] = next
 }
 
 type activationCounter struct{ parentID, namespace string }
