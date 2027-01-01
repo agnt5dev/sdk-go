@@ -345,7 +345,9 @@ func runStartedData(fields map[string]any) []byte {
 
 // appendRunStart reports false if the runtime answered without writing the
 // record, which is how it answers a start for a run that already has its
-// outcome.
+// outcome. It never means a repeat: a start has no idempotency key, so a
+// runtime that offers the capability writes one sent again after a lost answer
+// a second time, and ignores it when it works out the run's state.
 func appendRunStart(ctx context.Context, client pb.EngineServiceClient, record *pb.Record, timeout time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
