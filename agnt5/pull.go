@@ -37,7 +37,18 @@ const (
 	savedDataEnvironmentV1Capability = "saved_data_environment_v1"
 )
 
-var errPullLeaseRevoked = errors.New("agnt5: runtime revoked the pull lease")
+var (
+	errPullLeaseRevoked = errors.New("agnt5: runtime revoked the pull lease")
+	errPullLeaseLost    = errors.New("agnt5: this worker lost the pull lease")
+)
+
+// attemptEnded reports whether the run is no longer this worker's. Whatever its
+// handler returns after that, nothing about the run may be recorded: the
+// runtime hands the run out again.
+func attemptEnded(ctx context.Context) bool {
+	cause := context.Cause(ctx)
+	return errors.Is(cause, errPullLeaseRevoked) || errors.Is(cause, errPullLeaseLost)
+}
 
 type pullLease struct {
 	runID   string
@@ -478,7 +489,7 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	}
 	stopRenewal := w.startLeaseRenewal(jobCtx, client, session, job, claimTimeoutMS, func(pb.LeaseRenewalOutcome) {
 		authorityLost.Store(true)
-		cancelJob(nil)
+		cancelJob(errPullLeaseLost)
 	})
 	defer stopRenewal()
 
@@ -524,10 +535,11 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		}
 		// A suspension has no CompleteJob to carry held events; append them
 		// before the run parks so they precede the suspension in the journal.
-		if err := w.writeEventsDirect(ctx, held); err != nil {
-			return err
+		suspendCtx := withActivationRetry(jobCtx)
+		_, err := w.sendEvents(suspendCtx, held, sendEventsThroughOutage)
+		if err == nil {
+			err = w.suspendPolledJob(suspendCtx, client, job, suspension)
 		}
-		err := w.suspendPolledJob(jobCtx, client, job, suspension)
 		if authorityLost.Load() {
 			return nil
 		}
@@ -553,29 +565,21 @@ func (w *Worker) suspendPolledJob(ctx context.Context, client pb.EngineServiceCl
 	if err != nil {
 		return err
 	}
-	var lastErr error
-	for attempt := 0; attempt < defaultCompleteJobAttempts; attempt++ {
-		suspendCtx, cancel := context.WithTimeout(ctx, defaultCompleteJobTimeout)
-		response, callErr := client.SuspendActivation(suspendCtx, request)
-		cancel()
-		if callErr == nil && response.GetAccepted() {
-			return nil
-		}
-		if callErr != nil {
-			lastErr = callErr
-		} else {
-			lastErr = fmt.Errorf("runtime returned an unaccepted suspension receipt")
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if attempt+1 < defaultCompleteJobAttempts {
-			if err := sleepContext(ctx, defaultCompleteJobBackoff); err != nil {
-				return err
-			}
-		}
+	response, err := callThroughOutage(ctx, func(ctx context.Context) (*pb.SuspendActivationResponse, error) {
+		ctx, cancel := context.WithTimeout(ctx, defaultCompleteJobTimeout)
+		defer cancel()
+		return client.SuspendActivation(ctx, request)
+	})
+	if ctx.Err() != nil && err != nil {
+		return ctx.Err()
 	}
-	return fmt.Errorf("agnt5: suspend pull job %s: %w", job.GetJobId(), lastErr)
+	if err == nil && !response.GetAccepted() {
+		err = fmt.Errorf("runtime returned an unaccepted suspension receipt")
+	}
+	if err != nil {
+		return fmt.Errorf("agnt5: suspend pull job %s: %w", job.GetJobId(), err)
+	}
+	return nil
 }
 
 func (w *Worker) polledJobSuspensionRequest(job *pb.JobAssignment, suspension *pb.WorkerSuspension) (*pb.SuspendActivationRequest, error) {
