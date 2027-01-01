@@ -295,7 +295,7 @@ func (f *foldingActivationWriter) queueActivationWrite(ctx context.Context, targ
 		return activationWriteFailed(errActivationWritesUnsupported)
 	}
 	var wait activationWriteWait
-	if err := f.withLifecycleFlush(ctx, sendEventsOnce, func(ctx context.Context) error {
+	if err := f.withLifecycleFlush(ctx, sendEventsUntilRecorded, func(ctx context.Context) error {
 		wait = recorder.queueActivationWrite(ctx, target, write)
 		return nil
 	}); err != nil {

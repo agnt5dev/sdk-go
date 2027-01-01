@@ -40,6 +40,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- A run no longer fails when its partition has no leader for a while after a step ran. The worker stopped after 20 tries, about 19 seconds, and a new leader takes about 20. It now sends the step's record again until the runtime answers, at most 2.25 seconds apart, and stops at once when it loses the run, the run is cancelled or the worker shuts down.
+  - After 300 seconds the attempt ends without reporting a failure. The attempt still counts: its lease runs out, and the run goes on if it has an attempt left and fails if it was the last. A step that wasn't recorded may run again.
+  - From then on the run's `Context` is done, and every step, tool call and pause returns an error that matches `ErrStaleActivationAuthority` or a context error, without running its function. What the handler returns is dropped. Your deferred functions still run. Go can't stop a handler that ignores both the error and its context, so check `ctx.Err()` before you do something outside a step.
+  - Events that go ahead of a step follow the same rule and share the 300 seconds. If the connection breaks after the runtime recorded them but before it answered, they are recorded twice.
+  - This applies only to runs whose steps are recorded with one write, on a runtime that offers `activation_writes_v1`.
 - A run no longer fails when the coordinator is away for a few seconds while the worker records the start or the result of a step. The worker stopped after 6 tries, about 1.5 seconds. It now tries again for 25 seconds, and stops at once when it loses the run, the run is cancelled or the worker shuts down. Sending one of these calls again is safe: the runtime answers a repeat with what it recorded first.
   - This covers steps, tool calls, model calls, child agents and pauses. Before, a worker that couldn't record a pause within 3 tries also dropped its other running jobs.
   - Events that go ahead of a step are sent again only when it is certain that none arrived, because the runtime would record a second copy. If the connection breaks while they are sent, the step fails as before. Events that weren't sent are kept instead of lost.

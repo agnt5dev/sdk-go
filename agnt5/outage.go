@@ -91,10 +91,12 @@ type eventRetry struct {
 	repeatable func(context.Context, error) bool
 	// wait waits before the next send, and is false when there is none.
 	wait func(ctx context.Context, sends int) bool
+	// timeout, when set, bounds one send.
+	timeout time.Duration
 }
 
-// The runtime records every event that arrives, so a batch whose answer was
-// lost must not go again. These go again only when nothing can have arrived.
+// The runtime records every event that arrives, so ahead of a classic call a
+// batch whose answer was lost doesn't go again. These go again only when nothing can have arrived.
 var (
 	sendEventsOnce = eventRetry{
 		repeatable: func(_ context.Context, err error) bool { return neverReachedJournal(err) },
@@ -105,6 +107,18 @@ var (
 		wait:       waitToSendAgain,
 	}
 )
+
+// sendEventsUntilRecorded is for the events ahead of a step write: they go again
+// for as long as the write would, which its context limits. The runtime gives
+// events no identity, so a batch whose answer was lost after it was recorded is
+// recorded twice. Losing it, or ending the attempt over it, would be worse.
+var sendEventsUntilRecorded = eventRetry{
+	repeatable: func(ctx context.Context, err error) bool {
+		return ctx.Err() != nil || isRetryableActivationRPCError(err)
+	},
+	wait:    waitToSendAgain,
+	timeout: activationWriteCallTimeout,
+}
 
 // neverReachedJournal reports whether err proves that a request recorded
 // nothing: no connection was made to send it on, or the partition's leader

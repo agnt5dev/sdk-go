@@ -53,8 +53,11 @@ func (w *Worker) dispatchInvocationMessages(ctx context.Context, req *pb.Dispatc
 	result, invokeErr := w.invoke(ctx, invocation, componentCorrelationID, runCorrelationID)
 	if attemptEnded(ctx) {
 		message := "run cancelled"
-		if errors.Is(context.Cause(ctx), errPullLeaseLost) {
+		switch cause := context.Cause(ctx); {
+		case errors.Is(cause, errPullLeaseLost):
 			message = "attempt ended: this worker lost the run's lease"
+		case errors.Is(cause, errAttemptOver):
+			message = "attempt ended: a step could not be recorded"
 		}
 		w.logLifecycle(ctx, invocation, "INFO", message)
 		return nil

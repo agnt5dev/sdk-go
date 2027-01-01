@@ -202,10 +202,13 @@ func TestActivationWriteBatcherResendsAheadOfTheRunsLaterWrites(t *testing.T) {
 	}
 }
 
-func TestActivationWriteResendDelayHasJitter(t *testing.T) {
+func TestResendDelayIsBoundedAndHasJitter(t *testing.T) {
 	seen := map[time.Duration]bool{}
 	for range 200 {
-		delay := activationWriteResendDelay(3)
+		if late := resendDelay(1000); late < 750*time.Millisecond || late >= 2250*time.Millisecond {
+			t.Fatalf("delay after many sends = %v, want within half and one and a half of 1.5s", late)
+		}
+		delay := resendDelay(3)
 		if delay < 150*time.Millisecond || delay >= 450*time.Millisecond {
 			t.Fatalf("delay = %v, want within half and one and a half of 300ms", delay)
 		}
@@ -305,56 +308,6 @@ func TestActivationWriteBatcherSendsASecondHalfOnlyAfterTheFirstIsTaken(t *testi
 	want := []string{"run-0:first", "run-1:a,b", "run-1:a", "run-1:a,b", "run-1:a", "run-1:b"}
 	if got := callShape(client); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("calls = %q, want %q", got, want)
-	}
-}
-
-// A call refused as too big decided nothing, so it doesn't spend the sends of
-// the writes it carried: each still gets twenty calls that the runtime tried.
-func TestActivationWriteBatcherDoesNotCountACallRefusedAsTooBig(t *testing.T) {
-	client := &writesEngineClient{gate: make(chan struct{})}
-	client.answer = func(call int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
-		if call == 0 {
-			return writtenResponse(request, pb.ActivationStatus_ACTIVATION_STATUS_COMPLETED), nil
-		}
-		if len(request.GetRuns()[0].GetWrites()) > 1 {
-			return nil, status.Error(codes.ResourceExhausted, "message too big")
-		}
-		return answerWrites(func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult {
-			return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_RETRY, Message: "no leader"}
-		})(call, request)
-	}
-	batcher := &activationWriteBatcher{client: client, maxCalls: 1, resendDelay: func(int) time.Duration { return time.Millisecond }}
-	s := &submitter{t: t, batcher: batcher}
-	queueBehindAGatedCall(t, client, s)
-	errs := make(map[string]chan error)
-	for i, key := range []string{"a", "b"} {
-		errs[key] = make(chan error, 1)
-		go func() {
-			_, err := batcher.submit(context.Background(), testWriteTarget("run-1"), testStepWrite(key))
-			errs[key] <- err
-		}()
-		waitForWrites(t, func() bool { return queuedWriteCount(batcher) == i+1 })
-	}
-	close(client.gate)
-	s.group.Wait()
-	for _, key := range []string{"a", "b"} {
-		err := <-errs[key]
-		var activationErr *ActivationError
-		if !errors.As(err, &activationErr) || activationErr.Code != ActivationErrorUnknownOutcome || !strings.Contains(err.Error(), "after 20 sends") {
-			t.Fatalf("%s: err = %v, want UNKNOWN_OUTCOME after 20 sends", key, err)
-		}
-	}
-	tried := map[string]int{}
-	refused := 0
-	for _, shape := range callShape(client)[1:] {
-		if strings.Contains(shape, ",") {
-			refused++
-			continue
-		}
-		tried[shape]++
-	}
-	if refused == 0 || tried["run-1:a"] != 20 || tried["run-1:b"] != 20 {
-		t.Fatalf("refused calls %d, tried %v; want each write tried 20 times besides the refused calls", refused, tried)
 	}
 }
 

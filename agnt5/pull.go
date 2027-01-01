@@ -47,7 +47,7 @@ var (
 // runtime hands the run out again.
 func attemptEnded(ctx context.Context) bool {
 	cause := context.Cause(ctx)
-	return errors.Is(cause, errPullLeaseRevoked) || errors.Is(cause, errPullLeaseLost)
+	return errors.Is(cause, errPullLeaseRevoked) || errors.Is(cause, errPullLeaseLost) || errors.Is(cause, errAttemptOver)
 }
 
 type pullLease struct {
@@ -478,7 +478,13 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	req.Metadata["worker_session_id"] = grantedSessionID
 	jobCtx, cancelJob := context.WithCancelCause(withPullSession(ctx, session))
 	defer cancelJob(nil)
+	// authorityLost says that nothing may be reported about the run any more:
+	// the lease is gone, or the attempt is over and its lease runs out.
 	var authorityLost atomic.Bool
+	jobCtx = context.WithValue(jobCtx, runAttemptKey{}, &runAttempt{stop: func() {
+		authorityLost.Store(true)
+		cancelJob(errAttemptOver)
+	}})
 	if activeLeases != nil {
 		lease := pullLease{runID: job.GetRunId(), leaseID: job.GetLeaseId()}
 		activeLeases.Store(lease, func() {
@@ -509,7 +515,9 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		// The lease is gone; the runtime drops late lifecycle events after
 		// it re-leases the run, so a best-effort inline append is all that
 		// remains useful.
-		_ = w.writeEventsDirect(ctx, held)
+		heldCtx, cancel := context.WithTimeout(ctx, defaultCompleteJobTimeout)
+		defer cancel()
+		_ = w.writeEventsDirect(heldCtx, held)
 		return nil
 	}
 	var terminal *pb.DispatchComponentResponse

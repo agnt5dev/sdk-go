@@ -517,7 +517,12 @@ func (w *Worker) sendEvents(ctx context.Context, events []journalEvent, retry ev
 	for len(events) > 0 {
 		batch := events[:min(size, len(events))]
 		for sends := 1; ; sends++ {
-			err := write(ctx, batch)
+			sendCtx, cancel := ctx, func() {}
+			if retry.timeout > 0 {
+				sendCtx, cancel = context.WithTimeout(ctx, retry.timeout)
+			}
+			err := write(sendCtx, batch)
+			cancel()
 			if err == nil {
 				break
 			}
