@@ -370,6 +370,10 @@ func isRetryableRunStartError(err error) bool {
 		return isRetryableActivationRPCError(err)
 	case codes.PermissionDenied:
 		return false
+	case codes.ResourceExhausted:
+		// gRPC uses this code for a message over its size limit too, which no
+		// other try gets past. Only the text tells the two apart.
+		return !strings.Contains(status.Convert(err).Message(), "larger than max")
 	default:
 		return true
 	}

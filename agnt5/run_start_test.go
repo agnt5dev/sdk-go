@@ -794,6 +794,11 @@ func TestRunStartTheRuntimeWillNeverTakeIsSentOnce(t *testing.T) {
 			t.Errorf("%v: outcome = %v after %d tries: %s", code, got, len(script.sent), logged)
 		}
 	}
+	// What gRPC says of a message over its size limit.
+	script := &runStartScript{answer: runStartRefusal(codes.ResourceExhausted, "grpc: received message larger than max (5000000 vs. 4194304)")}
+	if got, logged := script.commitOne(t, context.Background(), runStartWait{}); got != runStartRefused || len(script.sent) != 1 {
+		t.Errorf("too large: outcome = %v after %d tries: %s", got, len(script.sent), logged)
+	}
 }
 
 func TestRunStartSessions(t *testing.T) {
