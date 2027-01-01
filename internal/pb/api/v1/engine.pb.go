@@ -22,6 +22,363 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type InstanceTimerRefusalReason int32
+
+const (
+	InstanceTimerRefusalReason_INSTANCE_TIMER_REFUSAL_REASON_UNSPECIFIED InstanceTimerRefusalReason = 0
+	// TIMER_TOO_FAR: due later than the longest delay; see longest_delay_ms.
+	InstanceTimerRefusalReason_INSTANCE_TIMER_REFUSAL_REASON_TOO_FAR InstanceTimerRefusalReason = 1
+	// TIMER_LIMIT_REACHED: the instance has the pending limit pending; see limit.
+	InstanceTimerRefusalReason_INSTANCE_TIMER_REFUSAL_REASON_LIMIT_REACHED InstanceTimerRefusalReason = 2
+	// TIMER_TOO_LARGE: the content is over the limit; see size_bytes and
+	// limit_bytes.
+	InstanceTimerRefusalReason_INSTANCE_TIMER_REFUSAL_REASON_TOO_LARGE InstanceTimerRefusalReason = 3
+)
+
+// Enum value maps for InstanceTimerRefusalReason.
+var (
+	InstanceTimerRefusalReason_name = map[int32]string{
+		0: "INSTANCE_TIMER_REFUSAL_REASON_UNSPECIFIED",
+		1: "INSTANCE_TIMER_REFUSAL_REASON_TOO_FAR",
+		2: "INSTANCE_TIMER_REFUSAL_REASON_LIMIT_REACHED",
+		3: "INSTANCE_TIMER_REFUSAL_REASON_TOO_LARGE",
+	}
+	InstanceTimerRefusalReason_value = map[string]int32{
+		"INSTANCE_TIMER_REFUSAL_REASON_UNSPECIFIED":   0,
+		"INSTANCE_TIMER_REFUSAL_REASON_TOO_FAR":       1,
+		"INSTANCE_TIMER_REFUSAL_REASON_LIMIT_REACHED": 2,
+		"INSTANCE_TIMER_REFUSAL_REASON_TOO_LARGE":     3,
+	}
+)
+
+func (x InstanceTimerRefusalReason) Enum() *InstanceTimerRefusalReason {
+	p := new(InstanceTimerRefusalReason)
+	*p = x
+	return p
+}
+
+func (x InstanceTimerRefusalReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InstanceTimerRefusalReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_engine_proto_enumTypes[0].Descriptor()
+}
+
+func (InstanceTimerRefusalReason) Type() protoreflect.EnumType {
+	return &file_api_v1_engine_proto_enumTypes[0]
+}
+
+func (x InstanceTimerRefusalReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InstanceTimerRefusalReason.Descriptor instead.
+func (InstanceTimerRefusalReason) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{0}
+}
+
+type InstanceTimerCancelOutcome int32
+
+const (
+	InstanceTimerCancelOutcome_INSTANCE_TIMER_CANCEL_OUTCOME_UNSPECIFIED InstanceTimerCancelOutcome = 0
+	// It was pending, and now never fires.
+	InstanceTimerCancelOutcome_INSTANCE_TIMER_CANCEL_OUTCOME_CANCELLED_PENDING InstanceTimerCancelOutcome = 1
+	// It had fired, and its waiting event is withdrawn.
+	InstanceTimerCancelOutcome_INSTANCE_TIMER_CANCEL_OUTCOME_CANCELLED_FIRED InstanceTimerCancelOutcome = 2
+	// A run already took its event; nothing changed.
+	InstanceTimerCancelOutcome_INSTANCE_TIMER_CANCEL_OUTCOME_ALREADY_TAKEN InstanceTimerCancelOutcome = 3
+	// It was already cancelled; nothing changed.
+	InstanceTimerCancelOutcome_INSTANCE_TIMER_CANCEL_OUTCOME_ALREADY_CANCELLED InstanceTimerCancelOutcome = 4
+	// No timer of the instance has had the key; nothing changed.
+	InstanceTimerCancelOutcome_INSTANCE_TIMER_CANCEL_OUTCOME_NOT_FOUND InstanceTimerCancelOutcome = 5
+)
+
+// Enum value maps for InstanceTimerCancelOutcome.
+var (
+	InstanceTimerCancelOutcome_name = map[int32]string{
+		0: "INSTANCE_TIMER_CANCEL_OUTCOME_UNSPECIFIED",
+		1: "INSTANCE_TIMER_CANCEL_OUTCOME_CANCELLED_PENDING",
+		2: "INSTANCE_TIMER_CANCEL_OUTCOME_CANCELLED_FIRED",
+		3: "INSTANCE_TIMER_CANCEL_OUTCOME_ALREADY_TAKEN",
+		4: "INSTANCE_TIMER_CANCEL_OUTCOME_ALREADY_CANCELLED",
+		5: "INSTANCE_TIMER_CANCEL_OUTCOME_NOT_FOUND",
+	}
+	InstanceTimerCancelOutcome_value = map[string]int32{
+		"INSTANCE_TIMER_CANCEL_OUTCOME_UNSPECIFIED":       0,
+		"INSTANCE_TIMER_CANCEL_OUTCOME_CANCELLED_PENDING": 1,
+		"INSTANCE_TIMER_CANCEL_OUTCOME_CANCELLED_FIRED":   2,
+		"INSTANCE_TIMER_CANCEL_OUTCOME_ALREADY_TAKEN":     3,
+		"INSTANCE_TIMER_CANCEL_OUTCOME_ALREADY_CANCELLED": 4,
+		"INSTANCE_TIMER_CANCEL_OUTCOME_NOT_FOUND":         5,
+	}
+)
+
+func (x InstanceTimerCancelOutcome) Enum() *InstanceTimerCancelOutcome {
+	p := new(InstanceTimerCancelOutcome)
+	*p = x
+	return p
+}
+
+func (x InstanceTimerCancelOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InstanceTimerCancelOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_engine_proto_enumTypes[1].Descriptor()
+}
+
+func (InstanceTimerCancelOutcome) Type() protoreflect.EnumType {
+	return &file_api_v1_engine_proto_enumTypes[1]
+}
+
+func (x InstanceTimerCancelOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InstanceTimerCancelOutcome.Descriptor instead.
+func (InstanceTimerCancelOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{1}
+}
+
+type InstanceCronSetOutcome int32
+
+const (
+	InstanceCronSetOutcome_INSTANCE_CRON_SET_OUTCOME_UNSPECIFIED InstanceCronSetOutcome = 0
+	// A new cron, or a replacement at the next version.
+	InstanceCronSetOutcome_INSTANCE_CRON_SET_OUTCOME_SET InstanceCronSetOutcome = 1
+	// The cron already had this definition; nothing changed.
+	InstanceCronSetOutcome_INSTANCE_CRON_SET_OUTCOME_UNCHANGED InstanceCronSetOutcome = 2
+	// INVALID_CRON: the expression, time zone or key is refused; see reason.
+	InstanceCronSetOutcome_INSTANCE_CRON_SET_OUTCOME_INVALID InstanceCronSetOutcome = 3
+	// CRON_LIMIT_REACHED: the instance has the cron limit; see limit.
+	InstanceCronSetOutcome_INSTANCE_CRON_SET_OUTCOME_LIMIT_REACHED InstanceCronSetOutcome = 4
+	// CRON_TOO_LARGE: the content is over the limit; see size_bytes and
+	// limit_bytes.
+	InstanceCronSetOutcome_INSTANCE_CRON_SET_OUTCOME_TOO_LARGE InstanceCronSetOutcome = 5
+)
+
+// Enum value maps for InstanceCronSetOutcome.
+var (
+	InstanceCronSetOutcome_name = map[int32]string{
+		0: "INSTANCE_CRON_SET_OUTCOME_UNSPECIFIED",
+		1: "INSTANCE_CRON_SET_OUTCOME_SET",
+		2: "INSTANCE_CRON_SET_OUTCOME_UNCHANGED",
+		3: "INSTANCE_CRON_SET_OUTCOME_INVALID",
+		4: "INSTANCE_CRON_SET_OUTCOME_LIMIT_REACHED",
+		5: "INSTANCE_CRON_SET_OUTCOME_TOO_LARGE",
+	}
+	InstanceCronSetOutcome_value = map[string]int32{
+		"INSTANCE_CRON_SET_OUTCOME_UNSPECIFIED":   0,
+		"INSTANCE_CRON_SET_OUTCOME_SET":           1,
+		"INSTANCE_CRON_SET_OUTCOME_UNCHANGED":     2,
+		"INSTANCE_CRON_SET_OUTCOME_INVALID":       3,
+		"INSTANCE_CRON_SET_OUTCOME_LIMIT_REACHED": 4,
+		"INSTANCE_CRON_SET_OUTCOME_TOO_LARGE":     5,
+	}
+)
+
+func (x InstanceCronSetOutcome) Enum() *InstanceCronSetOutcome {
+	p := new(InstanceCronSetOutcome)
+	*p = x
+	return p
+}
+
+func (x InstanceCronSetOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InstanceCronSetOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_engine_proto_enumTypes[2].Descriptor()
+}
+
+func (InstanceCronSetOutcome) Type() protoreflect.EnumType {
+	return &file_api_v1_engine_proto_enumTypes[2]
+}
+
+func (x InstanceCronSetOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InstanceCronSetOutcome.Descriptor instead.
+func (InstanceCronSetOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{2}
+}
+
+type InstanceCronCancelOutcome int32
+
+const (
+	InstanceCronCancelOutcome_INSTANCE_CRON_CANCEL_OUTCOME_UNSPECIFIED InstanceCronCancelOutcome = 0
+	// It was active; no later occurrence fires, and its waiting events are
+	// withdrawn.
+	InstanceCronCancelOutcome_INSTANCE_CRON_CANCEL_OUTCOME_CANCELLED InstanceCronCancelOutcome = 1
+	// It was already cancelled; nothing changed.
+	InstanceCronCancelOutcome_INSTANCE_CRON_CANCEL_OUTCOME_ALREADY_CANCELLED InstanceCronCancelOutcome = 2
+	// No cron of the instance has the key; nothing changed.
+	InstanceCronCancelOutcome_INSTANCE_CRON_CANCEL_OUTCOME_NOT_FOUND InstanceCronCancelOutcome = 3
+)
+
+// Enum value maps for InstanceCronCancelOutcome.
+var (
+	InstanceCronCancelOutcome_name = map[int32]string{
+		0: "INSTANCE_CRON_CANCEL_OUTCOME_UNSPECIFIED",
+		1: "INSTANCE_CRON_CANCEL_OUTCOME_CANCELLED",
+		2: "INSTANCE_CRON_CANCEL_OUTCOME_ALREADY_CANCELLED",
+		3: "INSTANCE_CRON_CANCEL_OUTCOME_NOT_FOUND",
+	}
+	InstanceCronCancelOutcome_value = map[string]int32{
+		"INSTANCE_CRON_CANCEL_OUTCOME_UNSPECIFIED":       0,
+		"INSTANCE_CRON_CANCEL_OUTCOME_CANCELLED":         1,
+		"INSTANCE_CRON_CANCEL_OUTCOME_ALREADY_CANCELLED": 2,
+		"INSTANCE_CRON_CANCEL_OUTCOME_NOT_FOUND":         3,
+	}
+)
+
+func (x InstanceCronCancelOutcome) Enum() *InstanceCronCancelOutcome {
+	p := new(InstanceCronCancelOutcome)
+	*p = x
+	return p
+}
+
+func (x InstanceCronCancelOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InstanceCronCancelOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_engine_proto_enumTypes[3].Descriptor()
+}
+
+func (InstanceCronCancelOutcome) Type() protoreflect.EnumType {
+	return &file_api_v1_engine_proto_enumTypes[3]
+}
+
+func (x InstanceCronCancelOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InstanceCronCancelOutcome.Descriptor instead.
+func (InstanceCronCancelOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{3}
+}
+
+type InstanceStateOp int32
+
+const (
+	InstanceStateOp_INSTANCE_STATE_OP_UNSPECIFIED InstanceStateOp = 0
+	InstanceStateOp_INSTANCE_STATE_OP_SET         InstanceStateOp = 1
+	InstanceStateOp_INSTANCE_STATE_OP_DELETE      InstanceStateOp = 2
+	InstanceStateOp_INSTANCE_STATE_OP_EDIT        InstanceStateOp = 3
+	InstanceStateOp_INSTANCE_STATE_OP_APPEND      InstanceStateOp = 4
+	// Remove the run's ephemeral values (`ctx.state.clear()`).
+	InstanceStateOp_INSTANCE_STATE_OP_CLEAR_EPHEMERAL InstanceStateOp = 5
+)
+
+// Enum value maps for InstanceStateOp.
+var (
+	InstanceStateOp_name = map[int32]string{
+		0: "INSTANCE_STATE_OP_UNSPECIFIED",
+		1: "INSTANCE_STATE_OP_SET",
+		2: "INSTANCE_STATE_OP_DELETE",
+		3: "INSTANCE_STATE_OP_EDIT",
+		4: "INSTANCE_STATE_OP_APPEND",
+		5: "INSTANCE_STATE_OP_CLEAR_EPHEMERAL",
+	}
+	InstanceStateOp_value = map[string]int32{
+		"INSTANCE_STATE_OP_UNSPECIFIED":     0,
+		"INSTANCE_STATE_OP_SET":             1,
+		"INSTANCE_STATE_OP_DELETE":          2,
+		"INSTANCE_STATE_OP_EDIT":            3,
+		"INSTANCE_STATE_OP_APPEND":          4,
+		"INSTANCE_STATE_OP_CLEAR_EPHEMERAL": 5,
+	}
+)
+
+func (x InstanceStateOp) Enum() *InstanceStateOp {
+	p := new(InstanceStateOp)
+	*p = x
+	return p
+}
+
+func (x InstanceStateOp) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InstanceStateOp) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_engine_proto_enumTypes[4].Descriptor()
+}
+
+func (InstanceStateOp) Type() protoreflect.EnumType {
+	return &file_api_v1_engine_proto_enumTypes[4]
+}
+
+func (x InstanceStateOp) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InstanceStateOp.Descriptor instead.
+func (InstanceStateOp) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{4}
+}
+
+type InstanceStateChangeOutcome int32
+
+const (
+	InstanceStateChangeOutcome_INSTANCE_STATE_CHANGE_OUTCOME_UNSPECIFIED InstanceStateChangeOutcome = 0
+	// The change committed.
+	InstanceStateChangeOutcome_INSTANCE_STATE_CHANGE_OUTCOME_APPLIED InstanceStateChangeOutcome = 1
+	// Nothing to change: an equal set, or a run's delete of a missing key.
+	InstanceStateChangeOutcome_INSTANCE_STATE_CHANGE_OUTCOME_UNCHANGED InstanceStateChangeOutcome = 2
+	// The expected version is stale, or "new" names a key with a value.
+	InstanceStateChangeOutcome_INSTANCE_STATE_CHANGE_OUTCOME_CONFLICT InstanceStateChangeOutcome = 3
+	// A rule or limit refused the change; `reason` says which.
+	InstanceStateChangeOutcome_INSTANCE_STATE_CHANGE_OUTCOME_REFUSED InstanceStateChangeOutcome = 4
+)
+
+// Enum value maps for InstanceStateChangeOutcome.
+var (
+	InstanceStateChangeOutcome_name = map[int32]string{
+		0: "INSTANCE_STATE_CHANGE_OUTCOME_UNSPECIFIED",
+		1: "INSTANCE_STATE_CHANGE_OUTCOME_APPLIED",
+		2: "INSTANCE_STATE_CHANGE_OUTCOME_UNCHANGED",
+		3: "INSTANCE_STATE_CHANGE_OUTCOME_CONFLICT",
+		4: "INSTANCE_STATE_CHANGE_OUTCOME_REFUSED",
+	}
+	InstanceStateChangeOutcome_value = map[string]int32{
+		"INSTANCE_STATE_CHANGE_OUTCOME_UNSPECIFIED": 0,
+		"INSTANCE_STATE_CHANGE_OUTCOME_APPLIED":     1,
+		"INSTANCE_STATE_CHANGE_OUTCOME_UNCHANGED":   2,
+		"INSTANCE_STATE_CHANGE_OUTCOME_CONFLICT":    3,
+		"INSTANCE_STATE_CHANGE_OUTCOME_REFUSED":     4,
+	}
+)
+
+func (x InstanceStateChangeOutcome) Enum() *InstanceStateChangeOutcome {
+	p := new(InstanceStateChangeOutcome)
+	*p = x
+	return p
+}
+
+func (x InstanceStateChangeOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InstanceStateChangeOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_engine_proto_enumTypes[5].Descriptor()
+}
+
+func (InstanceStateChangeOutcome) Type() protoreflect.EnumType {
+	return &file_api_v1_engine_proto_enumTypes[5]
+}
+
+func (x InstanceStateChangeOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InstanceStateChangeOutcome.Descriptor instead.
+func (InstanceStateChangeOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{5}
+}
+
 // CheckpointType represents the type of checkpoint event.
 type CheckpointType int32
 
@@ -62,11 +419,11 @@ func (x CheckpointType) String() string {
 }
 
 func (CheckpointType) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[0].Descriptor()
+	return file_api_v1_engine_proto_enumTypes[6].Descriptor()
 }
 
 func (CheckpointType) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[0]
+	return &file_api_v1_engine_proto_enumTypes[6]
 }
 
 func (x CheckpointType) Number() protoreflect.EnumNumber {
@@ -75,7 +432,7 @@ func (x CheckpointType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CheckpointType.Descriptor instead.
 func (CheckpointType) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{0}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{6}
 }
 
 // ActivationKind identifies the durable unit represented by an activation.
@@ -130,11 +487,11 @@ func (x ActivationKind) String() string {
 }
 
 func (ActivationKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[1].Descriptor()
+	return file_api_v1_engine_proto_enumTypes[7].Descriptor()
 }
 
 func (ActivationKind) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[1]
+	return &file_api_v1_engine_proto_enumTypes[7]
 }
 
 func (x ActivationKind) Number() protoreflect.EnumNumber {
@@ -143,7 +500,7 @@ func (x ActivationKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ActivationKind.Descriptor instead.
 func (ActivationKind) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{1}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{7}
 }
 
 // BeginActivationOutcome is the complete V1 begin decision surface.
@@ -157,6 +514,19 @@ const (
 	BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT        BeginActivationOutcome = 4
 	BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED       BeginActivationOutcome = 5
 	BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME BeginActivationOutcome = 6
+	// The runtime's tool policy holds the call for a person's approval. No
+	// started record is written, so the tool's code never runs. Workers that
+	// negotiated tool_policy_v1 commit the wait with CommitApprovalWait.
+	BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_APPROVAL_REQUIRED BeginActivationOutcome = 7
+	// The runtime's tool policy refuses the call. No started record is
+	// written; the receipt's result is the call's result.
+	BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_DENIED BeginActivationOutcome = 8
+	// A fault takes this attempt: the worker raises the error in
+	// BeginActivationResponse.injected_fault in place of running the call's code,
+	// and reports it as it reports the code's own error. The started record is
+	// written, so a repeated begin of the attempt answers the same. Sent only to
+	// workers that negotiated injected_faults_v1.
+	BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT BeginActivationOutcome = 9
 )
 
 // Enum value maps for BeginActivationOutcome.
@@ -169,15 +539,21 @@ var (
 		4: "BEGIN_ACTIVATION_OUTCOME_CONFLICT",
 		5: "BEGIN_ACTIVATION_OUTCOME_CANCELLED",
 		6: "BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME",
+		7: "BEGIN_ACTIVATION_OUTCOME_APPROVAL_REQUIRED",
+		8: "BEGIN_ACTIVATION_OUTCOME_DENIED",
+		9: "BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT",
 	}
 	BeginActivationOutcome_value = map[string]int32{
-		"BEGIN_ACTIVATION_OUTCOME_UNSPECIFIED":     0,
-		"BEGIN_ACTIVATION_OUTCOME_EXECUTE":         1,
-		"BEGIN_ACTIVATION_OUTCOME_REPLAY":          2,
-		"BEGIN_ACTIVATION_OUTCOME_WAIT":            3,
-		"BEGIN_ACTIVATION_OUTCOME_CONFLICT":        4,
-		"BEGIN_ACTIVATION_OUTCOME_CANCELLED":       5,
-		"BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME": 6,
+		"BEGIN_ACTIVATION_OUTCOME_UNSPECIFIED":       0,
+		"BEGIN_ACTIVATION_OUTCOME_EXECUTE":           1,
+		"BEGIN_ACTIVATION_OUTCOME_REPLAY":            2,
+		"BEGIN_ACTIVATION_OUTCOME_WAIT":              3,
+		"BEGIN_ACTIVATION_OUTCOME_CONFLICT":          4,
+		"BEGIN_ACTIVATION_OUTCOME_CANCELLED":         5,
+		"BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME":   6,
+		"BEGIN_ACTIVATION_OUTCOME_APPROVAL_REQUIRED": 7,
+		"BEGIN_ACTIVATION_OUTCOME_DENIED":            8,
+		"BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT":    9,
 	}
 )
 
@@ -192,11 +568,11 @@ func (x BeginActivationOutcome) String() string {
 }
 
 func (BeginActivationOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[2].Descriptor()
+	return file_api_v1_engine_proto_enumTypes[8].Descriptor()
 }
 
 func (BeginActivationOutcome) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[2]
+	return &file_api_v1_engine_proto_enumTypes[8]
 }
 
 func (x BeginActivationOutcome) Number() protoreflect.EnumNumber {
@@ -205,7 +581,7 @@ func (x BeginActivationOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BeginActivationOutcome.Descriptor instead.
 func (BeginActivationOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{2}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{8}
 }
 
 // ActivationRecoveryPolicy controls how interrupted or uncertain work settles.
@@ -251,11 +627,11 @@ func (x ActivationRecoveryPolicy) String() string {
 }
 
 func (ActivationRecoveryPolicy) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[3].Descriptor()
+	return file_api_v1_engine_proto_enumTypes[9].Descriptor()
 }
 
 func (ActivationRecoveryPolicy) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[3]
+	return &file_api_v1_engine_proto_enumTypes[9]
 }
 
 func (x ActivationRecoveryPolicy) Number() protoreflect.EnumNumber {
@@ -264,7 +640,7 @@ func (x ActivationRecoveryPolicy) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ActivationRecoveryPolicy.Descriptor instead.
 func (ActivationRecoveryPolicy) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{3}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{9}
 }
 
 // ChildJoinPolicy controls whether a child is part of the parent's terminal
@@ -303,11 +679,11 @@ func (x ChildJoinPolicy) String() string {
 }
 
 func (ChildJoinPolicy) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[4].Descriptor()
+	return file_api_v1_engine_proto_enumTypes[10].Descriptor()
 }
 
 func (ChildJoinPolicy) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[4]
+	return &file_api_v1_engine_proto_enumTypes[10]
 }
 
 func (x ChildJoinPolicy) Number() protoreflect.EnumNumber {
@@ -316,7 +692,7 @@ func (x ChildJoinPolicy) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChildJoinPolicy.Descriptor instead.
 func (ChildJoinPolicy) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{4}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{10}
 }
 
 // ActivationExternalOutcomeCertainty describes whether an external effect is known.
@@ -356,11 +732,11 @@ func (x ActivationExternalOutcomeCertainty) String() string {
 }
 
 func (ActivationExternalOutcomeCertainty) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[5].Descriptor()
+	return file_api_v1_engine_proto_enumTypes[11].Descriptor()
 }
 
 func (ActivationExternalOutcomeCertainty) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[5]
+	return &file_api_v1_engine_proto_enumTypes[11]
 }
 
 func (x ActivationExternalOutcomeCertainty) Number() protoreflect.EnumNumber {
@@ -369,7 +745,7 @@ func (x ActivationExternalOutcomeCertainty) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ActivationExternalOutcomeCertainty.Descriptor instead.
 func (ActivationExternalOutcomeCertainty) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{5}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{11}
 }
 
 // ActivationStatus is the durable aggregate status.
@@ -421,11 +797,11 @@ func (x ActivationStatus) String() string {
 }
 
 func (ActivationStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[6].Descriptor()
+	return file_api_v1_engine_proto_enumTypes[12].Descriptor()
 }
 
 func (ActivationStatus) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[6]
+	return &file_api_v1_engine_proto_enumTypes[12]
 }
 
 func (x ActivationStatus) Number() protoreflect.EnumNumber {
@@ -434,7 +810,7 @@ func (x ActivationStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ActivationStatus.Descriptor instead.
 func (ActivationStatus) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{6}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{12}
 }
 
 // ActivationErrorCode is stable across runtime and SDK implementations.
@@ -495,11 +871,11 @@ func (x ActivationErrorCode) String() string {
 }
 
 func (ActivationErrorCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[7].Descriptor()
+	return file_api_v1_engine_proto_enumTypes[13].Descriptor()
 }
 
 func (ActivationErrorCode) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[7]
+	return &file_api_v1_engine_proto_enumTypes[13]
 }
 
 func (x ActivationErrorCode) Number() protoreflect.EnumNumber {
@@ -508,117 +884,7 @@ func (x ActivationErrorCode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ActivationErrorCode.Descriptor instead.
 func (ActivationErrorCode) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{7}
-}
-
-type SlotScalingDecision int32
-
-const (
-	SlotScalingDecision_SLOT_SCALING_DECISION_UNSPECIFIED SlotScalingDecision = 0
-	SlotScalingDecision_SLOT_SCALING_DECISION_HOLD        SlotScalingDecision = 1
-	SlotScalingDecision_SLOT_SCALING_DECISION_SCALE_UP    SlotScalingDecision = 2
-	SlotScalingDecision_SLOT_SCALING_DECISION_SCALE_DOWN  SlotScalingDecision = 3
-)
-
-// Enum value maps for SlotScalingDecision.
-var (
-	SlotScalingDecision_name = map[int32]string{
-		0: "SLOT_SCALING_DECISION_UNSPECIFIED",
-		1: "SLOT_SCALING_DECISION_HOLD",
-		2: "SLOT_SCALING_DECISION_SCALE_UP",
-		3: "SLOT_SCALING_DECISION_SCALE_DOWN",
-	}
-	SlotScalingDecision_value = map[string]int32{
-		"SLOT_SCALING_DECISION_UNSPECIFIED": 0,
-		"SLOT_SCALING_DECISION_HOLD":        1,
-		"SLOT_SCALING_DECISION_SCALE_UP":    2,
-		"SLOT_SCALING_DECISION_SCALE_DOWN":  3,
-	}
-)
-
-func (x SlotScalingDecision) Enum() *SlotScalingDecision {
-	p := new(SlotScalingDecision)
-	*p = x
-	return p
-}
-
-func (x SlotScalingDecision) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (SlotScalingDecision) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[8].Descriptor()
-}
-
-func (SlotScalingDecision) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[8]
-}
-
-func (x SlotScalingDecision) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use SlotScalingDecision.Descriptor instead.
-func (SlotScalingDecision) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{8}
-}
-
-// LeaseRenewalOutcome distinguishes a committed renewal from a definite loss
-// of execution authority. Transport/status failures remain indeterminate and
-// must be retried only while the caller's current lease is still valid.
-type LeaseRenewalOutcome int32
-
-const (
-	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_UNSPECIFIED      LeaseRenewalOutcome = 0
-	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_RENEWED          LeaseRenewalOutcome = 1
-	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_AUTHORITY_LOST   LeaseRenewalOutcome = 2
-	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_TERMINAL         LeaseRenewalOutcome = 3
-	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE LeaseRenewalOutcome = 4
-)
-
-// Enum value maps for LeaseRenewalOutcome.
-var (
-	LeaseRenewalOutcome_name = map[int32]string{
-		0: "LEASE_RENEWAL_OUTCOME_UNSPECIFIED",
-		1: "LEASE_RENEWAL_OUTCOME_RENEWED",
-		2: "LEASE_RENEWAL_OUTCOME_AUTHORITY_LOST",
-		3: "LEASE_RENEWAL_OUTCOME_TERMINAL",
-		4: "LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE",
-	}
-	LeaseRenewalOutcome_value = map[string]int32{
-		"LEASE_RENEWAL_OUTCOME_UNSPECIFIED":      0,
-		"LEASE_RENEWAL_OUTCOME_RENEWED":          1,
-		"LEASE_RENEWAL_OUTCOME_AUTHORITY_LOST":   2,
-		"LEASE_RENEWAL_OUTCOME_TERMINAL":         3,
-		"LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE": 4,
-	}
-)
-
-func (x LeaseRenewalOutcome) Enum() *LeaseRenewalOutcome {
-	p := new(LeaseRenewalOutcome)
-	*p = x
-	return p
-}
-
-func (x LeaseRenewalOutcome) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (LeaseRenewalOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[9].Descriptor()
-}
-
-func (LeaseRenewalOutcome) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[9]
-}
-
-func (x LeaseRenewalOutcome) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use LeaseRenewalOutcome.Descriptor instead.
-func (LeaseRenewalOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{9}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{13}
 }
 
 // ActivationWriteOutcome says what happened to one write.
@@ -682,11 +948,11 @@ func (x ActivationWriteOutcome) String() string {
 }
 
 func (ActivationWriteOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_engine_proto_enumTypes[10].Descriptor()
+	return file_api_v1_engine_proto_enumTypes[14].Descriptor()
 }
 
 func (ActivationWriteOutcome) Type() protoreflect.EnumType {
-	return &file_api_v1_engine_proto_enumTypes[10]
+	return &file_api_v1_engine_proto_enumTypes[14]
 }
 
 func (x ActivationWriteOutcome) Number() protoreflect.EnumNumber {
@@ -695,7 +961,117 @@ func (x ActivationWriteOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ActivationWriteOutcome.Descriptor instead.
 func (ActivationWriteOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{10}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{14}
+}
+
+type SlotScalingDecision int32
+
+const (
+	SlotScalingDecision_SLOT_SCALING_DECISION_UNSPECIFIED SlotScalingDecision = 0
+	SlotScalingDecision_SLOT_SCALING_DECISION_HOLD        SlotScalingDecision = 1
+	SlotScalingDecision_SLOT_SCALING_DECISION_SCALE_UP    SlotScalingDecision = 2
+	SlotScalingDecision_SLOT_SCALING_DECISION_SCALE_DOWN  SlotScalingDecision = 3
+)
+
+// Enum value maps for SlotScalingDecision.
+var (
+	SlotScalingDecision_name = map[int32]string{
+		0: "SLOT_SCALING_DECISION_UNSPECIFIED",
+		1: "SLOT_SCALING_DECISION_HOLD",
+		2: "SLOT_SCALING_DECISION_SCALE_UP",
+		3: "SLOT_SCALING_DECISION_SCALE_DOWN",
+	}
+	SlotScalingDecision_value = map[string]int32{
+		"SLOT_SCALING_DECISION_UNSPECIFIED": 0,
+		"SLOT_SCALING_DECISION_HOLD":        1,
+		"SLOT_SCALING_DECISION_SCALE_UP":    2,
+		"SLOT_SCALING_DECISION_SCALE_DOWN":  3,
+	}
+)
+
+func (x SlotScalingDecision) Enum() *SlotScalingDecision {
+	p := new(SlotScalingDecision)
+	*p = x
+	return p
+}
+
+func (x SlotScalingDecision) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SlotScalingDecision) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_engine_proto_enumTypes[15].Descriptor()
+}
+
+func (SlotScalingDecision) Type() protoreflect.EnumType {
+	return &file_api_v1_engine_proto_enumTypes[15]
+}
+
+func (x SlotScalingDecision) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SlotScalingDecision.Descriptor instead.
+func (SlotScalingDecision) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{15}
+}
+
+// LeaseRenewalOutcome distinguishes a committed renewal from a definite loss
+// of execution authority. Transport/status failures remain indeterminate and
+// must be retried only while the caller's current lease is still valid.
+type LeaseRenewalOutcome int32
+
+const (
+	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_UNSPECIFIED      LeaseRenewalOutcome = 0
+	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_RENEWED          LeaseRenewalOutcome = 1
+	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_AUTHORITY_LOST   LeaseRenewalOutcome = 2
+	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_TERMINAL         LeaseRenewalOutcome = 3
+	LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE LeaseRenewalOutcome = 4
+)
+
+// Enum value maps for LeaseRenewalOutcome.
+var (
+	LeaseRenewalOutcome_name = map[int32]string{
+		0: "LEASE_RENEWAL_OUTCOME_UNSPECIFIED",
+		1: "LEASE_RENEWAL_OUTCOME_RENEWED",
+		2: "LEASE_RENEWAL_OUTCOME_AUTHORITY_LOST",
+		3: "LEASE_RENEWAL_OUTCOME_TERMINAL",
+		4: "LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE",
+	}
+	LeaseRenewalOutcome_value = map[string]int32{
+		"LEASE_RENEWAL_OUTCOME_UNSPECIFIED":      0,
+		"LEASE_RENEWAL_OUTCOME_RENEWED":          1,
+		"LEASE_RENEWAL_OUTCOME_AUTHORITY_LOST":   2,
+		"LEASE_RENEWAL_OUTCOME_TERMINAL":         3,
+		"LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE": 4,
+	}
+)
+
+func (x LeaseRenewalOutcome) Enum() *LeaseRenewalOutcome {
+	p := new(LeaseRenewalOutcome)
+	*p = x
+	return p
+}
+
+func (x LeaseRenewalOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (LeaseRenewalOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_engine_proto_enumTypes[16].Descriptor()
+}
+
+func (LeaseRenewalOutcome) Type() protoreflect.EnumType {
+	return &file_api_v1_engine_proto_enumTypes[16]
+}
+
+func (x LeaseRenewalOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use LeaseRenewalOutcome.Descriptor instead.
+func (LeaseRenewalOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{16}
 }
 
 // Record is the fundamental unit stored in the journal log.
@@ -710,17 +1086,16 @@ type Record struct {
 	RunId string `protobuf:"bytes,3,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	// Event type determines how the processor materializes this record.
 	// Examples: "run.enqueued", "run.started", "run.completed", "run.failed",
-	//
-	//	"step.completed", "workflow.state.changed",
-	//	"timer.scheduled", "timer.fired", "timer.canceled",
-	//	"approval.requested", "approval.resolved",
-	//	"signal.raised", "signal.received",
-	//	"batch.created", "job.enqueued", "job.claimed", "job.completed",
-	//	"session.created", "session.updated",
-	//	"message.sent", "message.delivered", "message.failed",
-	//	"lm.call.started", "lm.call.completed",
-	//	"tool.call.started", "tool.call.completed",
-	//	"agent.iteration.started", "agent.iteration.completed"
+	//           "step.completed", "workflow.state.changed",
+	//           "timer.scheduled", "timer.fired", "timer.canceled",
+	//           "approval.requested", "approval.resolved",
+	//           "signal.raised", "signal.received",
+	//           "batch.created", "job.enqueued", "job.claimed", "job.completed",
+	//           "session.created", "session.updated",
+	//           "message.sent", "message.delivered", "message.failed",
+	//           "lm.call.started", "lm.call.completed",
+	//           "tool.call.started", "tool.call.completed",
+	//           "agent.iteration.started", "agent.iteration.completed"
 	EventType string `protobuf:"bytes,4,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
 	// JSON-encoded event payload.
 	Data []byte `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
@@ -1807,9 +2182,12 @@ type ModelUsage struct {
 	CostMicros int64 `protobuf:"varint,6,opt,name=cost_micros,json=costMicros,proto3" json:"cost_micros,omitempty"`
 	// Number of LM events (lm.completed + lm.call.completed + lm.stream.completed)
 	// observed for this model in this run.
-	CallCount     int32 `protobuf:"varint,7,opt,name=call_count,json=callCount,proto3" json:"call_count,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CallCount         int32 `protobuf:"varint,7,opt,name=call_count,json=callCount,proto3" json:"call_count,omitempty"`
+	WebSearchRequests int64 `protobuf:"varint,8,opt,name=web_search_requests,json=webSearchRequests,proto3" json:"web_search_requests,omitempty"`
+	// Web search fees in micro-USD, included in cost_micros.
+	WebSearchCostMicros int64 `protobuf:"varint,9,opt,name=web_search_cost_micros,json=webSearchCostMicros,proto3" json:"web_search_cost_micros,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ModelUsage) Reset() {
@@ -1887,6 +2265,20 @@ func (x *ModelUsage) GetCostMicros() int64 {
 func (x *ModelUsage) GetCallCount() int32 {
 	if x != nil {
 		return x.CallCount
+	}
+	return 0
+}
+
+func (x *ModelUsage) GetWebSearchRequests() int64 {
+	if x != nil {
+		return x.WebSearchRequests
+	}
+	return 0
+}
+
+func (x *ModelUsage) GetWebSearchCostMicros() int64 {
+	if x != nil {
+		return x.WebSearchCostMicros
 	}
 	return 0
 }
@@ -3476,9 +3868,11 @@ type GetEntityStateRequest struct {
 	EntityKey  string                 `protobuf:"bytes,3,opt,name=entity_key,json=entityKey,proto3" json:"entity_key,omitempty"`
 	Scope      string                 `protobuf:"bytes,4,opt,name=scope,proto3" json:"scope,omitempty"`                    // "global", "run", "session", "user"
 	ScopeId    string                 `protobuf:"bytes,5,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"` // run_id, session_id, user_id (empty for global)
-	// The run this read is for, and the worker's authority over it. A runtime
-	// that keeps environments' saved data apart reads the run's environment.
-	RunId           string  `protobuf:"bytes,6,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The run this read is for, so the runtime can take the environment from the
+	// run instead of trusting the worker. Older SDKs leave it empty.
+	RunId string `protobuf:"bytes,6,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// Pull-worker authority, as on PutEntityStateRequest. When run_id is set,
+	// every field below is required and must match the active assignment.
 	WorkerId        string  `protobuf:"bytes,7,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
 	WorkerSessionId string  `protobuf:"bytes,8,opt,name=worker_session_id,json=workerSessionId,proto3" json:"worker_session_id,omitempty"`
 	LeaseId         string  `protobuf:"bytes,9,opt,name=lease_id,json=leaseId,proto3" json:"lease_id,omitempty"`
@@ -5159,6 +5553,2595 @@ func (x *ListDueTimersResponse) GetTimers() []*Timer {
 	return nil
 }
 
+// A timer on an agent instance, named by its key within the instance.
+type InstanceTimer struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	TimerId string                 `protobuf:"bytes,1,opt,name=timer_id,json=timerId,proto3" json:"timer_id,omitempty"`
+	Key     string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// pending, fired, taken, cancelled or replaced.
+	State string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	// When it is due, by the runtime's clock, in nanoseconds since the epoch.
+	DueAtNs int64 `protobuf:"varint,4,opt,name=due_at_ns,json=dueAtNs,proto3" json:"due_at_ns,omitempty"`
+	// The thread its event joins.
+	ThreadId string `protobuf:"bytes,5,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	// The event's data, as JSON.
+	Content []byte `protobuf:"bytes,6,opt,name=content,proto3" json:"content,omitempty"`
+	SetAtNs int64  `protobuf:"varint,7,opt,name=set_at_ns,json=setAtNs,proto3" json:"set_at_ns,omitempty"`
+	// The run that set it.
+	SetByRunId string `protobuf:"bytes,8,opt,name=set_by_run_id,json=setByRunId,proto3" json:"set_by_run_id,omitempty"`
+	// The id of its waiting event, once it has fired.
+	EventId string `protobuf:"bytes,9,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	// The run that took its event, once taken.
+	TakenByRunId  string `protobuf:"bytes,10,opt,name=taken_by_run_id,json=takenByRunId,proto3" json:"taken_by_run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstanceTimer) Reset() {
+	*x = InstanceTimer{}
+	mi := &file_api_v1_engine_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceTimer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceTimer) ProtoMessage() {}
+
+func (x *InstanceTimer) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceTimer.ProtoReflect.Descriptor instead.
+func (*InstanceTimer) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *InstanceTimer) GetTimerId() string {
+	if x != nil {
+		return x.TimerId
+	}
+	return ""
+}
+
+func (x *InstanceTimer) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *InstanceTimer) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *InstanceTimer) GetDueAtNs() int64 {
+	if x != nil {
+		return x.DueAtNs
+	}
+	return 0
+}
+
+func (x *InstanceTimer) GetThreadId() string {
+	if x != nil {
+		return x.ThreadId
+	}
+	return ""
+}
+
+func (x *InstanceTimer) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *InstanceTimer) GetSetAtNs() int64 {
+	if x != nil {
+		return x.SetAtNs
+	}
+	return 0
+}
+
+func (x *InstanceTimer) GetSetByRunId() string {
+	if x != nil {
+		return x.SetByRunId
+	}
+	return ""
+}
+
+func (x *InstanceTimer) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *InstanceTimer) GetTakenByRunId() string {
+	if x != nil {
+		return x.TakenByRunId
+	}
+	return ""
+}
+
+type SetInstanceTimerRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// The calling run: a run of the instance the timer is set on.
+	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The worker's lease authority for the run, as it stamps an appended
+	// record: worker_id, worker_session_id, lease_id, lease_attempt and
+	// dispatch_mode.
+	Metadata map[string]string `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// The timer's key within the instance. Empty derives one from the step.
+	Key string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	// How long after the runtime accepts the request the timer is due.
+	DelayMs int64 `protobuf:"varint,5,opt,name=delay_ms,json=delayMs,proto3" json:"delay_ms,omitempty"`
+	// The event's data, as JSON.
+	Content []byte `protobuf:"bytes,6,opt,name=content,proto3" json:"content,omitempty"`
+	// The setting step's stable key within the run. A retry of the step sends
+	// the same key and gets the same timer.
+	StepKey string `protobuf:"bytes,7,opt,name=step_key,json=stepKey,proto3" json:"step_key,omitempty"`
+	// The thread the timer's event joins: the run's own.
+	ThreadId      string `protobuf:"bytes,8,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetInstanceTimerRequest) Reset() {
+	*x = SetInstanceTimerRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetInstanceTimerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetInstanceTimerRequest) ProtoMessage() {}
+
+func (x *SetInstanceTimerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetInstanceTimerRequest.ProtoReflect.Descriptor instead.
+func (*SetInstanceTimerRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *SetInstanceTimerRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SetInstanceTimerRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *SetInstanceTimerRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *SetInstanceTimerRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SetInstanceTimerRequest) GetDelayMs() int64 {
+	if x != nil {
+		return x.DelayMs
+	}
+	return 0
+}
+
+func (x *SetInstanceTimerRequest) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *SetInstanceTimerRequest) GetStepKey() string {
+	if x != nil {
+		return x.StepKey
+	}
+	return ""
+}
+
+func (x *SetInstanceTimerRequest) GetThreadId() string {
+	if x != nil {
+		return x.ThreadId
+	}
+	return ""
+}
+
+// Why SetInstanceTimer refused a set, carried in the details of its
+// INVALID_ARGUMENT status so an SDK can raise the limit's own error. A status,
+// not an outcome in InstanceTimer, so an SDK that predates the limits refuses
+// the set too instead of reading it as a timer.
+type InstanceTimerRefusal struct {
+	state   protoimpl.MessageState     `protogen:"open.v1"`
+	Reason  InstanceTimerRefusalReason `protobuf:"varint,1,opt,name=reason,proto3,enum=api.v1.InstanceTimerRefusalReason" json:"reason,omitempty"`
+	Message string                     `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	// LIMIT_REACHED: how many timers an instance may have pending.
+	Limit int64 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	// TOO_LARGE: the content's size and the content limit, in bytes.
+	SizeBytes  int64 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	LimitBytes int64 `protobuf:"varint,5,opt,name=limit_bytes,json=limitBytes,proto3" json:"limit_bytes,omitempty"`
+	// TOO_FAR: when the timer would have been due, by the runtime's clock in
+	// nanoseconds since the epoch, and the longest delay a timer takes.
+	DueAtNs        int64 `protobuf:"varint,6,opt,name=due_at_ns,json=dueAtNs,proto3" json:"due_at_ns,omitempty"`
+	LongestDelayMs int64 `protobuf:"varint,7,opt,name=longest_delay_ms,json=longestDelayMs,proto3" json:"longest_delay_ms,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *InstanceTimerRefusal) Reset() {
+	*x = InstanceTimerRefusal{}
+	mi := &file_api_v1_engine_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceTimerRefusal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceTimerRefusal) ProtoMessage() {}
+
+func (x *InstanceTimerRefusal) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceTimerRefusal.ProtoReflect.Descriptor instead.
+func (*InstanceTimerRefusal) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *InstanceTimerRefusal) GetReason() InstanceTimerRefusalReason {
+	if x != nil {
+		return x.Reason
+	}
+	return InstanceTimerRefusalReason_INSTANCE_TIMER_REFUSAL_REASON_UNSPECIFIED
+}
+
+func (x *InstanceTimerRefusal) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *InstanceTimerRefusal) GetLimit() int64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *InstanceTimerRefusal) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *InstanceTimerRefusal) GetLimitBytes() int64 {
+	if x != nil {
+		return x.LimitBytes
+	}
+	return 0
+}
+
+func (x *InstanceTimerRefusal) GetDueAtNs() int64 {
+	if x != nil {
+		return x.DueAtNs
+	}
+	return 0
+}
+
+func (x *InstanceTimerRefusal) GetLongestDelayMs() int64 {
+	if x != nil {
+		return x.LongestDelayMs
+	}
+	return 0
+}
+
+type CancelInstanceTimerRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// The calling run: a run of the instance whose timer is cancelled.
+	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The worker's lease authority, as for SetInstanceTimerRequest.
+	Metadata map[string]string `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Key      string            `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	// The cancelling step's stable key within the run.
+	StepKey       string `protobuf:"bytes,5,opt,name=step_key,json=stepKey,proto3" json:"step_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelInstanceTimerRequest) Reset() {
+	*x = CancelInstanceTimerRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelInstanceTimerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelInstanceTimerRequest) ProtoMessage() {}
+
+func (x *CancelInstanceTimerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelInstanceTimerRequest.ProtoReflect.Descriptor instead.
+func (*CancelInstanceTimerRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *CancelInstanceTimerRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *CancelInstanceTimerRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *CancelInstanceTimerRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *CancelInstanceTimerRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *CancelInstanceTimerRequest) GetStepKey() string {
+	if x != nil {
+		return x.StepKey
+	}
+	return ""
+}
+
+type CancelInstanceTimerResponse struct {
+	state   protoimpl.MessageState     `protogen:"open.v1"`
+	Outcome InstanceTimerCancelOutcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=api.v1.InstanceTimerCancelOutcome" json:"outcome,omitempty"`
+	// The timer the key named, in its state after the cancel. Unset for
+	// NOT_FOUND.
+	Timer         *InstanceTimer `protobuf:"bytes,2,opt,name=timer,proto3" json:"timer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelInstanceTimerResponse) Reset() {
+	*x = CancelInstanceTimerResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelInstanceTimerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelInstanceTimerResponse) ProtoMessage() {}
+
+func (x *CancelInstanceTimerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelInstanceTimerResponse.ProtoReflect.Descriptor instead.
+func (*CancelInstanceTimerResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *CancelInstanceTimerResponse) GetOutcome() InstanceTimerCancelOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return InstanceTimerCancelOutcome_INSTANCE_TIMER_CANCEL_OUTCOME_UNSPECIFIED
+}
+
+func (x *CancelInstanceTimerResponse) GetTimer() *InstanceTimer {
+	if x != nil {
+		return x.Timer
+	}
+	return nil
+}
+
+// A recurring cron on an agent instance, named by its key within the
+// instance. Cron keys and timer keys are apart.
+type InstanceCron struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Five fields: minute, hour, day of month, month and day of week.
+	Cron string `protobuf:"bytes,2,opt,name=cron,proto3" json:"cron,omitempty"`
+	// An IANA time zone, such as Europe/Berlin.
+	Timezone string `protobuf:"bytes,3,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	// The content each occurrence's event carries, as JSON.
+	Content []byte `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
+	// The thread every occurrence joins. Empty: each starts its own.
+	ThreadId string `protobuf:"bytes,5,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	// What happens to missed occurrences: fire_once or skip.
+	Missed string `protobuf:"bytes,6,opt,name=missed,proto3" json:"missed,omitempty"`
+	// Goes up by one on each replacement; an identical set keeps it.
+	Version int64 `protobuf:"varint,7,opt,name=version,proto3" json:"version,omitempty"`
+	// The next occurrence, in nanoseconds since the epoch. 0 when the
+	// expression has no occurrence ahead, or the cron is cancelled.
+	NextOccurrenceNs int64 `protobuf:"varint,8,opt,name=next_occurrence_ns,json=nextOccurrenceNs,proto3" json:"next_occurrence_ns,omitempty"`
+	// When the cron last added an event, by its first scheduled occurrence.
+	// 0 before its first fire.
+	LastFiredNs int64 `protobuf:"varint,9,opt,name=last_fired_ns,json=lastFiredNs,proto3" json:"last_fired_ns,omitempty"`
+	// The run that set it. Empty when the customer's backend set it.
+	SetByRunId string `protobuf:"bytes,10,opt,name=set_by_run_id,json=setByRunId,proto3" json:"set_by_run_id,omitempty"`
+	SetAtNs    int64  `protobuf:"varint,11,opt,name=set_at_ns,json=setAtNs,proto3" json:"set_at_ns,omitempty"`
+	// active or cancelled.
+	State         string `protobuf:"bytes,12,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstanceCron) Reset() {
+	*x = InstanceCron{}
+	mi := &file_api_v1_engine_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceCron) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceCron) ProtoMessage() {}
+
+func (x *InstanceCron) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceCron.ProtoReflect.Descriptor instead.
+func (*InstanceCron) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *InstanceCron) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *InstanceCron) GetCron() string {
+	if x != nil {
+		return x.Cron
+	}
+	return ""
+}
+
+func (x *InstanceCron) GetTimezone() string {
+	if x != nil {
+		return x.Timezone
+	}
+	return ""
+}
+
+func (x *InstanceCron) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *InstanceCron) GetThreadId() string {
+	if x != nil {
+		return x.ThreadId
+	}
+	return ""
+}
+
+func (x *InstanceCron) GetMissed() string {
+	if x != nil {
+		return x.Missed
+	}
+	return ""
+}
+
+func (x *InstanceCron) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *InstanceCron) GetNextOccurrenceNs() int64 {
+	if x != nil {
+		return x.NextOccurrenceNs
+	}
+	return 0
+}
+
+func (x *InstanceCron) GetLastFiredNs() int64 {
+	if x != nil {
+		return x.LastFiredNs
+	}
+	return 0
+}
+
+func (x *InstanceCron) GetSetByRunId() string {
+	if x != nil {
+		return x.SetByRunId
+	}
+	return ""
+}
+
+func (x *InstanceCron) GetSetAtNs() int64 {
+	if x != nil {
+		return x.SetAtNs
+	}
+	return 0
+}
+
+func (x *InstanceCron) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+type SetInstanceCronRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// The calling run: a run of the instance the cron is set on.
+	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The worker's lease authority, as for SetInstanceTimerRequest.
+	Metadata map[string]string `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Key      string            `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	Cron     string            `protobuf:"bytes,5,opt,name=cron,proto3" json:"cron,omitempty"`
+	Timezone string            `protobuf:"bytes,6,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	// The content each occurrence's event carries, as JSON.
+	Content []byte `protobuf:"bytes,7,opt,name=content,proto3" json:"content,omitempty"`
+	// The thread every occurrence joins. Empty: each starts its own.
+	ThreadId string `protobuf:"bytes,8,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	// fire_once (the default when empty) or skip.
+	Missed string `protobuf:"bytes,9,opt,name=missed,proto3" json:"missed,omitempty"`
+	// The setting step's stable key within the run. A retry of the step sends
+	// the same key and gets the same outcome.
+	StepKey       string `protobuf:"bytes,10,opt,name=step_key,json=stepKey,proto3" json:"step_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetInstanceCronRequest) Reset() {
+	*x = SetInstanceCronRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetInstanceCronRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetInstanceCronRequest) ProtoMessage() {}
+
+func (x *SetInstanceCronRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetInstanceCronRequest.ProtoReflect.Descriptor instead.
+func (*SetInstanceCronRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *SetInstanceCronRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SetInstanceCronRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *SetInstanceCronRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *SetInstanceCronRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SetInstanceCronRequest) GetCron() string {
+	if x != nil {
+		return x.Cron
+	}
+	return ""
+}
+
+func (x *SetInstanceCronRequest) GetTimezone() string {
+	if x != nil {
+		return x.Timezone
+	}
+	return ""
+}
+
+func (x *SetInstanceCronRequest) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *SetInstanceCronRequest) GetThreadId() string {
+	if x != nil {
+		return x.ThreadId
+	}
+	return ""
+}
+
+func (x *SetInstanceCronRequest) GetMissed() string {
+	if x != nil {
+		return x.Missed
+	}
+	return ""
+}
+
+func (x *SetInstanceCronRequest) GetStepKey() string {
+	if x != nil {
+		return x.StepKey
+	}
+	return ""
+}
+
+type SetInstanceCronResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Outcome InstanceCronSetOutcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=api.v1.InstanceCronSetOutcome" json:"outcome,omitempty"`
+	// The cron as it stands. Set for SET and UNCHANGED.
+	Cron *InstanceCron `protobuf:"bytes,2,opt,name=cron,proto3" json:"cron,omitempty"`
+	// Why the set was refused: INVALID, LIMIT_REACHED or TOO_LARGE.
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The cron limit, for LIMIT_REACHED.
+	Limit int64 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	// The content's size and the limit, for TOO_LARGE.
+	SizeBytes     int64 `protobuf:"varint,5,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	LimitBytes    int64 `protobuf:"varint,6,opt,name=limit_bytes,json=limitBytes,proto3" json:"limit_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetInstanceCronResponse) Reset() {
+	*x = SetInstanceCronResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetInstanceCronResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetInstanceCronResponse) ProtoMessage() {}
+
+func (x *SetInstanceCronResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetInstanceCronResponse.ProtoReflect.Descriptor instead.
+func (*SetInstanceCronResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *SetInstanceCronResponse) GetOutcome() InstanceCronSetOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return InstanceCronSetOutcome_INSTANCE_CRON_SET_OUTCOME_UNSPECIFIED
+}
+
+func (x *SetInstanceCronResponse) GetCron() *InstanceCron {
+	if x != nil {
+		return x.Cron
+	}
+	return nil
+}
+
+func (x *SetInstanceCronResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *SetInstanceCronResponse) GetLimit() int64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *SetInstanceCronResponse) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *SetInstanceCronResponse) GetLimitBytes() int64 {
+	if x != nil {
+		return x.LimitBytes
+	}
+	return 0
+}
+
+type CancelInstanceCronRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// The calling run: a run of the instance whose cron is cancelled.
+	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The worker's lease authority, as for SetInstanceTimerRequest.
+	Metadata map[string]string `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Key      string            `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	// The cancelling step's stable key within the run.
+	StepKey       string `protobuf:"bytes,5,opt,name=step_key,json=stepKey,proto3" json:"step_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelInstanceCronRequest) Reset() {
+	*x = CancelInstanceCronRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelInstanceCronRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelInstanceCronRequest) ProtoMessage() {}
+
+func (x *CancelInstanceCronRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelInstanceCronRequest.ProtoReflect.Descriptor instead.
+func (*CancelInstanceCronRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *CancelInstanceCronRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *CancelInstanceCronRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *CancelInstanceCronRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *CancelInstanceCronRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *CancelInstanceCronRequest) GetStepKey() string {
+	if x != nil {
+		return x.StepKey
+	}
+	return ""
+}
+
+type CancelInstanceCronResponse struct {
+	state   protoimpl.MessageState    `protogen:"open.v1"`
+	Outcome InstanceCronCancelOutcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=api.v1.InstanceCronCancelOutcome" json:"outcome,omitempty"`
+	// The cron, cancelled. Unset for NOT_FOUND.
+	Cron          *InstanceCron `protobuf:"bytes,2,opt,name=cron,proto3" json:"cron,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelInstanceCronResponse) Reset() {
+	*x = CancelInstanceCronResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelInstanceCronResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelInstanceCronResponse) ProtoMessage() {}
+
+func (x *CancelInstanceCronResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelInstanceCronResponse.ProtoReflect.Descriptor instead.
+func (*CancelInstanceCronResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *CancelInstanceCronResponse) GetOutcome() InstanceCronCancelOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return InstanceCronCancelOutcome_INSTANCE_CRON_CANCEL_OUTCOME_UNSPECIFIED
+}
+
+func (x *CancelInstanceCronResponse) GetCron() *InstanceCron {
+	if x != nil {
+		return x.Cron
+	}
+	return nil
+}
+
+type ListInstanceCronsRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// The calling run: a run of the instance whose crons are listed.
+	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The worker's lease authority, as for SetInstanceTimerRequest.
+	Metadata      map[string]string `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListInstanceCronsRequest) Reset() {
+	*x = ListInstanceCronsRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListInstanceCronsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListInstanceCronsRequest) ProtoMessage() {}
+
+func (x *ListInstanceCronsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListInstanceCronsRequest.ProtoReflect.Descriptor instead.
+func (*ListInstanceCronsRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *ListInstanceCronsRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ListInstanceCronsRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *ListInstanceCronsRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+type ListInstanceCronsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The instance's active crons, by key.
+	Crons         []*InstanceCron `protobuf:"bytes,1,rep,name=crons,proto3" json:"crons,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListInstanceCronsResponse) Reset() {
+	*x = ListInstanceCronsResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListInstanceCronsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListInstanceCronsResponse) ProtoMessage() {}
+
+func (x *ListInstanceCronsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListInstanceCronsResponse.ProtoReflect.Descriptor instead.
+func (*ListInstanceCronsResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *ListInstanceCronsResponse) GetCrons() []*InstanceCron {
+	if x != nil {
+		return x.Crons
+	}
+	return nil
+}
+
+type SendInstanceMessageRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// The calling run: a run of the sending instance.
+	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The worker's lease authority, as for SetInstanceTimerRequest.
+	Metadata map[string]string `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// What the message says.
+	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	// The recipient's user id. Empty sends to the instance's default
+	// recipient: a user instance's own user.
+	To string `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
+	// An optional name the message history shows.
+	Key string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
+	// The sending step's stable key within the run. A retry of the step sends
+	// the same key and gets the same message. Empty keeps the id an older SDK
+	// gets.
+	StepKey       string `protobuf:"bytes,7,opt,name=step_key,json=stepKey,proto3" json:"step_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendInstanceMessageRequest) Reset() {
+	*x = SendInstanceMessageRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendInstanceMessageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendInstanceMessageRequest) ProtoMessage() {}
+
+func (x *SendInstanceMessageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendInstanceMessageRequest.ProtoReflect.Descriptor instead.
+func (*SendInstanceMessageRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *SendInstanceMessageRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SendInstanceMessageRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *SendInstanceMessageRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *SendInstanceMessageRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *SendInstanceMessageRequest) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *SendInstanceMessageRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SendInstanceMessageRequest) GetStepKey() string {
+	if x != nil {
+		return x.StepKey
+	}
+	return ""
+}
+
+// A recorded message.
+type SentInstanceMessage struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	MessageId string                 `protobuf:"bytes,1,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	// Always "queued": the call never waits for a delivery.
+	Status        string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Recipient     string `protobuf:"bytes,3,opt,name=recipient,proto3" json:"recipient,omitempty"`
+	ThreadId      string `protobuf:"bytes,4,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SentInstanceMessage) Reset() {
+	*x = SentInstanceMessage{}
+	mi := &file_api_v1_engine_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SentInstanceMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SentInstanceMessage) ProtoMessage() {}
+
+func (x *SentInstanceMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SentInstanceMessage.ProtoReflect.Descriptor instead.
+func (*SentInstanceMessage) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *SentInstanceMessage) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
+
+func (x *SentInstanceMessage) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *SentInstanceMessage) GetRecipient() string {
+	if x != nil {
+		return x.Recipient
+	}
+	return ""
+}
+
+func (x *SentInstanceMessage) GetThreadId() string {
+	if x != nil {
+		return x.ThreadId
+	}
+	return ""
+}
+
+// Why a send was refused. Nothing is recorded for a refused send.
+type SendRefusal struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A stable code, such as "waiting_limit".
+	Code string `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	// One sentence saying what happened and what to do next.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendRefusal) Reset() {
+	*x = SendRefusal{}
+	mi := &file_api_v1_engine_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendRefusal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendRefusal) ProtoMessage() {}
+
+func (x *SendRefusal) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendRefusal.ProtoReflect.Descriptor instead.
+func (*SendRefusal) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *SendRefusal) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *SendRefusal) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type SendInstanceMessageResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Outcome:
+	//
+	//	*SendInstanceMessageResponse_Sent
+	//	*SendInstanceMessageResponse_Refused
+	Outcome       isSendInstanceMessageResponse_Outcome `protobuf_oneof:"outcome"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendInstanceMessageResponse) Reset() {
+	*x = SendInstanceMessageResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendInstanceMessageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendInstanceMessageResponse) ProtoMessage() {}
+
+func (x *SendInstanceMessageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendInstanceMessageResponse.ProtoReflect.Descriptor instead.
+func (*SendInstanceMessageResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *SendInstanceMessageResponse) GetOutcome() isSendInstanceMessageResponse_Outcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return nil
+}
+
+func (x *SendInstanceMessageResponse) GetSent() *SentInstanceMessage {
+	if x != nil {
+		if x, ok := x.Outcome.(*SendInstanceMessageResponse_Sent); ok {
+			return x.Sent
+		}
+	}
+	return nil
+}
+
+func (x *SendInstanceMessageResponse) GetRefused() *SendRefusal {
+	if x != nil {
+		if x, ok := x.Outcome.(*SendInstanceMessageResponse_Refused); ok {
+			return x.Refused
+		}
+	}
+	return nil
+}
+
+type isSendInstanceMessageResponse_Outcome interface {
+	isSendInstanceMessageResponse_Outcome()
+}
+
+type SendInstanceMessageResponse_Sent struct {
+	Sent *SentInstanceMessage `protobuf:"bytes,1,opt,name=sent,proto3,oneof"`
+}
+
+type SendInstanceMessageResponse_Refused struct {
+	Refused *SendRefusal `protobuf:"bytes,2,opt,name=refused,proto3,oneof"`
+}
+
+func (*SendInstanceMessageResponse_Sent) isSendInstanceMessageResponse_Outcome() {}
+
+func (*SendInstanceMessageResponse_Refused) isSendInstanceMessageResponse_Outcome() {}
+
+// The instance an API call names. A run's call names none: the run's own
+// instance is the only one it can reach.
+type InstanceStateTarget struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	AgentName     string                 `protobuf:"bytes,2,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
+	// The instance's key within the agent, such as a user id.
+	InstanceKey string `protobuf:"bytes,3,opt,name=instance_key,json=instanceKey,proto3" json:"instance_key,omitempty"`
+	// The instance's inbox run id, which the gateway works out from the key.
+	// The call is routed by it.
+	InboxRunId    string `protobuf:"bytes,4,opt,name=inbox_run_id,json=inboxRunId,proto3" json:"inbox_run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstanceStateTarget) Reset() {
+	*x = InstanceStateTarget{}
+	mi := &file_api_v1_engine_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceStateTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceStateTarget) ProtoMessage() {}
+
+func (x *InstanceStateTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceStateTarget.ProtoReflect.Descriptor instead.
+func (*InstanceStateTarget) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *InstanceStateTarget) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *InstanceStateTarget) GetAgentName() string {
+	if x != nil {
+		return x.AgentName
+	}
+	return ""
+}
+
+func (x *InstanceStateTarget) GetInstanceKey() string {
+	if x != nil {
+		return x.InstanceKey
+	}
+	return ""
+}
+
+func (x *InstanceStateTarget) GetInboxRunId() string {
+	if x != nil {
+		return x.InboxRunId
+	}
+	return ""
+}
+
+// Who makes an API edit, as the gateway authenticated them.
+type InstanceStateApiActor struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The caller: a member's user id or an API key's id.
+	Caller string `protobuf:"bytes,1,opt,name=caller,proto3" json:"caller,omitempty"`
+	// The caller's id for this edit. A retry with the same id answers the first
+	// result; a reuse with other content is refused.
+	EditId        string `protobuf:"bytes,2,opt,name=edit_id,json=editId,proto3" json:"edit_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstanceStateApiActor) Reset() {
+	*x = InstanceStateApiActor{}
+	mi := &file_api_v1_engine_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceStateApiActor) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceStateApiActor) ProtoMessage() {}
+
+func (x *InstanceStateApiActor) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceStateApiActor.ProtoReflect.Descriptor instead.
+func (*InstanceStateApiActor) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *InstanceStateApiActor) GetCaller() string {
+	if x != nil {
+		return x.Caller
+	}
+	return ""
+}
+
+func (x *InstanceStateApiActor) GetEditId() string {
+	if x != nil {
+		return x.EditId
+	}
+	return ""
+}
+
+// One read a run has made, carried to the journal so a later attempt gets the
+// same answer.
+type InstanceStateKeptRead struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The read's id: its parent activation, its operation, its key or prefix
+	// and its count among identical reads.
+	ReadId string `protobuf:"bytes,1,opt,name=read_id,json=readId,proto3" json:"read_id,omitempty"`
+	// The answer the read got, as ReadInstanceStateResponse bytes.
+	Result        []byte `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstanceStateKeptRead) Reset() {
+	*x = InstanceStateKeptRead{}
+	mi := &file_api_v1_engine_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceStateKeptRead) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceStateKeptRead) ProtoMessage() {}
+
+func (x *InstanceStateKeptRead) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceStateKeptRead.ProtoReflect.Descriptor instead.
+func (*InstanceStateKeptRead) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *InstanceStateKeptRead) GetReadId() string {
+	if x != nil {
+		return x.ReadId
+	}
+	return ""
+}
+
+func (x *InstanceStateKeptRead) GetResult() []byte {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+type ChangeInstanceStateRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// The calling run, for a run's change. Empty for an API edit.
+	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The worker's lease authority for the run, as for SetInstanceTimerRequest.
+	Metadata map[string]string `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// The instance, for an API edit. Unset for a run's change.
+	Target *InstanceStateTarget `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`
+	// The API caller, for an API edit. Unset for a run's change.
+	ApiActor *InstanceStateApiActor `protobuf:"bytes,5,opt,name=api_actor,json=apiActor,proto3" json:"api_actor,omitempty"`
+	Op       InstanceStateOp        `protobuf:"varint,6,opt,name=op,proto3,enum=api.v1.InstanceStateOp" json:"op,omitempty"`
+	Key      string                 `protobuf:"bytes,7,opt,name=key,proto3" json:"key,omitempty"`
+	// The value to set, as JSON.
+	Value     []byte `protobuf:"bytes,8,opt,name=value,proto3" json:"value,omitempty"`
+	Ephemeral bool   `protobuf:"varint,9,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
+	OldText   string `protobuf:"bytes,10,opt,name=old_text,json=oldText,proto3" json:"old_text,omitempty"`
+	NewText   string `protobuf:"bytes,11,opt,name=new_text,json=newText,proto3" json:"new_text,omitempty"`
+	// Append's text.
+	Text string `protobuf:"bytes,12,opt,name=text,proto3" json:"text,omitempty"`
+	// The value version the caller read. Unset with expect_new false writes
+	// without a check, which only a run may do.
+	ExpectVersion *uint64 `protobuf:"varint,13,opt,name=expect_version,json=expectVersion,proto3,oneof" json:"expect_version,omitempty"`
+	// Create the key only if it has no value.
+	ExpectNew bool `protobuf:"varint,14,opt,name=expect_new,json=expectNew,proto3" json:"expect_new,omitempty"`
+	// The change's stable step key within the run. A retry of the step sends
+	// the same key and gets the first result.
+	StepKey string `protobuf:"bytes,15,opt,name=step_key,json=stepKey,proto3" json:"step_key,omitempty"`
+	// The step of the tool call the change was made in, if any.
+	ToolStep string `protobuf:"bytes,16,opt,name=tool_step,json=toolStep,proto3" json:"tool_step,omitempty"`
+	// Whether the change was made inside a tool call the model proposed.
+	// Unset counts as the model's.
+	ModelProposed *bool `protobuf:"varint,17,opt,name=model_proposed,json=modelProposed,proto3,oneof" json:"model_proposed,omitempty"`
+	// Why: an API edit's caller gives it. A run's cause is the events it took.
+	Cause string `protobuf:"bytes,18,opt,name=cause,proto3" json:"cause,omitempty"`
+	// Reads the run made since its last change, kept with this one.
+	Reads         []*InstanceStateKeptRead `protobuf:"bytes,19,rep,name=reads,proto3" json:"reads,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChangeInstanceStateRequest) Reset() {
+	*x = ChangeInstanceStateRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChangeInstanceStateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChangeInstanceStateRequest) ProtoMessage() {}
+
+func (x *ChangeInstanceStateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChangeInstanceStateRequest.ProtoReflect.Descriptor instead.
+func (*ChangeInstanceStateRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *ChangeInstanceStateRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *ChangeInstanceStateRequest) GetTarget() *InstanceStateTarget {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *ChangeInstanceStateRequest) GetApiActor() *InstanceStateApiActor {
+	if x != nil {
+		return x.ApiActor
+	}
+	return nil
+}
+
+func (x *ChangeInstanceStateRequest) GetOp() InstanceStateOp {
+	if x != nil {
+		return x.Op
+	}
+	return InstanceStateOp_INSTANCE_STATE_OP_UNSPECIFIED
+}
+
+func (x *ChangeInstanceStateRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateRequest) GetValue() []byte {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *ChangeInstanceStateRequest) GetEphemeral() bool {
+	if x != nil {
+		return x.Ephemeral
+	}
+	return false
+}
+
+func (x *ChangeInstanceStateRequest) GetOldText() string {
+	if x != nil {
+		return x.OldText
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateRequest) GetNewText() string {
+	if x != nil {
+		return x.NewText
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateRequest) GetExpectVersion() uint64 {
+	if x != nil && x.ExpectVersion != nil {
+		return *x.ExpectVersion
+	}
+	return 0
+}
+
+func (x *ChangeInstanceStateRequest) GetExpectNew() bool {
+	if x != nil {
+		return x.ExpectNew
+	}
+	return false
+}
+
+func (x *ChangeInstanceStateRequest) GetStepKey() string {
+	if x != nil {
+		return x.StepKey
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateRequest) GetToolStep() string {
+	if x != nil {
+		return x.ToolStep
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateRequest) GetModelProposed() bool {
+	if x != nil && x.ModelProposed != nil {
+		return *x.ModelProposed
+	}
+	return false
+}
+
+func (x *ChangeInstanceStateRequest) GetCause() string {
+	if x != nil {
+		return x.Cause
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateRequest) GetReads() []*InstanceStateKeptRead {
+	if x != nil {
+		return x.Reads
+	}
+	return nil
+}
+
+type ChangeInstanceStateResponse struct {
+	state   protoimpl.MessageState     `protogen:"open.v1"`
+	Outcome InstanceStateChangeOutcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=api.v1.InstanceStateChangeOutcome" json:"outcome,omitempty"`
+	// For a conflict or refusal: key_rule, reserved_prefix, kind_durable,
+	// kind_ephemeral, text_not_found, text_ambiguous, no_value, not_text,
+	// value_limit, total_limit, run_change_limit, generation, stale_version,
+	// exists, edit_id_reused, expect_version_required or not_json.
+	Reason  string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	// The key the value landed under.
+	Key string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	// The key's value version after the change. Unset for an ephemeral value,
+	// a delete or a refusal.
+	ValueVersion *uint64 `protobuf:"varint,5,opt,name=value_version,json=valueVersion,proto3,oneof" json:"value_version,omitempty"`
+	// The instance's state version after the change.
+	StateVersion uint64 `protobuf:"varint,6,opt,name=state_version,json=stateVersion,proto3" json:"state_version,omitempty"`
+	// For a conflict, the key's current value version; unset when it has none.
+	CurrentVersion *uint64 `protobuf:"varint,7,opt,name=current_version,json=currentVersion,proto3,oneof" json:"current_version,omitempty"`
+	// For a limit, its name: value_limit, total_limit or run_change_limit.
+	Limit     string `protobuf:"bytes,8,opt,name=limit,proto3" json:"limit,omitempty"`
+	Ephemeral bool   `protobuf:"varint,9,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
+	// The journal offset of the change, which the run passes as min_offset on
+	// its next read.
+	Offset        uint64 `protobuf:"varint,10,opt,name=offset,proto3" json:"offset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChangeInstanceStateResponse) Reset() {
+	*x = ChangeInstanceStateResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChangeInstanceStateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChangeInstanceStateResponse) ProtoMessage() {}
+
+func (x *ChangeInstanceStateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChangeInstanceStateResponse.ProtoReflect.Descriptor instead.
+func (*ChangeInstanceStateResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *ChangeInstanceStateResponse) GetOutcome() InstanceStateChangeOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return InstanceStateChangeOutcome_INSTANCE_STATE_CHANGE_OUTCOME_UNSPECIFIED
+}
+
+func (x *ChangeInstanceStateResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateResponse) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateResponse) GetValueVersion() uint64 {
+	if x != nil && x.ValueVersion != nil {
+		return *x.ValueVersion
+	}
+	return 0
+}
+
+func (x *ChangeInstanceStateResponse) GetStateVersion() uint64 {
+	if x != nil {
+		return x.StateVersion
+	}
+	return 0
+}
+
+func (x *ChangeInstanceStateResponse) GetCurrentVersion() uint64 {
+	if x != nil && x.CurrentVersion != nil {
+		return *x.CurrentVersion
+	}
+	return 0
+}
+
+func (x *ChangeInstanceStateResponse) GetLimit() string {
+	if x != nil {
+		return x.Limit
+	}
+	return ""
+}
+
+func (x *ChangeInstanceStateResponse) GetEphemeral() bool {
+	if x != nil {
+		return x.Ephemeral
+	}
+	return false
+}
+
+func (x *ChangeInstanceStateResponse) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+type InstanceStateEntry struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The value, as JSON.
+	Value []byte `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// The value version; unset for an ephemeral value.
+	Version *uint64 `protobuf:"varint,3,opt,name=version,proto3,oneof" json:"version,omitempty"`
+	// trusted, untrusted or unknown.
+	Label     string `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
+	Ephemeral bool   `protobuf:"varint,5,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
+	// Bytes of the value's JSON encoding.
+	Size uint64 `protobuf:"varint,6,opt,name=size,proto3" json:"size,omitempty"`
+	// For a value stored under outside/, the key the run named.
+	NamedKey string `protobuf:"bytes,7,opt,name=named_key,json=namedKey,proto3" json:"named_key,omitempty"`
+	// Whether the value's last change was model-proposed.
+	ModelProposed bool `protobuf:"varint,8,opt,name=model_proposed,json=modelProposed,proto3" json:"model_proposed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstanceStateEntry) Reset() {
+	*x = InstanceStateEntry{}
+	mi := &file_api_v1_engine_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceStateEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceStateEntry) ProtoMessage() {}
+
+func (x *InstanceStateEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceStateEntry.ProtoReflect.Descriptor instead.
+func (*InstanceStateEntry) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{84}
+}
+
+func (x *InstanceStateEntry) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *InstanceStateEntry) GetValue() []byte {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *InstanceStateEntry) GetVersion() uint64 {
+	if x != nil && x.Version != nil {
+		return *x.Version
+	}
+	return 0
+}
+
+func (x *InstanceStateEntry) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *InstanceStateEntry) GetEphemeral() bool {
+	if x != nil {
+		return x.Ephemeral
+	}
+	return false
+}
+
+func (x *InstanceStateEntry) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *InstanceStateEntry) GetNamedKey() string {
+	if x != nil {
+		return x.NamedKey
+	}
+	return ""
+}
+
+func (x *InstanceStateEntry) GetModelProposed() bool {
+	if x != nil {
+		return x.ModelProposed
+	}
+	return false
+}
+
+type ReadInstanceStateRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// The calling run, for a run's read. Empty for an API read.
+	RunId    string            `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Metadata map[string]string `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// The instance, for an API read.
+	Target *InstanceStateTarget `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`
+	// One key, or every key under a prefix.
+	//
+	// Types that are valid to be assigned to Selector:
+	//
+	//	*ReadInstanceStateRequest_Key
+	//	*ReadInstanceStateRequest_Prefix
+	Selector isReadInstanceStateRequest_Selector `protobuf_oneof:"selector"`
+	// Return values, or only the listing's sizes, versions and labels.
+	WithValues bool `protobuf:"varint,7,opt,name=with_values,json=withValues,proto3" json:"with_values,omitempty"`
+	// The read's id, for a run's read. A read the run has kept answers the
+	// kept result.
+	ReadId string `protobuf:"bytes,8,opt,name=read_id,json=readId,proto3" json:"read_id,omitempty"`
+	// The newest offset the run's own changes returned: the node answers once
+	// it has applied the instance's partition through it.
+	MinOffset     uint64 `protobuf:"varint,9,opt,name=min_offset,json=minOffset,proto3" json:"min_offset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadInstanceStateRequest) Reset() {
+	*x = ReadInstanceStateRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadInstanceStateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadInstanceStateRequest) ProtoMessage() {}
+
+func (x *ReadInstanceStateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadInstanceStateRequest.ProtoReflect.Descriptor instead.
+func (*ReadInstanceStateRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *ReadInstanceStateRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ReadInstanceStateRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *ReadInstanceStateRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *ReadInstanceStateRequest) GetTarget() *InstanceStateTarget {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *ReadInstanceStateRequest) GetSelector() isReadInstanceStateRequest_Selector {
+	if x != nil {
+		return x.Selector
+	}
+	return nil
+}
+
+func (x *ReadInstanceStateRequest) GetKey() string {
+	if x != nil {
+		if x, ok := x.Selector.(*ReadInstanceStateRequest_Key); ok {
+			return x.Key
+		}
+	}
+	return ""
+}
+
+func (x *ReadInstanceStateRequest) GetPrefix() string {
+	if x != nil {
+		if x, ok := x.Selector.(*ReadInstanceStateRequest_Prefix); ok {
+			return x.Prefix
+		}
+	}
+	return ""
+}
+
+func (x *ReadInstanceStateRequest) GetWithValues() bool {
+	if x != nil {
+		return x.WithValues
+	}
+	return false
+}
+
+func (x *ReadInstanceStateRequest) GetReadId() string {
+	if x != nil {
+		return x.ReadId
+	}
+	return ""
+}
+
+func (x *ReadInstanceStateRequest) GetMinOffset() uint64 {
+	if x != nil {
+		return x.MinOffset
+	}
+	return 0
+}
+
+type isReadInstanceStateRequest_Selector interface {
+	isReadInstanceStateRequest_Selector()
+}
+
+type ReadInstanceStateRequest_Key struct {
+	Key string `protobuf:"bytes,5,opt,name=key,proto3,oneof"`
+}
+
+type ReadInstanceStateRequest_Prefix struct {
+	Prefix string `protobuf:"bytes,6,opt,name=prefix,proto3,oneof"`
+}
+
+func (*ReadInstanceStateRequest_Key) isReadInstanceStateRequest_Selector() {}
+
+func (*ReadInstanceStateRequest_Prefix) isReadInstanceStateRequest_Selector() {}
+
+type ReadInstanceStateResponse struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Entries      []*InstanceStateEntry  `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
+	StateVersion uint64                 `protobuf:"varint,2,opt,name=state_version,json=stateVersion,proto3" json:"state_version,omitempty"`
+	// The run's starting version; unset for an API read.
+	StartingVersion *uint64 `protobuf:"varint,3,opt,name=starting_version,json=startingVersion,proto3,oneof" json:"starting_version,omitempty"`
+	// Whether this is a kept read's answer.
+	Kept          bool `protobuf:"varint,4,opt,name=kept,proto3" json:"kept,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadInstanceStateResponse) Reset() {
+	*x = ReadInstanceStateResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadInstanceStateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadInstanceStateResponse) ProtoMessage() {}
+
+func (x *ReadInstanceStateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadInstanceStateResponse.ProtoReflect.Descriptor instead.
+func (*ReadInstanceStateResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *ReadInstanceStateResponse) GetEntries() []*InstanceStateEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *ReadInstanceStateResponse) GetStateVersion() uint64 {
+	if x != nil {
+		return x.StateVersion
+	}
+	return 0
+}
+
+func (x *ReadInstanceStateResponse) GetStartingVersion() uint64 {
+	if x != nil && x.StartingVersion != nil {
+		return *x.StartingVersion
+	}
+	return 0
+}
+
+func (x *ReadInstanceStateResponse) GetKept() bool {
+	if x != nil {
+		return x.Kept
+	}
+	return false
+}
+
+type KeepInstanceStateReadsRequest struct {
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	ProjectId     string                   `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	RunId         string                   `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Metadata      map[string]string        `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Reads         []*InstanceStateKeptRead `protobuf:"bytes,4,rep,name=reads,proto3" json:"reads,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeepInstanceStateReadsRequest) Reset() {
+	*x = KeepInstanceStateReadsRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeepInstanceStateReadsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeepInstanceStateReadsRequest) ProtoMessage() {}
+
+func (x *KeepInstanceStateReadsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeepInstanceStateReadsRequest.ProtoReflect.Descriptor instead.
+func (*KeepInstanceStateReadsRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *KeepInstanceStateReadsRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *KeepInstanceStateReadsRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *KeepInstanceStateReadsRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *KeepInstanceStateReadsRequest) GetReads() []*InstanceStateKeptRead {
+	if x != nil {
+		return x.Reads
+	}
+	return nil
+}
+
+type KeepInstanceStateReadsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Offset        uint64                 `protobuf:"varint,1,opt,name=offset,proto3" json:"offset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeepInstanceStateReadsResponse) Reset() {
+	*x = KeepInstanceStateReadsResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[88]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeepInstanceStateReadsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeepInstanceStateReadsResponse) ProtoMessage() {}
+
+func (x *KeepInstanceStateReadsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[88]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeepInstanceStateReadsResponse.ProtoReflect.Descriptor instead.
+func (*KeepInstanceStateReadsResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{88}
+}
+
+func (x *KeepInstanceStateReadsResponse) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+type InstanceStateVersion struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Number uint64                 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	Keys   []string               `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
+	// A run's change: "run:{run_id}/{step}". An API edit: "api:{caller}".
+	Actor         string `protobuf:"bytes,3,opt,name=actor,proto3" json:"actor,omitempty"`
+	Cause         string `protobuf:"bytes,4,opt,name=cause,proto3" json:"cause,omitempty"`
+	CreatedAtNs   int64  `protobuf:"varint,5,opt,name=created_at_ns,json=createdAtNs,proto3" json:"created_at_ns,omitempty"`
+	EditId        string `protobuf:"bytes,6,opt,name=edit_id,json=editId,proto3" json:"edit_id,omitempty"`
+	ModelProposed bool   `protobuf:"varint,7,opt,name=model_proposed,json=modelProposed,proto3" json:"model_proposed,omitempty"`
+	RunId         string `protobuf:"bytes,8,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The step the change was made in: the tool call's step inside one.
+	Step          string `protobuf:"bytes,9,opt,name=step,proto3" json:"step,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstanceStateVersion) Reset() {
+	*x = InstanceStateVersion{}
+	mi := &file_api_v1_engine_proto_msgTypes[89]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceStateVersion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceStateVersion) ProtoMessage() {}
+
+func (x *InstanceStateVersion) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[89]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceStateVersion.ProtoReflect.Descriptor instead.
+func (*InstanceStateVersion) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{89}
+}
+
+func (x *InstanceStateVersion) GetNumber() uint64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *InstanceStateVersion) GetKeys() []string {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+func (x *InstanceStateVersion) GetActor() string {
+	if x != nil {
+		return x.Actor
+	}
+	return ""
+}
+
+func (x *InstanceStateVersion) GetCause() string {
+	if x != nil {
+		return x.Cause
+	}
+	return ""
+}
+
+func (x *InstanceStateVersion) GetCreatedAtNs() int64 {
+	if x != nil {
+		return x.CreatedAtNs
+	}
+	return 0
+}
+
+func (x *InstanceStateVersion) GetEditId() string {
+	if x != nil {
+		return x.EditId
+	}
+	return ""
+}
+
+func (x *InstanceStateVersion) GetModelProposed() bool {
+	if x != nil {
+		return x.ModelProposed
+	}
+	return false
+}
+
+func (x *InstanceStateVersion) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *InstanceStateVersion) GetStep() string {
+	if x != nil {
+		return x.Step
+	}
+	return ""
+}
+
+type InstanceStateHistoryRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	RunId     string                 `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Metadata  map[string]string      `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Target    *InstanceStateTarget   `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`
+	// Only changes to this key.
+	Key string `protobuf:"bytes,5,opt,name=key,proto3" json:"key,omitempty"`
+	// Only changes this run made.
+	ByRunId string `protobuf:"bytes,6,opt,name=by_run_id,json=byRunId,proto3" json:"by_run_id,omitempty"`
+	Limit   uint32 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Only versions before this one.
+	Before        *uint64 `protobuf:"varint,8,opt,name=before,proto3,oneof" json:"before,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstanceStateHistoryRequest) Reset() {
+	*x = InstanceStateHistoryRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[90]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceStateHistoryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceStateHistoryRequest) ProtoMessage() {}
+
+func (x *InstanceStateHistoryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[90]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceStateHistoryRequest.ProtoReflect.Descriptor instead.
+func (*InstanceStateHistoryRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{90}
+}
+
+func (x *InstanceStateHistoryRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *InstanceStateHistoryRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *InstanceStateHistoryRequest) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *InstanceStateHistoryRequest) GetTarget() *InstanceStateTarget {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *InstanceStateHistoryRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *InstanceStateHistoryRequest) GetByRunId() string {
+	if x != nil {
+		return x.ByRunId
+	}
+	return ""
+}
+
+func (x *InstanceStateHistoryRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *InstanceStateHistoryRequest) GetBefore() uint64 {
+	if x != nil && x.Before != nil {
+		return *x.Before
+	}
+	return 0
+}
+
+type InstanceStateHistoryResponse struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Versions      []*InstanceStateVersion `protobuf:"bytes,1,rep,name=versions,proto3" json:"versions,omitempty"`
+	StateVersion  uint64                  `protobuf:"varint,2,opt,name=state_version,json=stateVersion,proto3" json:"state_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstanceStateHistoryResponse) Reset() {
+	*x = InstanceStateHistoryResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[91]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstanceStateHistoryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstanceStateHistoryResponse) ProtoMessage() {}
+
+func (x *InstanceStateHistoryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[91]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstanceStateHistoryResponse.ProtoReflect.Descriptor instead.
+func (*InstanceStateHistoryResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{91}
+}
+
+func (x *InstanceStateHistoryResponse) GetVersions() []*InstanceStateVersion {
+	if x != nil {
+		return x.Versions
+	}
+	return nil
+}
+
+func (x *InstanceStateHistoryResponse) GetStateVersion() uint64 {
+	if x != nil {
+		return x.StateVersion
+	}
+	return 0
+}
+
 type Job struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
@@ -5187,7 +8170,7 @@ type Job struct {
 
 func (x *Job) Reset() {
 	*x = Job{}
-	mi := &file_api_v1_engine_proto_msgTypes[63]
+	mi := &file_api_v1_engine_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5199,7 +8182,7 @@ func (x *Job) String() string {
 func (*Job) ProtoMessage() {}
 
 func (x *Job) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[63]
+	mi := &file_api_v1_engine_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5212,7 +8195,7 @@ func (x *Job) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Job.ProtoReflect.Descriptor instead.
 func (*Job) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{63}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *Job) GetJobId() string {
@@ -5366,7 +8349,7 @@ type GetJobRequest struct {
 
 func (x *GetJobRequest) Reset() {
 	*x = GetJobRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[64]
+	mi := &file_api_v1_engine_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5378,7 +8361,7 @@ func (x *GetJobRequest) String() string {
 func (*GetJobRequest) ProtoMessage() {}
 
 func (x *GetJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[64]
+	mi := &file_api_v1_engine_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5391,7 +8374,7 @@ func (x *GetJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetJobRequest.ProtoReflect.Descriptor instead.
 func (*GetJobRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{64}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *GetJobRequest) GetProjectId() string {
@@ -5425,7 +8408,7 @@ type GetJobResponse struct {
 
 func (x *GetJobResponse) Reset() {
 	*x = GetJobResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[65]
+	mi := &file_api_v1_engine_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5437,7 +8420,7 @@ func (x *GetJobResponse) String() string {
 func (*GetJobResponse) ProtoMessage() {}
 
 func (x *GetJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[65]
+	mi := &file_api_v1_engine_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5450,7 +8433,7 @@ func (x *GetJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetJobResponse.ProtoReflect.Descriptor instead.
 func (*GetJobResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{65}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *GetJobResponse) GetJob() *Job {
@@ -5477,7 +8460,7 @@ type ListJobsByRunRequest struct {
 
 func (x *ListJobsByRunRequest) Reset() {
 	*x = ListJobsByRunRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[66]
+	mi := &file_api_v1_engine_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5489,7 +8472,7 @@ func (x *ListJobsByRunRequest) String() string {
 func (*ListJobsByRunRequest) ProtoMessage() {}
 
 func (x *ListJobsByRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[66]
+	mi := &file_api_v1_engine_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5502,7 +8485,7 @@ func (x *ListJobsByRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobsByRunRequest.ProtoReflect.Descriptor instead.
 func (*ListJobsByRunRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{66}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ListJobsByRunRequest) GetProjectId() string {
@@ -5528,7 +8511,7 @@ type ListJobsByRunResponse struct {
 
 func (x *ListJobsByRunResponse) Reset() {
 	*x = ListJobsByRunResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[67]
+	mi := &file_api_v1_engine_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5540,7 +8523,7 @@ func (x *ListJobsByRunResponse) String() string {
 func (*ListJobsByRunResponse) ProtoMessage() {}
 
 func (x *ListJobsByRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[67]
+	mi := &file_api_v1_engine_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5553,7 +8536,7 @@ func (x *ListJobsByRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobsByRunResponse.ProtoReflect.Descriptor instead.
 func (*ListJobsByRunResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{67}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *ListJobsByRunResponse) GetJobs() []*Job {
@@ -5573,7 +8556,7 @@ type ListJobsByBatchRequest struct {
 
 func (x *ListJobsByBatchRequest) Reset() {
 	*x = ListJobsByBatchRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[68]
+	mi := &file_api_v1_engine_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5585,7 +8568,7 @@ func (x *ListJobsByBatchRequest) String() string {
 func (*ListJobsByBatchRequest) ProtoMessage() {}
 
 func (x *ListJobsByBatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[68]
+	mi := &file_api_v1_engine_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5598,7 +8581,7 @@ func (x *ListJobsByBatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobsByBatchRequest.ProtoReflect.Descriptor instead.
 func (*ListJobsByBatchRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{68}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *ListJobsByBatchRequest) GetProjectId() string {
@@ -5624,7 +8607,7 @@ type ListJobsByBatchResponse struct {
 
 func (x *ListJobsByBatchResponse) Reset() {
 	*x = ListJobsByBatchResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[69]
+	mi := &file_api_v1_engine_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5636,7 +8619,7 @@ func (x *ListJobsByBatchResponse) String() string {
 func (*ListJobsByBatchResponse) ProtoMessage() {}
 
 func (x *ListJobsByBatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[69]
+	mi := &file_api_v1_engine_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5649,7 +8632,7 @@ func (x *ListJobsByBatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobsByBatchResponse.ProtoReflect.Descriptor instead.
 func (*ListJobsByBatchResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{69}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ListJobsByBatchResponse) GetJobs() []*Job {
@@ -5686,7 +8669,7 @@ type Batch struct {
 
 func (x *Batch) Reset() {
 	*x = Batch{}
-	mi := &file_api_v1_engine_proto_msgTypes[70]
+	mi := &file_api_v1_engine_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5698,7 +8681,7 @@ func (x *Batch) String() string {
 func (*Batch) ProtoMessage() {}
 
 func (x *Batch) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[70]
+	mi := &file_api_v1_engine_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5711,7 +8694,7 @@ func (x *Batch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Batch.ProtoReflect.Descriptor instead.
 func (*Batch) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{70}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *Batch) GetBatchId() string {
@@ -5857,7 +8840,7 @@ type GetBatchRequest struct {
 
 func (x *GetBatchRequest) Reset() {
 	*x = GetBatchRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[71]
+	mi := &file_api_v1_engine_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5869,7 +8852,7 @@ func (x *GetBatchRequest) String() string {
 func (*GetBatchRequest) ProtoMessage() {}
 
 func (x *GetBatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[71]
+	mi := &file_api_v1_engine_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5882,7 +8865,7 @@ func (x *GetBatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBatchRequest.ProtoReflect.Descriptor instead.
 func (*GetBatchRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{71}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *GetBatchRequest) GetProjectId() string {
@@ -5909,7 +8892,7 @@ type GetBatchResponse struct {
 
 func (x *GetBatchResponse) Reset() {
 	*x = GetBatchResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[72]
+	mi := &file_api_v1_engine_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5921,7 +8904,7 @@ func (x *GetBatchResponse) String() string {
 func (*GetBatchResponse) ProtoMessage() {}
 
 func (x *GetBatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[72]
+	mi := &file_api_v1_engine_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5934,7 +8917,7 @@ func (x *GetBatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBatchResponse.ProtoReflect.Descriptor instead.
 func (*GetBatchResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{72}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *GetBatchResponse) GetBatch() *Batch {
@@ -5970,7 +8953,7 @@ type Session struct {
 
 func (x *Session) Reset() {
 	*x = Session{}
-	mi := &file_api_v1_engine_proto_msgTypes[73]
+	mi := &file_api_v1_engine_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5982,7 +8965,7 @@ func (x *Session) String() string {
 func (*Session) ProtoMessage() {}
 
 func (x *Session) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[73]
+	mi := &file_api_v1_engine_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5995,7 +8978,7 @@ func (x *Session) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Session.ProtoReflect.Descriptor instead.
 func (*Session) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{73}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *Session) GetSessionId() string {
@@ -6085,7 +9068,7 @@ type GetSessionRequest struct {
 
 func (x *GetSessionRequest) Reset() {
 	*x = GetSessionRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[74]
+	mi := &file_api_v1_engine_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6097,7 +9080,7 @@ func (x *GetSessionRequest) String() string {
 func (*GetSessionRequest) ProtoMessage() {}
 
 func (x *GetSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[74]
+	mi := &file_api_v1_engine_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6110,7 +9093,7 @@ func (x *GetSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSessionRequest.ProtoReflect.Descriptor instead.
 func (*GetSessionRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{74}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *GetSessionRequest) GetProjectId() string {
@@ -6137,7 +9120,7 @@ type GetSessionResponse struct {
 
 func (x *GetSessionResponse) Reset() {
 	*x = GetSessionResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[75]
+	mi := &file_api_v1_engine_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6149,7 +9132,7 @@ func (x *GetSessionResponse) String() string {
 func (*GetSessionResponse) ProtoMessage() {}
 
 func (x *GetSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[75]
+	mi := &file_api_v1_engine_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6162,7 +9145,7 @@ func (x *GetSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSessionResponse.ProtoReflect.Descriptor instead.
 func (*GetSessionResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{75}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *GetSessionResponse) GetSession() *Session {
@@ -6190,7 +9173,7 @@ type ListSessionsRequest struct {
 
 func (x *ListSessionsRequest) Reset() {
 	*x = ListSessionsRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[76]
+	mi := &file_api_v1_engine_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6202,7 +9185,7 @@ func (x *ListSessionsRequest) String() string {
 func (*ListSessionsRequest) ProtoMessage() {}
 
 func (x *ListSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[76]
+	mi := &file_api_v1_engine_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6215,7 +9198,7 @@ func (x *ListSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{76}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *ListSessionsRequest) GetProjectId() string {
@@ -6248,7 +9231,7 @@ type ListSessionsResponse struct {
 
 func (x *ListSessionsResponse) Reset() {
 	*x = ListSessionsResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[77]
+	mi := &file_api_v1_engine_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6260,7 +9243,7 @@ func (x *ListSessionsResponse) String() string {
 func (*ListSessionsResponse) ProtoMessage() {}
 
 func (x *ListSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[77]
+	mi := &file_api_v1_engine_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6273,7 +9256,7 @@ func (x *ListSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{77}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *ListSessionsResponse) GetSessions() []*Session {
@@ -6307,7 +9290,7 @@ type ChatMessage struct {
 
 func (x *ChatMessage) Reset() {
 	*x = ChatMessage{}
-	mi := &file_api_v1_engine_proto_msgTypes[78]
+	mi := &file_api_v1_engine_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6319,7 +9302,7 @@ func (x *ChatMessage) String() string {
 func (*ChatMessage) ProtoMessage() {}
 
 func (x *ChatMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[78]
+	mi := &file_api_v1_engine_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6332,7 +9315,7 @@ func (x *ChatMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatMessage.ProtoReflect.Descriptor instead.
 func (*ChatMessage) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{78}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *ChatMessage) GetMessageId() string {
@@ -6458,7 +9441,7 @@ type GetMessageRequest struct {
 
 func (x *GetMessageRequest) Reset() {
 	*x = GetMessageRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[79]
+	mi := &file_api_v1_engine_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6470,7 +9453,7 @@ func (x *GetMessageRequest) String() string {
 func (*GetMessageRequest) ProtoMessage() {}
 
 func (x *GetMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[79]
+	mi := &file_api_v1_engine_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6483,7 +9466,7 @@ func (x *GetMessageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMessageRequest.ProtoReflect.Descriptor instead.
 func (*GetMessageRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{79}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *GetMessageRequest) GetProjectId() string {
@@ -6517,7 +9500,7 @@ type GetMessageResponse struct {
 
 func (x *GetMessageResponse) Reset() {
 	*x = GetMessageResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[80]
+	mi := &file_api_v1_engine_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6529,7 +9512,7 @@ func (x *GetMessageResponse) String() string {
 func (*GetMessageResponse) ProtoMessage() {}
 
 func (x *GetMessageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[80]
+	mi := &file_api_v1_engine_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6542,7 +9525,7 @@ func (x *GetMessageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMessageResponse.ProtoReflect.Descriptor instead.
 func (*GetMessageResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{80}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *GetMessageResponse) GetMessage() *ChatMessage {
@@ -6569,7 +9552,7 @@ type ListMessagesByCorrelationRequest struct {
 
 func (x *ListMessagesByCorrelationRequest) Reset() {
 	*x = ListMessagesByCorrelationRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[81]
+	mi := &file_api_v1_engine_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6581,7 +9564,7 @@ func (x *ListMessagesByCorrelationRequest) String() string {
 func (*ListMessagesByCorrelationRequest) ProtoMessage() {}
 
 func (x *ListMessagesByCorrelationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[81]
+	mi := &file_api_v1_engine_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6594,7 +9577,7 @@ func (x *ListMessagesByCorrelationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMessagesByCorrelationRequest.ProtoReflect.Descriptor instead.
 func (*ListMessagesByCorrelationRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{81}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *ListMessagesByCorrelationRequest) GetProjectId() string {
@@ -6620,7 +9603,7 @@ type ListMessagesByCorrelationResponse struct {
 
 func (x *ListMessagesByCorrelationResponse) Reset() {
 	*x = ListMessagesByCorrelationResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[82]
+	mi := &file_api_v1_engine_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6632,7 +9615,7 @@ func (x *ListMessagesByCorrelationResponse) String() string {
 func (*ListMessagesByCorrelationResponse) ProtoMessage() {}
 
 func (x *ListMessagesByCorrelationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[82]
+	mi := &file_api_v1_engine_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6645,7 +9628,7 @@ func (x *ListMessagesByCorrelationResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ListMessagesByCorrelationResponse.ProtoReflect.Descriptor instead.
 func (*ListMessagesByCorrelationResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{82}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *ListMessagesByCorrelationResponse) GetMessages() []*ChatMessage {
@@ -6687,7 +9670,7 @@ type ListRunsRequest struct {
 
 func (x *ListRunsRequest) Reset() {
 	*x = ListRunsRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[83]
+	mi := &file_api_v1_engine_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6699,7 +9682,7 @@ func (x *ListRunsRequest) String() string {
 func (*ListRunsRequest) ProtoMessage() {}
 
 func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[83]
+	mi := &file_api_v1_engine_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6712,7 +9695,7 @@ func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListRunsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{83}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ListRunsRequest) GetProjectId() string {
@@ -6852,7 +9835,7 @@ type ListRunsResponse struct {
 
 func (x *ListRunsResponse) Reset() {
 	*x = ListRunsResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[84]
+	mi := &file_api_v1_engine_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6864,7 +9847,7 @@ func (x *ListRunsResponse) String() string {
 func (*ListRunsResponse) ProtoMessage() {}
 
 func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[84]
+	mi := &file_api_v1_engine_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6877,7 +9860,7 @@ func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListRunsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{84}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *ListRunsResponse) GetItems() []*Run {
@@ -6959,7 +9942,7 @@ type ListEventsRequest struct {
 
 func (x *ListEventsRequest) Reset() {
 	*x = ListEventsRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[85]
+	mi := &file_api_v1_engine_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6971,7 +9954,7 @@ func (x *ListEventsRequest) String() string {
 func (*ListEventsRequest) ProtoMessage() {}
 
 func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[85]
+	mi := &file_api_v1_engine_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6984,7 +9967,7 @@ func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListEventsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{85}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *ListEventsRequest) GetProjectId() string {
@@ -7076,7 +10059,7 @@ type EventSummary struct {
 
 func (x *EventSummary) Reset() {
 	*x = EventSummary{}
-	mi := &file_api_v1_engine_proto_msgTypes[86]
+	mi := &file_api_v1_engine_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7088,7 +10071,7 @@ func (x *EventSummary) String() string {
 func (*EventSummary) ProtoMessage() {}
 
 func (x *EventSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[86]
+	mi := &file_api_v1_engine_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7101,7 +10084,7 @@ func (x *EventSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSummary.ProtoReflect.Descriptor instead.
 func (*EventSummary) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{86}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *EventSummary) GetEventRunId() string {
@@ -7209,7 +10192,7 @@ type ListEventsResponse struct {
 
 func (x *ListEventsResponse) Reset() {
 	*x = ListEventsResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[87]
+	mi := &file_api_v1_engine_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7221,7 +10204,7 @@ func (x *ListEventsResponse) String() string {
 func (*ListEventsResponse) ProtoMessage() {}
 
 func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[87]
+	mi := &file_api_v1_engine_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7234,7 +10217,7 @@ func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListEventsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{87}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *ListEventsResponse) GetItems() []*EventSummary {
@@ -7279,7 +10262,7 @@ type GetRunStatsRequest struct {
 
 func (x *GetRunStatsRequest) Reset() {
 	*x = GetRunStatsRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[88]
+	mi := &file_api_v1_engine_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7291,7 +10274,7 @@ func (x *GetRunStatsRequest) String() string {
 func (*GetRunStatsRequest) ProtoMessage() {}
 
 func (x *GetRunStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[88]
+	mi := &file_api_v1_engine_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7304,7 +10287,7 @@ func (x *GetRunStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetRunStatsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{88}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *GetRunStatsRequest) GetProjectId() string {
@@ -7359,7 +10342,7 @@ type GetRunStatsResponse struct {
 
 func (x *GetRunStatsResponse) Reset() {
 	*x = GetRunStatsResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[89]
+	mi := &file_api_v1_engine_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7371,7 +10354,7 @@ func (x *GetRunStatsResponse) String() string {
 func (*GetRunStatsResponse) ProtoMessage() {}
 
 func (x *GetRunStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[89]
+	mi := &file_api_v1_engine_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7384,7 +10367,7 @@ func (x *GetRunStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunStatsResponse.ProtoReflect.Descriptor instead.
 func (*GetRunStatsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{89}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *GetRunStatsResponse) GetCountByStatus() map[string]int64 {
@@ -7433,7 +10416,7 @@ type DurableStepCheckpoint struct {
 
 func (x *DurableStepCheckpoint) Reset() {
 	*x = DurableStepCheckpoint{}
-	mi := &file_api_v1_engine_proto_msgTypes[90]
+	mi := &file_api_v1_engine_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7445,7 +10428,7 @@ func (x *DurableStepCheckpoint) String() string {
 func (*DurableStepCheckpoint) ProtoMessage() {}
 
 func (x *DurableStepCheckpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[90]
+	mi := &file_api_v1_engine_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7458,7 +10441,7 @@ func (x *DurableStepCheckpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DurableStepCheckpoint.ProtoReflect.Descriptor instead.
 func (*DurableStepCheckpoint) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{90}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *DurableStepCheckpoint) GetRunId() string {
@@ -7572,7 +10555,7 @@ type CheckpointRequest struct {
 
 func (x *CheckpointRequest) Reset() {
 	*x = CheckpointRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[91]
+	mi := &file_api_v1_engine_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7584,7 +10567,7 @@ func (x *CheckpointRequest) String() string {
 func (*CheckpointRequest) ProtoMessage() {}
 
 func (x *CheckpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[91]
+	mi := &file_api_v1_engine_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7597,7 +10580,7 @@ func (x *CheckpointRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckpointRequest.ProtoReflect.Descriptor instead.
 func (*CheckpointRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{91}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *CheckpointRequest) GetCheckpoint() *DurableStepCheckpoint {
@@ -7628,7 +10611,7 @@ type CheckpointResponse struct {
 
 func (x *CheckpointResponse) Reset() {
 	*x = CheckpointResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[92]
+	mi := &file_api_v1_engine_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7640,7 +10623,7 @@ func (x *CheckpointResponse) String() string {
 func (*CheckpointResponse) ProtoMessage() {}
 
 func (x *CheckpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[92]
+	mi := &file_api_v1_engine_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7653,7 +10636,7 @@ func (x *CheckpointResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckpointResponse.ProtoReflect.Descriptor instead.
 func (*CheckpointResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{92}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *CheckpointResponse) GetSuccess() bool {
@@ -7697,7 +10680,7 @@ type ActivationErrorDetail struct {
 
 func (x *ActivationErrorDetail) Reset() {
 	*x = ActivationErrorDetail{}
-	mi := &file_api_v1_engine_proto_msgTypes[93]
+	mi := &file_api_v1_engine_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7709,7 +10692,7 @@ func (x *ActivationErrorDetail) String() string {
 func (*ActivationErrorDetail) ProtoMessage() {}
 
 func (x *ActivationErrorDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[93]
+	mi := &file_api_v1_engine_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7722,7 +10705,7 @@ func (x *ActivationErrorDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivationErrorDetail.ProtoReflect.Descriptor instead.
 func (*ActivationErrorDetail) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{93}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *ActivationErrorDetail) GetCode() ActivationErrorCode {
@@ -7768,7 +10751,7 @@ type ImmutablePayloadReference struct {
 
 func (x *ImmutablePayloadReference) Reset() {
 	*x = ImmutablePayloadReference{}
-	mi := &file_api_v1_engine_proto_msgTypes[94]
+	mi := &file_api_v1_engine_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7780,7 +10763,7 @@ func (x *ImmutablePayloadReference) String() string {
 func (*ImmutablePayloadReference) ProtoMessage() {}
 
 func (x *ImmutablePayloadReference) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[94]
+	mi := &file_api_v1_engine_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7793,7 +10776,7 @@ func (x *ImmutablePayloadReference) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImmutablePayloadReference.ProtoReflect.Descriptor instead.
 func (*ImmutablePayloadReference) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{94}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *ImmutablePayloadReference) GetProjectId() string {
@@ -7852,7 +10835,7 @@ type ActivationPayload struct {
 
 func (x *ActivationPayload) Reset() {
 	*x = ActivationPayload{}
-	mi := &file_api_v1_engine_proto_msgTypes[95]
+	mi := &file_api_v1_engine_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7864,7 +10847,7 @@ func (x *ActivationPayload) String() string {
 func (*ActivationPayload) ProtoMessage() {}
 
 func (x *ActivationPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[95]
+	mi := &file_api_v1_engine_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7877,7 +10860,7 @@ func (x *ActivationPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivationPayload.ProtoReflect.Descriptor instead.
 func (*ActivationPayload) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{95}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *ActivationPayload) GetValue() isActivationPayload_Value {
@@ -7938,7 +10921,7 @@ type ActivationStateMutation struct {
 
 func (x *ActivationStateMutation) Reset() {
 	*x = ActivationStateMutation{}
-	mi := &file_api_v1_engine_proto_msgTypes[96]
+	mi := &file_api_v1_engine_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7950,7 +10933,7 @@ func (x *ActivationStateMutation) String() string {
 func (*ActivationStateMutation) ProtoMessage() {}
 
 func (x *ActivationStateMutation) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[96]
+	mi := &file_api_v1_engine_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7963,7 +10946,7 @@ func (x *ActivationStateMutation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivationStateMutation.ProtoReflect.Descriptor instead.
 func (*ActivationStateMutation) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{96}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *ActivationStateMutation) GetOperationId() string {
@@ -8035,7 +11018,7 @@ type ActivationOutboxIntent struct {
 
 func (x *ActivationOutboxIntent) Reset() {
 	*x = ActivationOutboxIntent{}
-	mi := &file_api_v1_engine_proto_msgTypes[97]
+	mi := &file_api_v1_engine_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8047,7 +11030,7 @@ func (x *ActivationOutboxIntent) String() string {
 func (*ActivationOutboxIntent) ProtoMessage() {}
 
 func (x *ActivationOutboxIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[97]
+	mi := &file_api_v1_engine_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8060,7 +11043,7 @@ func (x *ActivationOutboxIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivationOutboxIntent.ProtoReflect.Descriptor instead.
 func (*ActivationOutboxIntent) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{97}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *ActivationOutboxIntent) GetIntentId() string {
@@ -8093,21 +11076,23 @@ func (x *ActivationOutboxIntent) GetPayload() *ActivationPayload {
 
 // ActivationUsage contains bounded provider/runtime accounting.
 type ActivationUsage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TokensIn      int64                  `protobuf:"varint,1,opt,name=tokens_in,json=tokensIn,proto3" json:"tokens_in,omitempty"`
-	TokensOut     int64                  `protobuf:"varint,2,opt,name=tokens_out,json=tokensOut,proto3" json:"tokens_out,omitempty"`
-	CostUsd       float64                `protobuf:"fixed64,3,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
-	LatencyMs     int64                  `protobuf:"varint,4,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
-	Provider      string                 `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
-	Model         string                 `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
-	CachedTokens  int64                  `protobuf:"varint,7,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	TokensIn     int64                  `protobuf:"varint,1,opt,name=tokens_in,json=tokensIn,proto3" json:"tokens_in,omitempty"`
+	TokensOut    int64                  `protobuf:"varint,2,opt,name=tokens_out,json=tokensOut,proto3" json:"tokens_out,omitempty"`
+	CostUsd      float64                `protobuf:"fixed64,3,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
+	LatencyMs    int64                  `protobuf:"varint,4,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
+	Provider     string                 `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
+	Model        string                 `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
+	CachedTokens int64                  `protobuf:"varint,7,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
+	// Web search billing units observed in the provider response.
+	WebSearchRequests int64 `protobuf:"varint,8,opt,name=web_search_requests,json=webSearchRequests,proto3" json:"web_search_requests,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ActivationUsage) Reset() {
 	*x = ActivationUsage{}
-	mi := &file_api_v1_engine_proto_msgTypes[98]
+	mi := &file_api_v1_engine_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8119,7 +11104,7 @@ func (x *ActivationUsage) String() string {
 func (*ActivationUsage) ProtoMessage() {}
 
 func (x *ActivationUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[98]
+	mi := &file_api_v1_engine_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8132,7 +11117,7 @@ func (x *ActivationUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivationUsage.ProtoReflect.Descriptor instead.
 func (*ActivationUsage) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{98}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *ActivationUsage) GetTokensIn() int64 {
@@ -8184,6 +11169,141 @@ func (x *ActivationUsage) GetCachedTokens() int64 {
 	return 0
 }
 
+func (x *ActivationUsage) GetWebSearchRequests() int64 {
+	if x != nil {
+		return x.WebSearchRequests
+	}
+	return 0
+}
+
+// ModelCallBounds lets the runtime reserve the maximum token cost before the
+// call runs. Search fees are booked when the provider reports usage.
+type ModelCallBounds struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Provider string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	Model    string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	// The output-token limit the worker will send. 0 when it leaves the
+	// limit to the provider.
+	MaxOutputTokens uint32 `protobuf:"varint,3,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
+	// UTF-8 bytes of the messages, system prompt and tool schemas sent.
+	InputBytes    uint64 `protobuf:"varint,4,opt,name=input_bytes,json=inputBytes,proto3" json:"input_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModelCallBounds) Reset() {
+	*x = ModelCallBounds{}
+	mi := &file_api_v1_engine_proto_msgTypes[128]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModelCallBounds) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModelCallBounds) ProtoMessage() {}
+
+func (x *ModelCallBounds) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[128]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModelCallBounds.ProtoReflect.Descriptor instead.
+func (*ModelCallBounds) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{128}
+}
+
+func (x *ModelCallBounds) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *ModelCallBounds) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *ModelCallBounds) GetMaxOutputTokens() uint32 {
+	if x != nil {
+		return x.MaxOutputTokens
+	}
+	return 0
+}
+
+func (x *ModelCallBounds) GetInputBytes() uint64 {
+	if x != nil {
+		return x.InputBytes
+	}
+	return 0
+}
+
+// ActivationSpendReceipt is the reservation an EXECUTE decision holds for a
+// model call on a capped run.
+type ActivationSpendReceipt struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The output-token limit the worker must send to the provider.
+	MaxOutputTokens   uint32 `protobuf:"varint,1,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
+	ReservationMicros int64  `protobuf:"varint,2,opt,name=reservation_micros,json=reservationMicros,proto3" json:"reservation_micros,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ActivationSpendReceipt) Reset() {
+	*x = ActivationSpendReceipt{}
+	mi := &file_api_v1_engine_proto_msgTypes[129]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActivationSpendReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActivationSpendReceipt) ProtoMessage() {}
+
+func (x *ActivationSpendReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[129]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActivationSpendReceipt.ProtoReflect.Descriptor instead.
+func (*ActivationSpendReceipt) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{129}
+}
+
+func (x *ActivationSpendReceipt) GetMaxOutputTokens() uint32 {
+	if x != nil {
+		return x.MaxOutputTokens
+	}
+	return 0
+}
+
+func (x *ActivationSpendReceipt) GetReservationMicros() int64 {
+	if x != nil {
+		return x.ReservationMicros
+	}
+	return 0
+}
+
 // ActivationEvidence contains bounded diagnostic evidence for an accepted outcome.
 type ActivationEvidence struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -8196,7 +11316,7 @@ type ActivationEvidence struct {
 
 func (x *ActivationEvidence) Reset() {
 	*x = ActivationEvidence{}
-	mi := &file_api_v1_engine_proto_msgTypes[99]
+	mi := &file_api_v1_engine_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8208,7 +11328,7 @@ func (x *ActivationEvidence) String() string {
 func (*ActivationEvidence) ProtoMessage() {}
 
 func (x *ActivationEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[99]
+	mi := &file_api_v1_engine_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8221,7 +11341,7 @@ func (x *ActivationEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivationEvidence.ProtoReflect.Descriptor instead.
 func (*ActivationEvidence) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{99}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *ActivationEvidence) GetEvidenceType() string {
@@ -8261,7 +11381,7 @@ type ChildActivationLinkage struct {
 
 func (x *ChildActivationLinkage) Reset() {
 	*x = ChildActivationLinkage{}
-	mi := &file_api_v1_engine_proto_msgTypes[100]
+	mi := &file_api_v1_engine_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8273,7 +11393,7 @@ func (x *ChildActivationLinkage) String() string {
 func (*ChildActivationLinkage) ProtoMessage() {}
 
 func (x *ChildActivationLinkage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[100]
+	mi := &file_api_v1_engine_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8286,7 +11406,7 @@ func (x *ChildActivationLinkage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChildActivationLinkage.ProtoReflect.Descriptor instead.
 func (*ChildActivationLinkage) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{100}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *ChildActivationLinkage) GetChildKey() string {
@@ -8349,13 +11469,20 @@ type BeginActivationRequest struct {
 	// Never participates in activation identity, input/definition digests, or
 	// replay decisions. Bounded to 256 UTF-8 bytes.
 	DisplayParentCorrelationId string `protobuf:"bytes,15,opt,name=display_parent_correlation_id,json=displayParentCorrelationId,proto3" json:"display_parent_correlation_id,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// Set by a worker whose tool policy path holds this TOOL call for approval:
+	// the runtime then requires approval whatever the agent's registration says,
+	// and refuses the begin on a run the policy doesn't decide.
+	RequiresConfirmation bool `protobuf:"varint,16,opt,name=requires_confirmation,json=requiresConfirmation,proto3" json:"requires_confirmation,omitempty"`
+	// Set on MODEL begins. A run with a cost cap refuses a MODEL begin without
+	// it, since the runtime can't reserve a call whose cost it can't bound.
+	ModelBounds   *ModelCallBounds `protobuf:"bytes,17,opt,name=model_bounds,json=modelBounds,proto3" json:"model_bounds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BeginActivationRequest) Reset() {
 	*x = BeginActivationRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[101]
+	mi := &file_api_v1_engine_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8367,7 +11494,7 @@ func (x *BeginActivationRequest) String() string {
 func (*BeginActivationRequest) ProtoMessage() {}
 
 func (x *BeginActivationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[101]
+	mi := &file_api_v1_engine_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8380,7 +11507,7 @@ func (x *BeginActivationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginActivationRequest.ProtoReflect.Descriptor instead.
 func (*BeginActivationRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{101}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *BeginActivationRequest) GetProjectId() string {
@@ -8488,6 +11615,20 @@ func (x *BeginActivationRequest) GetDisplayParentCorrelationId() string {
 	return ""
 }
 
+func (x *BeginActivationRequest) GetRequiresConfirmation() bool {
+	if x != nil {
+		return x.RequiresConfirmation
+	}
+	return false
+}
+
+func (x *BeginActivationRequest) GetModelBounds() *ModelCallBounds {
+	if x != nil {
+		return x.ModelBounds
+	}
+	return nil
+}
+
 // ActivationConflictReceipt describes deterministic-key reuse with new semantics.
 type ActivationConflictReceipt struct {
 	state                    protoimpl.MessageState `protogen:"open.v1"`
@@ -8503,7 +11644,7 @@ type ActivationConflictReceipt struct {
 
 func (x *ActivationConflictReceipt) Reset() {
 	*x = ActivationConflictReceipt{}
-	mi := &file_api_v1_engine_proto_msgTypes[102]
+	mi := &file_api_v1_engine_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8515,7 +11656,7 @@ func (x *ActivationConflictReceipt) String() string {
 func (*ActivationConflictReceipt) ProtoMessage() {}
 
 func (x *ActivationConflictReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[102]
+	mi := &file_api_v1_engine_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8528,7 +11669,7 @@ func (x *ActivationConflictReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivationConflictReceipt.ProtoReflect.Descriptor instead.
 func (*ActivationConflictReceipt) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{102}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *ActivationConflictReceipt) GetErrorCode() ActivationErrorCode {
@@ -8585,7 +11726,7 @@ type ActivationWaitReceipt struct {
 
 func (x *ActivationWaitReceipt) Reset() {
 	*x = ActivationWaitReceipt{}
-	mi := &file_api_v1_engine_proto_msgTypes[103]
+	mi := &file_api_v1_engine_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8597,7 +11738,7 @@ func (x *ActivationWaitReceipt) String() string {
 func (*ActivationWaitReceipt) ProtoMessage() {}
 
 func (x *ActivationWaitReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[103]
+	mi := &file_api_v1_engine_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8610,7 +11751,7 @@ func (x *ActivationWaitReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivationWaitReceipt.ProtoReflect.Descriptor instead.
 func (*ActivationWaitReceipt) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{103}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *ActivationWaitReceipt) GetAttempt() uint32 {
@@ -8646,7 +11787,7 @@ type ActivationUnknownOutcomeReceipt struct {
 
 func (x *ActivationUnknownOutcomeReceipt) Reset() {
 	*x = ActivationUnknownOutcomeReceipt{}
-	mi := &file_api_v1_engine_proto_msgTypes[104]
+	mi := &file_api_v1_engine_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8658,7 +11799,7 @@ func (x *ActivationUnknownOutcomeReceipt) String() string {
 func (*ActivationUnknownOutcomeReceipt) ProtoMessage() {}
 
 func (x *ActivationUnknownOutcomeReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[104]
+	mi := &file_api_v1_engine_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8671,7 +11812,7 @@ func (x *ActivationUnknownOutcomeReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivationUnknownOutcomeReceipt.ProtoReflect.Descriptor instead.
 func (*ActivationUnknownOutcomeReceipt) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{104}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *ActivationUnknownOutcomeReceipt) GetErrorCode() string {
@@ -8695,6 +11836,179 @@ func (x *ActivationUnknownOutcomeReceipt) GetAcceptedJournalOffset() uint64 {
 	return 0
 }
 
+// ActivationApprovalReceipt names the approval request a call is held for.
+// The id is derived from the activation and its input digest, so a retry or a
+// failover reaches the same request.
+type ActivationApprovalReceipt struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActivationApprovalReceipt) Reset() {
+	*x = ActivationApprovalReceipt{}
+	mi := &file_api_v1_engine_proto_msgTypes[136]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActivationApprovalReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActivationApprovalReceipt) ProtoMessage() {}
+
+func (x *ActivationApprovalReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[136]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActivationApprovalReceipt.ProtoReflect.Descriptor instead.
+func (*ActivationApprovalReceipt) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{136}
+}
+
+func (x *ActivationApprovalReceipt) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// ActivationPolicyReceipt carries a refused call's result: JSON the worker
+// returns as the tool's result, such as {"error":"rejected"}.
+type ActivationPolicyReceipt struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Result        []byte                 `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActivationPolicyReceipt) Reset() {
+	*x = ActivationPolicyReceipt{}
+	mi := &file_api_v1_engine_proto_msgTypes[137]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActivationPolicyReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActivationPolicyReceipt) ProtoMessage() {}
+
+func (x *ActivationPolicyReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[137]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActivationPolicyReceipt.ProtoReflect.Descriptor instead.
+func (*ActivationPolicyReceipt) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{137}
+}
+
+func (x *ActivationPolicyReceipt) GetResult() []byte {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *ActivationPolicyReceipt) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+// ActivationInjectedFaultReceipt is the fault that takes an attempt.
+type ActivationInjectedFaultReceipt struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	FaultId string                 `protobuf:"bytes,1,opt,name=fault_id,json=faultId,proto3" json:"fault_id,omitempty"`
+	// How the call fails: "error".
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// The error's text. Never empty.
+	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	// Whether the error may be tried again under the call's own settings.
+	Retryable     bool `protobuf:"varint,4,opt,name=retryable,proto3" json:"retryable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActivationInjectedFaultReceipt) Reset() {
+	*x = ActivationInjectedFaultReceipt{}
+	mi := &file_api_v1_engine_proto_msgTypes[138]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActivationInjectedFaultReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActivationInjectedFaultReceipt) ProtoMessage() {}
+
+func (x *ActivationInjectedFaultReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[138]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActivationInjectedFaultReceipt.ProtoReflect.Descriptor instead.
+func (*ActivationInjectedFaultReceipt) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{138}
+}
+
+func (x *ActivationInjectedFaultReceipt) GetFaultId() string {
+	if x != nil {
+		return x.FaultId
+	}
+	return ""
+}
+
+func (x *ActivationInjectedFaultReceipt) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ActivationInjectedFaultReceipt) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *ActivationInjectedFaultReceipt) GetRetryable() bool {
+	if x != nil {
+		return x.Retryable
+	}
+	return false
+}
+
 // BeginActivationResponse carries the complete journal-authoritative decision.
 type BeginActivationResponse struct {
 	state                 protoimpl.MessageState           `protogen:"open.v1"`
@@ -8707,13 +12021,27 @@ type BeginActivationResponse struct {
 	Conflict              *ActivationConflictReceipt       `protobuf:"bytes,7,opt,name=conflict,proto3" json:"conflict,omitempty"`
 	Wait                  *ActivationWaitReceipt           `protobuf:"bytes,8,opt,name=wait,proto3" json:"wait,omitempty"`
 	UnknownOutcome        *ActivationUnknownOutcomeReceipt `protobuf:"bytes,9,opt,name=unknown_outcome,json=unknownOutcome,proto3" json:"unknown_outcome,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Set only for BEGIN_ACTIVATION_OUTCOME_APPROVAL_REQUIRED.
+	Approval *ActivationApprovalReceipt `protobuf:"bytes,10,opt,name=approval,proto3" json:"approval,omitempty"`
+	// Set only for BEGIN_ACTIVATION_OUTCOME_DENIED.
+	Policy *ActivationPolicyReceipt `protobuf:"bytes,11,opt,name=policy,proto3" json:"policy,omitempty"`
+	// Set only for BEGIN_ACTIVATION_OUTCOME_EXECUTE of a MODEL begin on a run
+	// with a cost cap.
+	Spend *ActivationSpendReceipt `protobuf:"bytes,12,opt,name=spend,proto3" json:"spend,omitempty"`
+	// The evidence recorded with the outcome. Set for
+	// BEGIN_ACTIVATION_OUTCOME_REPLAY, and for
+	// BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME, which is also the answer for a
+	// step that ended in a recorded failure.
+	ReplayEvidence []*ActivationEvidence `protobuf:"bytes,13,rep,name=replay_evidence,json=replayEvidence,proto3" json:"replay_evidence,omitempty"`
+	// Set only for BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT.
+	InjectedFault *ActivationInjectedFaultReceipt `protobuf:"bytes,14,opt,name=injected_fault,json=injectedFault,proto3" json:"injected_fault,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BeginActivationResponse) Reset() {
 	*x = BeginActivationResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[105]
+	mi := &file_api_v1_engine_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8725,7 +12053,7 @@ func (x *BeginActivationResponse) String() string {
 func (*BeginActivationResponse) ProtoMessage() {}
 
 func (x *BeginActivationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[105]
+	mi := &file_api_v1_engine_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8738,7 +12066,7 @@ func (x *BeginActivationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginActivationResponse.ProtoReflect.Descriptor instead.
 func (*BeginActivationResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{105}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *BeginActivationResponse) GetOutcome() BeginActivationOutcome {
@@ -8804,6 +12132,41 @@ func (x *BeginActivationResponse) GetUnknownOutcome() *ActivationUnknownOutcomeR
 	return nil
 }
 
+func (x *BeginActivationResponse) GetApproval() *ActivationApprovalReceipt {
+	if x != nil {
+		return x.Approval
+	}
+	return nil
+}
+
+func (x *BeginActivationResponse) GetPolicy() *ActivationPolicyReceipt {
+	if x != nil {
+		return x.Policy
+	}
+	return nil
+}
+
+func (x *BeginActivationResponse) GetSpend() *ActivationSpendReceipt {
+	if x != nil {
+		return x.Spend
+	}
+	return nil
+}
+
+func (x *BeginActivationResponse) GetReplayEvidence() []*ActivationEvidence {
+	if x != nil {
+		return x.ReplayEvidence
+	}
+	return nil
+}
+
+func (x *BeginActivationResponse) GetInjectedFault() *ActivationInjectedFaultReceipt {
+	if x != nil {
+		return x.InjectedFault
+	}
+	return nil
+}
+
 // CompleteActivationRequest commits one fenced logical completion.
 type CompleteActivationRequest struct {
 	state          protoimpl.MessageState     `protogen:"open.v1"`
@@ -8824,7 +12187,7 @@ type CompleteActivationRequest struct {
 
 func (x *CompleteActivationRequest) Reset() {
 	*x = CompleteActivationRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[106]
+	mi := &file_api_v1_engine_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8836,7 +12199,7 @@ func (x *CompleteActivationRequest) String() string {
 func (*CompleteActivationRequest) ProtoMessage() {}
 
 func (x *CompleteActivationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[106]
+	mi := &file_api_v1_engine_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8849,7 +12212,7 @@ func (x *CompleteActivationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteActivationRequest.ProtoReflect.Descriptor instead.
 func (*CompleteActivationRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{106}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *CompleteActivationRequest) GetProjectId() string {
@@ -8943,7 +12306,7 @@ type CompleteActivationResponse struct {
 
 func (x *CompleteActivationResponse) Reset() {
 	*x = CompleteActivationResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[107]
+	mi := &file_api_v1_engine_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8955,7 +12318,7 @@ func (x *CompleteActivationResponse) String() string {
 func (*CompleteActivationResponse) ProtoMessage() {}
 
 func (x *CompleteActivationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[107]
+	mi := &file_api_v1_engine_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8968,7 +12331,7 @@ func (x *CompleteActivationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteActivationResponse.ProtoReflect.Descriptor instead.
 func (*CompleteActivationResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{107}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *CompleteActivationResponse) GetAccepted() bool {
@@ -9020,14 +12383,17 @@ type FailActivationRequest struct {
 	ExternalOutcomeCertainty ActivationExternalOutcomeCertainty `protobuf:"varint,9,opt,name=external_outcome_certainty,json=externalOutcomeCertainty,proto3,enum=api.v1.ActivationExternalOutcomeCertainty" json:"external_outcome_certainty,omitempty"`
 	Evidence                 []*ActivationEvidence              `protobuf:"bytes,10,rep,name=evidence,proto3" json:"evidence,omitempty"`
 	// Wall-clock duration of the failed attempt as measured by the worker.
-	LatencyMs     int64 `protobuf:"varint,11,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
+	LatencyMs int64 `protobuf:"varint,11,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
+	// What a failed model call billed, when the provider reported it, so the
+	// run's spend counts it.
+	Usage         *ActivationUsage `protobuf:"bytes,12,opt,name=usage,proto3" json:"usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FailActivationRequest) Reset() {
 	*x = FailActivationRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[108]
+	mi := &file_api_v1_engine_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9039,7 +12405,7 @@ func (x *FailActivationRequest) String() string {
 func (*FailActivationRequest) ProtoMessage() {}
 
 func (x *FailActivationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[108]
+	mi := &file_api_v1_engine_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9052,7 +12418,7 @@ func (x *FailActivationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailActivationRequest.ProtoReflect.Descriptor instead.
 func (*FailActivationRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{108}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *FailActivationRequest) GetProjectId() string {
@@ -9132,6 +12498,13 @@ func (x *FailActivationRequest) GetLatencyMs() int64 {
 	return 0
 }
 
+func (x *FailActivationRequest) GetUsage() *ActivationUsage {
+	if x != nil {
+		return x.Usage
+	}
+	return nil
+}
+
 // FailActivationResponse acknowledges the canonical failure decision.
 type FailActivationResponse struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
@@ -9147,7 +12520,7 @@ type FailActivationResponse struct {
 
 func (x *FailActivationResponse) Reset() {
 	*x = FailActivationResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[109]
+	mi := &file_api_v1_engine_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9159,7 +12532,7 @@ func (x *FailActivationResponse) String() string {
 func (*FailActivationResponse) ProtoMessage() {}
 
 func (x *FailActivationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[109]
+	mi := &file_api_v1_engine_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9172,7 +12545,7 @@ func (x *FailActivationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailActivationResponse.ProtoReflect.Descriptor instead.
 func (*FailActivationResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{109}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *FailActivationResponse) GetAccepted() bool {
@@ -9239,7 +12612,7 @@ type SuspendActivationRequest struct {
 
 func (x *SuspendActivationRequest) Reset() {
 	*x = SuspendActivationRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[110]
+	mi := &file_api_v1_engine_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9251,7 +12624,7 @@ func (x *SuspendActivationRequest) String() string {
 func (*SuspendActivationRequest) ProtoMessage() {}
 
 func (x *SuspendActivationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[110]
+	mi := &file_api_v1_engine_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9264,7 +12637,7 @@ func (x *SuspendActivationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuspendActivationRequest.ProtoReflect.Descriptor instead.
 func (*SuspendActivationRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{110}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *SuspendActivationRequest) GetProjectId() string {
@@ -9360,7 +12733,7 @@ type SuspendActivationResponse struct {
 
 func (x *SuspendActivationResponse) Reset() {
 	*x = SuspendActivationResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[111]
+	mi := &file_api_v1_engine_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9372,7 +12745,7 @@ func (x *SuspendActivationResponse) String() string {
 func (*SuspendActivationResponse) ProtoMessage() {}
 
 func (x *SuspendActivationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[111]
+	mi := &file_api_v1_engine_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9385,7 +12758,7 @@ func (x *SuspendActivationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuspendActivationResponse.ProtoReflect.Descriptor instead.
 func (*SuspendActivationResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{111}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *SuspendActivationResponse) GetAccepted() bool {
@@ -9430,6 +12803,619 @@ func (x *SuspendActivationResponse) GetTimerId() string {
 	return ""
 }
 
+// CommitApprovalWaitRequest names the approval requests one attempt got,
+// under the same run and lease authority its BeginActivation calls carried.
+type CommitApprovalWaitRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId       string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	RunId           string                 `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	WorkerSessionId string                 `protobuf:"bytes,3,opt,name=worker_session_id,json=workerSessionId,proto3" json:"worker_session_id,omitempty"`
+	RunAuthority    []byte                 `protobuf:"bytes,4,opt,name=run_authority,json=runAuthority,proto3" json:"run_authority,omitempty"`
+	LeaseAuthority  []byte                 `protobuf:"bytes,5,opt,name=lease_authority,json=leaseAuthority,proto3" json:"lease_authority,omitempty"`
+	RequestIds      []string               `protobuf:"bytes,6,rep,name=request_ids,json=requestIds,proto3" json:"request_ids,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *CommitApprovalWaitRequest) Reset() {
+	*x = CommitApprovalWaitRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[146]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommitApprovalWaitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommitApprovalWaitRequest) ProtoMessage() {}
+
+func (x *CommitApprovalWaitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[146]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommitApprovalWaitRequest.ProtoReflect.Descriptor instead.
+func (*CommitApprovalWaitRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{146}
+}
+
+func (x *CommitApprovalWaitRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *CommitApprovalWaitRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *CommitApprovalWaitRequest) GetWorkerSessionId() string {
+	if x != nil {
+		return x.WorkerSessionId
+	}
+	return ""
+}
+
+func (x *CommitApprovalWaitRequest) GetRunAuthority() []byte {
+	if x != nil {
+		return x.RunAuthority
+	}
+	return nil
+}
+
+func (x *CommitApprovalWaitRequest) GetLeaseAuthority() []byte {
+	if x != nil {
+		return x.LeaseAuthority
+	}
+	return nil
+}
+
+func (x *CommitApprovalWaitRequest) GetRequestIds() []string {
+	if x != nil {
+		return x.RequestIds
+	}
+	return nil
+}
+
+// CommitApprovalWaitResponse acknowledges the wait. wait_id is derived from
+// the run and its sorted request ids; replayed is true when an earlier commit
+// of the same wait already stood.
+type CommitApprovalWaitResponse struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	WaitId                string                 `protobuf:"bytes,1,opt,name=wait_id,json=waitId,proto3" json:"wait_id,omitempty"`
+	AcceptedJournalOffset uint64                 `protobuf:"varint,2,opt,name=accepted_journal_offset,json=acceptedJournalOffset,proto3" json:"accepted_journal_offset,omitempty"`
+	Replayed              bool                   `protobuf:"varint,3,opt,name=replayed,proto3" json:"replayed,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *CommitApprovalWaitResponse) Reset() {
+	*x = CommitApprovalWaitResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[147]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommitApprovalWaitResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommitApprovalWaitResponse) ProtoMessage() {}
+
+func (x *CommitApprovalWaitResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[147]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommitApprovalWaitResponse.ProtoReflect.Descriptor instead.
+func (*CommitApprovalWaitResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{147}
+}
+
+func (x *CommitApprovalWaitResponse) GetWaitId() string {
+	if x != nil {
+		return x.WaitId
+	}
+	return ""
+}
+
+func (x *CommitApprovalWaitResponse) GetAcceptedJournalOffset() uint64 {
+	if x != nil {
+		return x.AcceptedJournalOffset
+	}
+	return 0
+}
+
+func (x *CommitApprovalWaitResponse) GetReplayed() bool {
+	if x != nil {
+		return x.Replayed
+	}
+	return false
+}
+
+// WriteActivationsRequest carries ordinary step writes for one worker session.
+type WriteActivationsRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	WorkerSessionId string                 `protobuf:"bytes,1,opt,name=worker_session_id,json=workerSessionId,proto3" json:"worker_session_id,omitempty"`
+	Runs            []*RunActivationWrites `protobuf:"bytes,2,rep,name=runs,proto3" json:"runs,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *WriteActivationsRequest) Reset() {
+	*x = WriteActivationsRequest{}
+	mi := &file_api_v1_engine_proto_msgTypes[148]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteActivationsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteActivationsRequest) ProtoMessage() {}
+
+func (x *WriteActivationsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[148]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteActivationsRequest.ProtoReflect.Descriptor instead.
+func (*WriteActivationsRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{148}
+}
+
+func (x *WriteActivationsRequest) GetWorkerSessionId() string {
+	if x != nil {
+		return x.WorkerSessionId
+	}
+	return ""
+}
+
+func (x *WriteActivationsRequest) GetRuns() []*RunActivationWrites {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
+// RunActivationWrites are one run's writes, in the order the worker produced
+// them, under the run and lease authority the worker holds.
+type RunActivationWrites struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId      string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	RunId          string                 `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	RunAuthority   []byte                 `protobuf:"bytes,3,opt,name=run_authority,json=runAuthority,proto3" json:"run_authority,omitempty"`
+	LeaseAuthority []byte                 `protobuf:"bytes,4,opt,name=lease_authority,json=leaseAuthority,proto3" json:"lease_authority,omitempty"`
+	Writes         []*ActivationWrite     `protobuf:"bytes,6,rep,name=writes,proto3" json:"writes,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RunActivationWrites) Reset() {
+	*x = RunActivationWrites{}
+	mi := &file_api_v1_engine_proto_msgTypes[149]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunActivationWrites) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunActivationWrites) ProtoMessage() {}
+
+func (x *RunActivationWrites) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[149]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunActivationWrites.ProtoReflect.Descriptor instead.
+func (*RunActivationWrites) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{149}
+}
+
+func (x *RunActivationWrites) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *RunActivationWrites) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *RunActivationWrites) GetRunAuthority() []byte {
+	if x != nil {
+		return x.RunAuthority
+	}
+	return nil
+}
+
+func (x *RunActivationWrites) GetLeaseAuthority() []byte {
+	if x != nil {
+		return x.LeaseAuthority
+	}
+	return nil
+}
+
+func (x *RunActivationWrites) GetWrites() []*ActivationWrite {
+	if x != nil {
+		return x.Writes
+	}
+	return nil
+}
+
+// ActivationWrite is one step attempt. `begin` names the step exactly as a
+// BeginActivation would; its project, run and authority fields are taken
+// from the enclosing RunActivationWrites and the request's session. Only
+// kind STEP with recovery policy DURABLE_STEPS or IDEMPOTENT_RETRY is
+// accepted. With no outcome the write records the step as started (a late
+// begin for a step still running); with an outcome it records the step's
+// started record, unless an earlier write already did, then the outcome.
+type ActivationWrite struct {
+	state protoimpl.MessageState  `protogen:"open.v1"`
+	Begin *BeginActivationRequest `protobuf:"bytes,1,opt,name=begin,proto3" json:"begin,omitempty"`
+	// The attempt the worker ran: 1 for a step with nothing recorded, N + 1
+	// after a write that left the step retry-ready at attempt N.
+	Attempt uint32 `protobuf:"varint,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// When the step started, by the worker's clock. It becomes the started
+	// record's timestamp when it is not in the future; 0 means now.
+	StartedAtMs int64 `protobuf:"varint,3,opt,name=started_at_ms,json=startedAtMs,proto3" json:"started_at_ms,omitempty"`
+	// Types that are valid to be assigned to Outcome:
+	//
+	//	*ActivationWrite_Completed
+	//	*ActivationWrite_Failed
+	Outcome       isActivationWrite_Outcome `protobuf_oneof:"outcome"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActivationWrite) Reset() {
+	*x = ActivationWrite{}
+	mi := &file_api_v1_engine_proto_msgTypes[150]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActivationWrite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActivationWrite) ProtoMessage() {}
+
+func (x *ActivationWrite) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[150]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActivationWrite.ProtoReflect.Descriptor instead.
+func (*ActivationWrite) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{150}
+}
+
+func (x *ActivationWrite) GetBegin() *BeginActivationRequest {
+	if x != nil {
+		return x.Begin
+	}
+	return nil
+}
+
+func (x *ActivationWrite) GetAttempt() uint32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *ActivationWrite) GetStartedAtMs() int64 {
+	if x != nil {
+		return x.StartedAtMs
+	}
+	return 0
+}
+
+func (x *ActivationWrite) GetOutcome() isActivationWrite_Outcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return nil
+}
+
+func (x *ActivationWrite) GetCompleted() *CompleteActivationRequest {
+	if x != nil {
+		if x, ok := x.Outcome.(*ActivationWrite_Completed); ok {
+			return x.Completed
+		}
+	}
+	return nil
+}
+
+func (x *ActivationWrite) GetFailed() *FailActivationRequest {
+	if x != nil {
+		if x, ok := x.Outcome.(*ActivationWrite_Failed); ok {
+			return x.Failed
+		}
+	}
+	return nil
+}
+
+type isActivationWrite_Outcome interface {
+	isActivationWrite_Outcome()
+}
+
+type ActivationWrite_Completed struct {
+	// Its project, run, activation, attempt and fence fields are ignored.
+	Completed *CompleteActivationRequest `protobuf:"bytes,4,opt,name=completed,proto3,oneof"`
+}
+
+type ActivationWrite_Failed struct {
+	// Its project, run, activation, attempt and fence fields are ignored.
+	Failed *FailActivationRequest `protobuf:"bytes,5,opt,name=failed,proto3,oneof"`
+}
+
+func (*ActivationWrite_Completed) isActivationWrite_Outcome() {}
+
+func (*ActivationWrite_Failed) isActivationWrite_Outcome() {}
+
+type ActivationWriteResult struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Outcome      ActivationWriteOutcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=api.v1.ActivationWriteOutcome" json:"outcome,omitempty"`
+	ActivationId string                 `protobuf:"bytes,2,opt,name=activation_id,json=activationId,proto3" json:"activation_id,omitempty"`
+	Attempt      uint32                 `protobuf:"varint,3,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// The offset of the write's last record, or of the record a replay matched.
+	AcceptedJournalOffset uint64 `protobuf:"varint,4,opt,name=accepted_journal_offset,json=acceptedJournalOffset,proto3" json:"accepted_journal_offset,omitempty"`
+	// The step's status after the write: ACTIVE, COMPLETED, RETRY_READY,
+	// FAILED or UNKNOWN_OUTCOME.
+	Status ActivationStatus `protobuf:"varint,5,opt,name=status,proto3,enum=api.v1.ActivationStatus" json:"status,omitempty"`
+	// The attempt's fence, for a write with no outcome, so the worker can
+	// settle the step with CompleteActivation or FailActivation.
+	FenceToken []byte `protobuf:"bytes,6,opt,name=fence_token,json=fenceToken,proto3" json:"fence_token,omitempty"`
+	// Set for DECIDED.
+	Decision *BeginActivationResponse `protobuf:"bytes,7,opt,name=decision,proto3" json:"decision,omitempty"`
+	// Set for REFUSED.
+	Error *ActivationErrorDetail `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
+	// Why, for RETRY and UNSUPPORTED.
+	Message       string `protobuf:"bytes,9,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActivationWriteResult) Reset() {
+	*x = ActivationWriteResult{}
+	mi := &file_api_v1_engine_proto_msgTypes[151]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActivationWriteResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActivationWriteResult) ProtoMessage() {}
+
+func (x *ActivationWriteResult) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[151]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActivationWriteResult.ProtoReflect.Descriptor instead.
+func (*ActivationWriteResult) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{151}
+}
+
+func (x *ActivationWriteResult) GetOutcome() ActivationWriteOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_UNSPECIFIED
+}
+
+func (x *ActivationWriteResult) GetActivationId() string {
+	if x != nil {
+		return x.ActivationId
+	}
+	return ""
+}
+
+func (x *ActivationWriteResult) GetAttempt() uint32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *ActivationWriteResult) GetAcceptedJournalOffset() uint64 {
+	if x != nil {
+		return x.AcceptedJournalOffset
+	}
+	return 0
+}
+
+func (x *ActivationWriteResult) GetStatus() ActivationStatus {
+	if x != nil {
+		return x.Status
+	}
+	return ActivationStatus_ACTIVATION_STATUS_UNSPECIFIED
+}
+
+func (x *ActivationWriteResult) GetFenceToken() []byte {
+	if x != nil {
+		return x.FenceToken
+	}
+	return nil
+}
+
+func (x *ActivationWriteResult) GetDecision() *BeginActivationResponse {
+	if x != nil {
+		return x.Decision
+	}
+	return nil
+}
+
+func (x *ActivationWriteResult) GetError() *ActivationErrorDetail {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+func (x *ActivationWriteResult) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+type RunActivationWriteResults struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	RunId string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// One result per write, in request order.
+	Writes        []*ActivationWriteResult `protobuf:"bytes,2,rep,name=writes,proto3" json:"writes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunActivationWriteResults) Reset() {
+	*x = RunActivationWriteResults{}
+	mi := &file_api_v1_engine_proto_msgTypes[152]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunActivationWriteResults) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunActivationWriteResults) ProtoMessage() {}
+
+func (x *RunActivationWriteResults) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[152]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunActivationWriteResults.ProtoReflect.Descriptor instead.
+func (*RunActivationWriteResults) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{152}
+}
+
+func (x *RunActivationWriteResults) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *RunActivationWriteResults) GetWrites() []*ActivationWriteResult {
+	if x != nil {
+		return x.Writes
+	}
+	return nil
+}
+
+type WriteActivationsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One entry per run, in request order.
+	Runs          []*RunActivationWriteResults `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteActivationsResponse) Reset() {
+	*x = WriteActivationsResponse{}
+	mi := &file_api_v1_engine_proto_msgTypes[153]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteActivationsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteActivationsResponse) ProtoMessage() {}
+
+func (x *WriteActivationsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[153]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteActivationsResponse.ProtoReflect.Descriptor instead.
+func (*WriteActivationsResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{153}
+}
+
+func (x *WriteActivationsResponse) GetRuns() []*RunActivationWriteResults {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
 // EventStreamMessage carries a single ephemeral event from worker to engine.
 // Used for SSE-only events (tokens, progress, logs, spans) that need real-time
 // delivery but not journal persistence.
@@ -9449,7 +13435,7 @@ type EventStreamMessage struct {
 
 func (x *EventStreamMessage) Reset() {
 	*x = EventStreamMessage{}
-	mi := &file_api_v1_engine_proto_msgTypes[112]
+	mi := &file_api_v1_engine_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9461,7 +13447,7 @@ func (x *EventStreamMessage) String() string {
 func (*EventStreamMessage) ProtoMessage() {}
 
 func (x *EventStreamMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[112]
+	mi := &file_api_v1_engine_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9474,7 +13460,7 @@ func (x *EventStreamMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventStreamMessage.ProtoReflect.Descriptor instead.
 func (*EventStreamMessage) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{112}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *EventStreamMessage) GetRunId() string {
@@ -9545,7 +13531,7 @@ type EventStreamAck struct {
 
 func (x *EventStreamAck) Reset() {
 	*x = EventStreamAck{}
-	mi := &file_api_v1_engine_proto_msgTypes[113]
+	mi := &file_api_v1_engine_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9557,7 +13543,7 @@ func (x *EventStreamAck) String() string {
 func (*EventStreamAck) ProtoMessage() {}
 
 func (x *EventStreamAck) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[113]
+	mi := &file_api_v1_engine_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9570,7 +13556,7 @@ func (x *EventStreamAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventStreamAck.ProtoReflect.Descriptor instead.
 func (*EventStreamAck) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{113}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *EventStreamAck) GetSuccess() bool {
@@ -9608,7 +13594,7 @@ type PollJobsRequest struct {
 
 func (x *PollJobsRequest) Reset() {
 	*x = PollJobsRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[114]
+	mi := &file_api_v1_engine_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9620,7 +13606,7 @@ func (x *PollJobsRequest) String() string {
 func (*PollJobsRequest) ProtoMessage() {}
 
 func (x *PollJobsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[114]
+	mi := &file_api_v1_engine_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9633,7 +13619,7 @@ func (x *PollJobsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollJobsRequest.ProtoReflect.Descriptor instead.
 func (*PollJobsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{114}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *PollJobsRequest) GetWorkerId() string {
@@ -9688,7 +13674,7 @@ type PollJobsResponse struct {
 
 func (x *PollJobsResponse) Reset() {
 	*x = PollJobsResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[115]
+	mi := &file_api_v1_engine_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9700,7 +13686,7 @@ func (x *PollJobsResponse) String() string {
 func (*PollJobsResponse) ProtoMessage() {}
 
 func (x *PollJobsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[115]
+	mi := &file_api_v1_engine_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9713,7 +13699,7 @@ func (x *PollJobsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollJobsResponse.ProtoReflect.Descriptor instead.
 func (*PollJobsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{115}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *PollJobsResponse) GetJobs() []*JobAssignment {
@@ -9736,7 +13722,7 @@ type WorkerSlotPolicy struct {
 
 func (x *WorkerSlotPolicy) Reset() {
 	*x = WorkerSlotPolicy{}
-	mi := &file_api_v1_engine_proto_msgTypes[116]
+	mi := &file_api_v1_engine_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9748,7 +13734,7 @@ func (x *WorkerSlotPolicy) String() string {
 func (*WorkerSlotPolicy) ProtoMessage() {}
 
 func (x *WorkerSlotPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[116]
+	mi := &file_api_v1_engine_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9761,7 +13747,7 @@ func (x *WorkerSlotPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerSlotPolicy.ProtoReflect.Descriptor instead.
 func (*WorkerSlotPolicy) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{116}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{158}
 }
 
 func (x *WorkerSlotPolicy) GetMinSlots() uint32 {
@@ -9821,7 +13807,7 @@ type RegisterWorkerSessionRequest struct {
 
 func (x *RegisterWorkerSessionRequest) Reset() {
 	*x = RegisterWorkerSessionRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[117]
+	mi := &file_api_v1_engine_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9833,7 +13819,7 @@ func (x *RegisterWorkerSessionRequest) String() string {
 func (*RegisterWorkerSessionRequest) ProtoMessage() {}
 
 func (x *RegisterWorkerSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[117]
+	mi := &file_api_v1_engine_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9846,7 +13832,7 @@ func (x *RegisterWorkerSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterWorkerSessionRequest.ProtoReflect.Descriptor instead.
 func (*RegisterWorkerSessionRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{117}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *RegisterWorkerSessionRequest) GetWorkerId() string {
@@ -9946,7 +13932,7 @@ type RegisterWorkerSessionResponse struct {
 
 func (x *RegisterWorkerSessionResponse) Reset() {
 	*x = RegisterWorkerSessionResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[118]
+	mi := &file_api_v1_engine_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9958,7 +13944,7 @@ func (x *RegisterWorkerSessionResponse) String() string {
 func (*RegisterWorkerSessionResponse) ProtoMessage() {}
 
 func (x *RegisterWorkerSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[118]
+	mi := &file_api_v1_engine_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9971,7 +13957,7 @@ func (x *RegisterWorkerSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterWorkerSessionResponse.ProtoReflect.Descriptor instead.
 func (*RegisterWorkerSessionResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{118}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *RegisterWorkerSessionResponse) GetWorkerSessionId() string {
@@ -10021,7 +14007,7 @@ type PollJobRequest struct {
 
 func (x *PollJobRequest) Reset() {
 	*x = PollJobRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[119]
+	mi := &file_api_v1_engine_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10033,7 +14019,7 @@ func (x *PollJobRequest) String() string {
 func (*PollJobRequest) ProtoMessage() {}
 
 func (x *PollJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[119]
+	mi := &file_api_v1_engine_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10046,7 +14032,7 @@ func (x *PollJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollJobRequest.ProtoReflect.Descriptor instead.
 func (*PollJobRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{119}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *PollJobRequest) GetWorkerId() string {
@@ -10087,7 +14073,7 @@ type SlotScalingHint struct {
 
 func (x *SlotScalingHint) Reset() {
 	*x = SlotScalingHint{}
-	mi := &file_api_v1_engine_proto_msgTypes[120]
+	mi := &file_api_v1_engine_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10099,7 +14085,7 @@ func (x *SlotScalingHint) String() string {
 func (*SlotScalingHint) ProtoMessage() {}
 
 func (x *SlotScalingHint) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[120]
+	mi := &file_api_v1_engine_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10112,7 +14098,7 @@ func (x *SlotScalingHint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SlotScalingHint.ProtoReflect.Descriptor instead.
 func (*SlotScalingHint) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{120}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *SlotScalingHint) GetDecision() SlotScalingDecision {
@@ -10131,11 +14117,14 @@ func (x *SlotScalingHint) GetSuggestedDelta() uint32 {
 
 type PollJobResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Job is absent when the poll times out or only carries revocations.
-	Job *JobAssignment `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
-	// Present only when server_slot_scaling_v1 was negotiated.
+	Job   *JobAssignment         `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"` // absent means timeout
+	// Present only when server_slot_scaling_v1 was negotiated. Older workers
+	// ignore this additive field and retain their local slot policy.
 	SlotScaling *SlotScalingHint `protobuf:"bytes,2,opt,name=slot_scaling,json=slotScaling,proto3" json:"slot_scaling,omitempty"`
-	// Sent only to worker sessions that negotiated lease_revocations_v1.
+	// Runs this worker holds whose leases the runtime revoked, such as a
+	// cancelled run. A parked poll returns early, with no job, to carry them.
+	// The worker stops the attempt whose lease_id matches and ignores the rest.
+	// Older workers ignore this additive field and learn at lease renewal.
 	RevokedRuns   []*RevokedRun `protobuf:"bytes,3,rep,name=revoked_runs,json=revokedRuns,proto3" json:"revoked_runs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10143,7 +14132,7 @@ type PollJobResponse struct {
 
 func (x *PollJobResponse) Reset() {
 	*x = PollJobResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[121]
+	mi := &file_api_v1_engine_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10155,7 +14144,7 @@ func (x *PollJobResponse) String() string {
 func (*PollJobResponse) ProtoMessage() {}
 
 func (x *PollJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[121]
+	mi := &file_api_v1_engine_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10168,7 +14157,7 @@ func (x *PollJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollJobResponse.ProtoReflect.Descriptor instead.
 func (*PollJobResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{121}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *PollJobResponse) GetJob() *JobAssignment {
@@ -10192,6 +14181,58 @@ func (x *PollJobResponse) GetRevokedRuns() []*RevokedRun {
 	return nil
 }
 
+type RevokedRun struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	LeaseId       string                 `protobuf:"bytes,2,opt,name=lease_id,json=leaseId,proto3" json:"lease_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokedRun) Reset() {
+	*x = RevokedRun{}
+	mi := &file_api_v1_engine_proto_msgTypes[164]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokedRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokedRun) ProtoMessage() {}
+
+func (x *RevokedRun) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_engine_proto_msgTypes[164]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokedRun.ProtoReflect.Descriptor instead.
+func (*RevokedRun) Descriptor() ([]byte, []int) {
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{164}
+}
+
+func (x *RevokedRun) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *RevokedRun) GetLeaseId() string {
+	if x != nil {
+		return x.LeaseId
+	}
+	return ""
+}
+
 // JobAssignment represents a single job assigned to a worker.
 type JobAssignment struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
@@ -10207,13 +14248,17 @@ type JobAssignment struct {
 	TraceId          string                 `protobuf:"bytes,10,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
 	LeaseId          string                 `protobuf:"bytes,11,opt,name=lease_id,json=leaseId,proto3" json:"lease_id,omitempty"`
 	LeaseExpiresAtMs int64                  `protobuf:"varint,12,opt,name=lease_expires_at_ms,json=leaseExpiresAtMs,proto3" json:"lease_expires_at_ms,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Signed proof that this worker holds the run, and whose run it is, for the
+	// credential broker. A credential: never copy it into metadata or a log.
+	// Empty when the run acts for no person, or the worker proved no pod.
+	RunLease      string `protobuf:"bytes,13,opt,name=run_lease,json=runLease,proto3" json:"run_lease,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JobAssignment) Reset() {
 	*x = JobAssignment{}
-	mi := &file_api_v1_engine_proto_msgTypes[122]
+	mi := &file_api_v1_engine_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10225,7 +14270,7 @@ func (x *JobAssignment) String() string {
 func (*JobAssignment) ProtoMessage() {}
 
 func (x *JobAssignment) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[122]
+	mi := &file_api_v1_engine_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10238,7 +14283,7 @@ func (x *JobAssignment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobAssignment.ProtoReflect.Descriptor instead.
 func (*JobAssignment) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{122}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *JobAssignment) GetJobId() string {
@@ -10325,6 +14370,13 @@ func (x *JobAssignment) GetLeaseExpiresAtMs() int64 {
 	return 0
 }
 
+func (x *JobAssignment) GetRunLease() string {
+	if x != nil {
+		return x.RunLease
+	}
+	return ""
+}
+
 type RenewJobLeaseRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	WorkerId        string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
@@ -10344,7 +14396,7 @@ type RenewJobLeaseRequest struct {
 
 func (x *RenewJobLeaseRequest) Reset() {
 	*x = RenewJobLeaseRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[123]
+	mi := &file_api_v1_engine_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10356,7 +14408,7 @@ func (x *RenewJobLeaseRequest) String() string {
 func (*RenewJobLeaseRequest) ProtoMessage() {}
 
 func (x *RenewJobLeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[123]
+	mi := &file_api_v1_engine_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10369,7 +14421,7 @@ func (x *RenewJobLeaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewJobLeaseRequest.ProtoReflect.Descriptor instead.
 func (*RenewJobLeaseRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{123}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *RenewJobLeaseRequest) GetWorkerId() string {
@@ -10440,13 +14492,15 @@ type RenewJobLeaseResponse struct {
 	Renewed          bool                   `protobuf:"varint,1,opt,name=renewed,proto3" json:"renewed,omitempty"`
 	LeaseExpiresAtMs int64                  `protobuf:"varint,2,opt,name=lease_expires_at_ms,json=leaseExpiresAtMs,proto3" json:"lease_expires_at_ms,omitempty"`
 	Outcome          LeaseRenewalOutcome    `protobuf:"varint,3,opt,name=outcome,proto3,enum=api.v1.LeaseRenewalOutcome" json:"outcome,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Replaces JobAssignment.run_lease. Set only when renewed is true.
+	RunLease      string `protobuf:"bytes,4,opt,name=run_lease,json=runLease,proto3" json:"run_lease,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RenewJobLeaseResponse) Reset() {
 	*x = RenewJobLeaseResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[124]
+	mi := &file_api_v1_engine_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10458,7 +14512,7 @@ func (x *RenewJobLeaseResponse) String() string {
 func (*RenewJobLeaseResponse) ProtoMessage() {}
 
 func (x *RenewJobLeaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[124]
+	mi := &file_api_v1_engine_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10471,7 +14525,7 @@ func (x *RenewJobLeaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewJobLeaseResponse.ProtoReflect.Descriptor instead.
 func (*RenewJobLeaseResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{124}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{167}
 }
 
 func (x *RenewJobLeaseResponse) GetRenewed() bool {
@@ -10495,6 +14549,13 @@ func (x *RenewJobLeaseResponse) GetOutcome() LeaseRenewalOutcome {
 	return LeaseRenewalOutcome_LEASE_RENEWAL_OUTCOME_UNSPECIFIED
 }
 
+func (x *RenewJobLeaseResponse) GetRunLease() string {
+	if x != nil {
+		return x.RunLease
+	}
+	return ""
+}
+
 type ReportWorkerCapacityRequest struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	WorkerId          string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
@@ -10512,7 +14573,7 @@ type ReportWorkerCapacityRequest struct {
 
 func (x *ReportWorkerCapacityRequest) Reset() {
 	*x = ReportWorkerCapacityRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[125]
+	mi := &file_api_v1_engine_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10524,7 +14585,7 @@ func (x *ReportWorkerCapacityRequest) String() string {
 func (*ReportWorkerCapacityRequest) ProtoMessage() {}
 
 func (x *ReportWorkerCapacityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[125]
+	mi := &file_api_v1_engine_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10537,7 +14598,7 @@ func (x *ReportWorkerCapacityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportWorkerCapacityRequest.ProtoReflect.Descriptor instead.
 func (*ReportWorkerCapacityRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{125}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{168}
 }
 
 func (x *ReportWorkerCapacityRequest) GetWorkerId() string {
@@ -10613,7 +14674,7 @@ type ReportWorkerCapacityResponse struct {
 
 func (x *ReportWorkerCapacityResponse) Reset() {
 	*x = ReportWorkerCapacityResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[126]
+	mi := &file_api_v1_engine_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10625,7 +14686,7 @@ func (x *ReportWorkerCapacityResponse) String() string {
 func (*ReportWorkerCapacityResponse) ProtoMessage() {}
 
 func (x *ReportWorkerCapacityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[126]
+	mi := &file_api_v1_engine_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10638,7 +14699,7 @@ func (x *ReportWorkerCapacityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportWorkerCapacityResponse.ProtoReflect.Descriptor instead.
 func (*ReportWorkerCapacityResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{126}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{169}
 }
 
 func (x *ReportWorkerCapacityResponse) GetAccepted() bool {
@@ -10687,7 +14748,7 @@ type CompleteJobRequest struct {
 
 func (x *CompleteJobRequest) Reset() {
 	*x = CompleteJobRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[127]
+	mi := &file_api_v1_engine_proto_msgTypes[170]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10699,7 +14760,7 @@ func (x *CompleteJobRequest) String() string {
 func (*CompleteJobRequest) ProtoMessage() {}
 
 func (x *CompleteJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[127]
+	mi := &file_api_v1_engine_proto_msgTypes[170]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10712,7 +14773,7 @@ func (x *CompleteJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteJobRequest.ProtoReflect.Descriptor instead.
 func (*CompleteJobRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{127}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{170}
 }
 
 func (x *CompleteJobRequest) GetJobId() string {
@@ -10812,7 +14873,7 @@ type CompleteJobResponse struct {
 
 func (x *CompleteJobResponse) Reset() {
 	*x = CompleteJobResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[128]
+	mi := &file_api_v1_engine_proto_msgTypes[171]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10824,7 +14885,7 @@ func (x *CompleteJobResponse) String() string {
 func (*CompleteJobResponse) ProtoMessage() {}
 
 func (x *CompleteJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[128]
+	mi := &file_api_v1_engine_proto_msgTypes[171]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10837,7 +14898,7 @@ func (x *CompleteJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteJobResponse.ProtoReflect.Descriptor instead.
 func (*CompleteJobResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{128}
+	return file_api_v1_engine_proto_rawDescGZIP(), []int{171}
 }
 
 func (x *CompleteJobResponse) GetAcknowledged() bool {
@@ -10852,523 +14913,6 @@ func (x *CompleteJobResponse) GetLifecycleWrittenCount() uint32 {
 		return x.LifecycleWrittenCount
 	}
 	return 0
-}
-
-// RevokedRun names the exact run and lease whose authority ended.
-type RevokedRun struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	LeaseId       string                 `protobuf:"bytes,2,opt,name=lease_id,json=leaseId,proto3" json:"lease_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RevokedRun) Reset() {
-	*x = RevokedRun{}
-	mi := &file_api_v1_engine_proto_msgTypes[129]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RevokedRun) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RevokedRun) ProtoMessage() {}
-
-func (x *RevokedRun) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[129]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RevokedRun.ProtoReflect.Descriptor instead.
-func (*RevokedRun) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{129}
-}
-
-func (x *RevokedRun) GetRunId() string {
-	if x != nil {
-		return x.RunId
-	}
-	return ""
-}
-
-func (x *RevokedRun) GetLeaseId() string {
-	if x != nil {
-		return x.LeaseId
-	}
-	return ""
-}
-
-// WriteActivationsRequest carries ordinary step writes for one worker session.
-type WriteActivationsRequest struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	WorkerSessionId string                 `protobuf:"bytes,1,opt,name=worker_session_id,json=workerSessionId,proto3" json:"worker_session_id,omitempty"`
-	Runs            []*RunActivationWrites `protobuf:"bytes,2,rep,name=runs,proto3" json:"runs,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *WriteActivationsRequest) Reset() {
-	*x = WriteActivationsRequest{}
-	mi := &file_api_v1_engine_proto_msgTypes[130]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WriteActivationsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WriteActivationsRequest) ProtoMessage() {}
-
-func (x *WriteActivationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[130]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WriteActivationsRequest.ProtoReflect.Descriptor instead.
-func (*WriteActivationsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{130}
-}
-
-func (x *WriteActivationsRequest) GetWorkerSessionId() string {
-	if x != nil {
-		return x.WorkerSessionId
-	}
-	return ""
-}
-
-func (x *WriteActivationsRequest) GetRuns() []*RunActivationWrites {
-	if x != nil {
-		return x.Runs
-	}
-	return nil
-}
-
-// RunActivationWrites are one run's writes, in the order the worker produced
-// them, under the run and lease authority the worker holds.
-type RunActivationWrites struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId      string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	RunId          string                 `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	RunAuthority   []byte                 `protobuf:"bytes,3,opt,name=run_authority,json=runAuthority,proto3" json:"run_authority,omitempty"`
-	LeaseAuthority []byte                 `protobuf:"bytes,4,opt,name=lease_authority,json=leaseAuthority,proto3" json:"lease_authority,omitempty"`
-	Writes         []*ActivationWrite     `protobuf:"bytes,6,rep,name=writes,proto3" json:"writes,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
-}
-
-func (x *RunActivationWrites) Reset() {
-	*x = RunActivationWrites{}
-	mi := &file_api_v1_engine_proto_msgTypes[131]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RunActivationWrites) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RunActivationWrites) ProtoMessage() {}
-
-func (x *RunActivationWrites) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[131]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RunActivationWrites.ProtoReflect.Descriptor instead.
-func (*RunActivationWrites) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{131}
-}
-
-func (x *RunActivationWrites) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
-}
-
-func (x *RunActivationWrites) GetRunId() string {
-	if x != nil {
-		return x.RunId
-	}
-	return ""
-}
-
-func (x *RunActivationWrites) GetRunAuthority() []byte {
-	if x != nil {
-		return x.RunAuthority
-	}
-	return nil
-}
-
-func (x *RunActivationWrites) GetLeaseAuthority() []byte {
-	if x != nil {
-		return x.LeaseAuthority
-	}
-	return nil
-}
-
-func (x *RunActivationWrites) GetWrites() []*ActivationWrite {
-	if x != nil {
-		return x.Writes
-	}
-	return nil
-}
-
-// ActivationWrite is one step attempt. `begin` names the step exactly as a
-// BeginActivation would; its project, run and authority fields are taken
-// from the enclosing RunActivationWrites and the request's session. Only
-// kind STEP with recovery policy DURABLE_STEPS or IDEMPOTENT_RETRY is
-// accepted. With no outcome the write records the step as started (a late
-// begin for a step still running); with an outcome it records the step's
-// started record, unless an earlier write already did, then the outcome.
-type ActivationWrite struct {
-	state protoimpl.MessageState  `protogen:"open.v1"`
-	Begin *BeginActivationRequest `protobuf:"bytes,1,opt,name=begin,proto3" json:"begin,omitempty"`
-	// The attempt the worker ran: 1 for a step with nothing recorded, N + 1
-	// after a write that left the step retry-ready at attempt N.
-	Attempt uint32 `protobuf:"varint,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
-	// When the step started, by the worker's clock. It becomes the started
-	// record's timestamp when it is not in the future; 0 means now.
-	StartedAtMs int64 `protobuf:"varint,3,opt,name=started_at_ms,json=startedAtMs,proto3" json:"started_at_ms,omitempty"`
-	// Types that are valid to be assigned to Outcome:
-	//
-	//	*ActivationWrite_Completed
-	//	*ActivationWrite_Failed
-	Outcome       isActivationWrite_Outcome `protobuf_oneof:"outcome"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ActivationWrite) Reset() {
-	*x = ActivationWrite{}
-	mi := &file_api_v1_engine_proto_msgTypes[132]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ActivationWrite) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ActivationWrite) ProtoMessage() {}
-
-func (x *ActivationWrite) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[132]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ActivationWrite.ProtoReflect.Descriptor instead.
-func (*ActivationWrite) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{132}
-}
-
-func (x *ActivationWrite) GetBegin() *BeginActivationRequest {
-	if x != nil {
-		return x.Begin
-	}
-	return nil
-}
-
-func (x *ActivationWrite) GetAttempt() uint32 {
-	if x != nil {
-		return x.Attempt
-	}
-	return 0
-}
-
-func (x *ActivationWrite) GetStartedAtMs() int64 {
-	if x != nil {
-		return x.StartedAtMs
-	}
-	return 0
-}
-
-func (x *ActivationWrite) GetOutcome() isActivationWrite_Outcome {
-	if x != nil {
-		return x.Outcome
-	}
-	return nil
-}
-
-func (x *ActivationWrite) GetCompleted() *CompleteActivationRequest {
-	if x != nil {
-		if x, ok := x.Outcome.(*ActivationWrite_Completed); ok {
-			return x.Completed
-		}
-	}
-	return nil
-}
-
-func (x *ActivationWrite) GetFailed() *FailActivationRequest {
-	if x != nil {
-		if x, ok := x.Outcome.(*ActivationWrite_Failed); ok {
-			return x.Failed
-		}
-	}
-	return nil
-}
-
-type isActivationWrite_Outcome interface {
-	isActivationWrite_Outcome()
-}
-
-type ActivationWrite_Completed struct {
-	// Its project, run, activation, attempt and fence fields are ignored.
-	Completed *CompleteActivationRequest `protobuf:"bytes,4,opt,name=completed,proto3,oneof"`
-}
-
-type ActivationWrite_Failed struct {
-	// Its project, run, activation, attempt and fence fields are ignored.
-	Failed *FailActivationRequest `protobuf:"bytes,5,opt,name=failed,proto3,oneof"`
-}
-
-func (*ActivationWrite_Completed) isActivationWrite_Outcome() {}
-
-func (*ActivationWrite_Failed) isActivationWrite_Outcome() {}
-
-type ActivationWriteResult struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	Outcome      ActivationWriteOutcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=api.v1.ActivationWriteOutcome" json:"outcome,omitempty"`
-	ActivationId string                 `protobuf:"bytes,2,opt,name=activation_id,json=activationId,proto3" json:"activation_id,omitempty"`
-	Attempt      uint32                 `protobuf:"varint,3,opt,name=attempt,proto3" json:"attempt,omitempty"`
-	// The offset of the write's last record, or of the record a replay matched.
-	AcceptedJournalOffset uint64 `protobuf:"varint,4,opt,name=accepted_journal_offset,json=acceptedJournalOffset,proto3" json:"accepted_journal_offset,omitempty"`
-	// The step's status after the write: ACTIVE, COMPLETED, RETRY_READY,
-	// FAILED or UNKNOWN_OUTCOME.
-	Status ActivationStatus `protobuf:"varint,5,opt,name=status,proto3,enum=api.v1.ActivationStatus" json:"status,omitempty"`
-	// The attempt's fence, for a write with no outcome, so the worker can
-	// settle the step with CompleteActivation or FailActivation.
-	FenceToken []byte `protobuf:"bytes,6,opt,name=fence_token,json=fenceToken,proto3" json:"fence_token,omitempty"`
-	// Set for DECIDED.
-	Decision *BeginActivationResponse `protobuf:"bytes,7,opt,name=decision,proto3" json:"decision,omitempty"`
-	// Set for REFUSED.
-	Error *ActivationErrorDetail `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
-	// Why, for RETRY and UNSUPPORTED.
-	Message       string `protobuf:"bytes,9,opt,name=message,proto3" json:"message,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ActivationWriteResult) Reset() {
-	*x = ActivationWriteResult{}
-	mi := &file_api_v1_engine_proto_msgTypes[133]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ActivationWriteResult) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ActivationWriteResult) ProtoMessage() {}
-
-func (x *ActivationWriteResult) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[133]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ActivationWriteResult.ProtoReflect.Descriptor instead.
-func (*ActivationWriteResult) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{133}
-}
-
-func (x *ActivationWriteResult) GetOutcome() ActivationWriteOutcome {
-	if x != nil {
-		return x.Outcome
-	}
-	return ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_UNSPECIFIED
-}
-
-func (x *ActivationWriteResult) GetActivationId() string {
-	if x != nil {
-		return x.ActivationId
-	}
-	return ""
-}
-
-func (x *ActivationWriteResult) GetAttempt() uint32 {
-	if x != nil {
-		return x.Attempt
-	}
-	return 0
-}
-
-func (x *ActivationWriteResult) GetAcceptedJournalOffset() uint64 {
-	if x != nil {
-		return x.AcceptedJournalOffset
-	}
-	return 0
-}
-
-func (x *ActivationWriteResult) GetStatus() ActivationStatus {
-	if x != nil {
-		return x.Status
-	}
-	return ActivationStatus_ACTIVATION_STATUS_UNSPECIFIED
-}
-
-func (x *ActivationWriteResult) GetFenceToken() []byte {
-	if x != nil {
-		return x.FenceToken
-	}
-	return nil
-}
-
-func (x *ActivationWriteResult) GetDecision() *BeginActivationResponse {
-	if x != nil {
-		return x.Decision
-	}
-	return nil
-}
-
-func (x *ActivationWriteResult) GetError() *ActivationErrorDetail {
-	if x != nil {
-		return x.Error
-	}
-	return nil
-}
-
-func (x *ActivationWriteResult) GetMessage() string {
-	if x != nil {
-		return x.Message
-	}
-	return ""
-}
-
-type RunActivationWriteResults struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	RunId string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	// One result per write, in request order.
-	Writes        []*ActivationWriteResult `protobuf:"bytes,2,rep,name=writes,proto3" json:"writes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RunActivationWriteResults) Reset() {
-	*x = RunActivationWriteResults{}
-	mi := &file_api_v1_engine_proto_msgTypes[134]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RunActivationWriteResults) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RunActivationWriteResults) ProtoMessage() {}
-
-func (x *RunActivationWriteResults) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[134]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RunActivationWriteResults.ProtoReflect.Descriptor instead.
-func (*RunActivationWriteResults) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{134}
-}
-
-func (x *RunActivationWriteResults) GetRunId() string {
-	if x != nil {
-		return x.RunId
-	}
-	return ""
-}
-
-func (x *RunActivationWriteResults) GetWrites() []*ActivationWriteResult {
-	if x != nil {
-		return x.Writes
-	}
-	return nil
-}
-
-type WriteActivationsResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// One entry per run, in request order.
-	Runs          []*RunActivationWriteResults `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WriteActivationsResponse) Reset() {
-	*x = WriteActivationsResponse{}
-	mi := &file_api_v1_engine_proto_msgTypes[135]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WriteActivationsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WriteActivationsResponse) ProtoMessage() {}
-
-func (x *WriteActivationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_engine_proto_msgTypes[135]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WriteActivationsResponse.ProtoReflect.Descriptor instead.
-func (*WriteActivationsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_engine_proto_rawDescGZIP(), []int{135}
-}
-
-func (x *WriteActivationsResponse) GetRuns() []*RunActivationWriteResults {
-	if x != nil {
-		return x.Runs
-	}
-	return nil
 }
 
 var File_api_v1_engine_proto protoreflect.FileDescriptor
@@ -11479,7 +15023,7 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\fworkspace_id\x18\x1d \x01(\tR\vworkspaceId\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xeb\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd0\x02\n" +
 	"\n" +
 	"ModelUsage\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
@@ -11490,7 +15034,9 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\vcost_micros\x18\x06 \x01(\x03R\n" +
 	"costMicros\x12\x1d\n" +
 	"\n" +
-	"call_count\x18\a \x01(\x05R\tcallCount\"d\n" +
+	"call_count\x18\a \x01(\x05R\tcallCount\x12.\n" +
+	"\x13web_search_requests\x18\b \x01(\x03R\x11webSearchRequests\x123\n" +
+	"\x16web_search_cost_micros\x18\t \x01(\x03R\x13webSearchCostMicros\"d\n" +
 	"\vTailRequest\x12\x1f\n" +
 	"\vfrom_offset\x18\x01 \x01(\x04R\n" +
 	"fromOffset\x12\x1d\n" +
@@ -11776,7 +15322,272 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\x06now_ns\x18\x02 \x01(\x03R\x05nowNs\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\">\n" +
 	"\x15ListDueTimersResponse\x12%\n" +
-	"\x06timers\x18\x01 \x03(\v2\r.api.v1.TimerR\x06timers\"\x8f\x06\n" +
+	"\x06timers\x18\x01 \x03(\v2\r.api.v1.TimerR\x06timers\"\xa6\x02\n" +
+	"\rInstanceTimer\x12\x19\n" +
+	"\btimer_id\x18\x01 \x01(\tR\atimerId\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\tR\x05state\x12\x1a\n" +
+	"\tdue_at_ns\x18\x04 \x01(\x03R\adueAtNs\x12\x1b\n" +
+	"\tthread_id\x18\x05 \x01(\tR\bthreadId\x12\x18\n" +
+	"\acontent\x18\x06 \x01(\fR\acontent\x12\x1a\n" +
+	"\tset_at_ns\x18\a \x01(\x03R\asetAtNs\x12!\n" +
+	"\rset_by_run_id\x18\b \x01(\tR\n" +
+	"setByRunId\x12\x19\n" +
+	"\bevent_id\x18\t \x01(\tR\aeventId\x12%\n" +
+	"\x0ftaken_by_run_id\x18\n" +
+	" \x01(\tR\ftakenByRunId\"\xd6\x02\n" +
+	"\x17SetInstanceTimerRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12I\n" +
+	"\bmetadata\x18\x03 \x03(\v2-.api.v1.SetInstanceTimerRequest.MetadataEntryR\bmetadata\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\x12\x19\n" +
+	"\bdelay_ms\x18\x05 \x01(\x03R\adelayMs\x12\x18\n" +
+	"\acontent\x18\x06 \x01(\fR\acontent\x12\x19\n" +
+	"\bstep_key\x18\a \x01(\tR\astepKey\x12\x1b\n" +
+	"\tthread_id\x18\b \x01(\tR\bthreadId\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x88\x02\n" +
+	"\x14InstanceTimerRefusal\x12:\n" +
+	"\x06reason\x18\x01 \x01(\x0e2\".api.v1.InstanceTimerRefusalReasonR\x06reason\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x03R\x05limit\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x04 \x01(\x03R\tsizeBytes\x12\x1f\n" +
+	"\vlimit_bytes\x18\x05 \x01(\x03R\n" +
+	"limitBytes\x12\x1a\n" +
+	"\tdue_at_ns\x18\x06 \x01(\x03R\adueAtNs\x12(\n" +
+	"\x10longest_delay_ms\x18\a \x01(\x03R\x0elongestDelayMs\"\x8a\x02\n" +
+	"\x1aCancelInstanceTimerRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12L\n" +
+	"\bmetadata\x18\x03 \x03(\v20.api.v1.CancelInstanceTimerRequest.MetadataEntryR\bmetadata\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\x12\x19\n" +
+	"\bstep_key\x18\x05 \x01(\tR\astepKey\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x88\x01\n" +
+	"\x1bCancelInstanceTimerResponse\x12<\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\".api.v1.InstanceTimerCancelOutcomeR\aoutcome\x12+\n" +
+	"\x05timer\x18\x02 \x01(\v2\x15.api.v1.InstanceTimerR\x05timer\"\xe0\x02\n" +
+	"\fInstanceCron\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
+	"\x04cron\x18\x02 \x01(\tR\x04cron\x12\x1a\n" +
+	"\btimezone\x18\x03 \x01(\tR\btimezone\x12\x18\n" +
+	"\acontent\x18\x04 \x01(\fR\acontent\x12\x1b\n" +
+	"\tthread_id\x18\x05 \x01(\tR\bthreadId\x12\x16\n" +
+	"\x06missed\x18\x06 \x01(\tR\x06missed\x12\x18\n" +
+	"\aversion\x18\a \x01(\x03R\aversion\x12,\n" +
+	"\x12next_occurrence_ns\x18\b \x01(\x03R\x10nextOccurrenceNs\x12\"\n" +
+	"\rlast_fired_ns\x18\t \x01(\x03R\vlastFiredNs\x12!\n" +
+	"\rset_by_run_id\x18\n" +
+	" \x01(\tR\n" +
+	"setByRunId\x12\x1a\n" +
+	"\tset_at_ns\x18\v \x01(\x03R\asetAtNs\x12\x14\n" +
+	"\x05state\x18\f \x01(\tR\x05state\"\x81\x03\n" +
+	"\x16SetInstanceCronRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12H\n" +
+	"\bmetadata\x18\x03 \x03(\v2,.api.v1.SetInstanceCronRequest.MetadataEntryR\bmetadata\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\x12\x12\n" +
+	"\x04cron\x18\x05 \x01(\tR\x04cron\x12\x1a\n" +
+	"\btimezone\x18\x06 \x01(\tR\btimezone\x12\x18\n" +
+	"\acontent\x18\a \x01(\fR\acontent\x12\x1b\n" +
+	"\tthread_id\x18\b \x01(\tR\bthreadId\x12\x16\n" +
+	"\x06missed\x18\t \x01(\tR\x06missed\x12\x19\n" +
+	"\bstep_key\x18\n" +
+	" \x01(\tR\astepKey\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xeb\x01\n" +
+	"\x17SetInstanceCronResponse\x128\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\x1e.api.v1.InstanceCronSetOutcomeR\aoutcome\x12(\n" +
+	"\x04cron\x18\x02 \x01(\v2\x14.api.v1.InstanceCronR\x04cron\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x03R\x05limit\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x05 \x01(\x03R\tsizeBytes\x12\x1f\n" +
+	"\vlimit_bytes\x18\x06 \x01(\x03R\n" +
+	"limitBytes\"\x88\x02\n" +
+	"\x19CancelInstanceCronRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12K\n" +
+	"\bmetadata\x18\x03 \x03(\v2/.api.v1.CancelInstanceCronRequest.MetadataEntryR\bmetadata\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\x12\x19\n" +
+	"\bstep_key\x18\x05 \x01(\tR\astepKey\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x83\x01\n" +
+	"\x1aCancelInstanceCronResponse\x12;\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2!.api.v1.InstanceCronCancelOutcomeR\aoutcome\x12(\n" +
+	"\x04cron\x18\x02 \x01(\v2\x14.api.v1.InstanceCronR\x04cron\"\xd9\x01\n" +
+	"\x18ListInstanceCronsRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12J\n" +
+	"\bmetadata\x18\x03 \x03(\v2..api.v1.ListInstanceCronsRequest.MetadataEntryR\bmetadata\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"G\n" +
+	"\x19ListInstanceCronsResponse\x12*\n" +
+	"\x05crons\x18\x01 \x03(\v2\x14.api.v1.InstanceCronR\x05crons\"\xae\x02\n" +
+	"\x1aSendInstanceMessageRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12L\n" +
+	"\bmetadata\x18\x03 \x03(\v20.api.v1.SendInstanceMessageRequest.MetadataEntryR\bmetadata\x12\x12\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\x12\x0e\n" +
+	"\x02to\x18\x05 \x01(\tR\x02to\x12\x10\n" +
+	"\x03key\x18\x06 \x01(\tR\x03key\x12\x19\n" +
+	"\bstep_key\x18\a \x01(\tR\astepKey\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x87\x01\n" +
+	"\x13SentInstanceMessage\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x01 \x01(\tR\tmessageId\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1c\n" +
+	"\trecipient\x18\x03 \x01(\tR\trecipient\x12\x1b\n" +
+	"\tthread_id\x18\x04 \x01(\tR\bthreadId\"9\n" +
+	"\vSendRefusal\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x8c\x01\n" +
+	"\x1bSendInstanceMessageResponse\x121\n" +
+	"\x04sent\x18\x01 \x01(\v2\x1b.api.v1.SentInstanceMessageH\x00R\x04sent\x12/\n" +
+	"\arefused\x18\x02 \x01(\v2\x13.api.v1.SendRefusalH\x00R\arefusedB\t\n" +
+	"\aoutcome\"\xa0\x01\n" +
+	"\x13InstanceStateTarget\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1d\n" +
+	"\n" +
+	"agent_name\x18\x02 \x01(\tR\tagentName\x12!\n" +
+	"\finstance_key\x18\x03 \x01(\tR\vinstanceKey\x12 \n" +
+	"\finbox_run_id\x18\x04 \x01(\tR\n" +
+	"inboxRunId\"H\n" +
+	"\x15InstanceStateApiActor\x12\x16\n" +
+	"\x06caller\x18\x01 \x01(\tR\x06caller\x12\x17\n" +
+	"\aedit_id\x18\x02 \x01(\tR\x06editId\"H\n" +
+	"\x15InstanceStateKeptRead\x12\x17\n" +
+	"\aread_id\x18\x01 \x01(\tR\x06readId\x12\x16\n" +
+	"\x06result\x18\x02 \x01(\fR\x06result\"\xa7\x06\n" +
+	"\x1aChangeInstanceStateRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12L\n" +
+	"\bmetadata\x18\x03 \x03(\v20.api.v1.ChangeInstanceStateRequest.MetadataEntryR\bmetadata\x123\n" +
+	"\x06target\x18\x04 \x01(\v2\x1b.api.v1.InstanceStateTargetR\x06target\x12:\n" +
+	"\tapi_actor\x18\x05 \x01(\v2\x1d.api.v1.InstanceStateApiActorR\bapiActor\x12'\n" +
+	"\x02op\x18\x06 \x01(\x0e2\x17.api.v1.InstanceStateOpR\x02op\x12\x10\n" +
+	"\x03key\x18\a \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\b \x01(\fR\x05value\x12\x1c\n" +
+	"\tephemeral\x18\t \x01(\bR\tephemeral\x12\x19\n" +
+	"\bold_text\x18\n" +
+	" \x01(\tR\aoldText\x12\x19\n" +
+	"\bnew_text\x18\v \x01(\tR\anewText\x12\x12\n" +
+	"\x04text\x18\f \x01(\tR\x04text\x12*\n" +
+	"\x0eexpect_version\x18\r \x01(\x04H\x00R\rexpectVersion\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"expect_new\x18\x0e \x01(\bR\texpectNew\x12\x19\n" +
+	"\bstep_key\x18\x0f \x01(\tR\astepKey\x12\x1b\n" +
+	"\ttool_step\x18\x10 \x01(\tR\btoolStep\x12*\n" +
+	"\x0emodel_proposed\x18\x11 \x01(\bH\x01R\rmodelProposed\x88\x01\x01\x12\x14\n" +
+	"\x05cause\x18\x12 \x01(\tR\x05cause\x123\n" +
+	"\x05reads\x18\x13 \x03(\v2\x1d.api.v1.InstanceStateKeptReadR\x05reads\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x11\n" +
+	"\x0f_expect_versionB\x11\n" +
+	"\x0f_model_proposed\"\x8e\x03\n" +
+	"\x1bChangeInstanceStateResponse\x12<\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\".api.v1.InstanceStateChangeOutcomeR\aoutcome\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\x12(\n" +
+	"\rvalue_version\x18\x05 \x01(\x04H\x00R\fvalueVersion\x88\x01\x01\x12#\n" +
+	"\rstate_version\x18\x06 \x01(\x04R\fstateVersion\x12,\n" +
+	"\x0fcurrent_version\x18\a \x01(\x04H\x01R\x0ecurrentVersion\x88\x01\x01\x12\x14\n" +
+	"\x05limit\x18\b \x01(\tR\x05limit\x12\x1c\n" +
+	"\tephemeral\x18\t \x01(\bR\tephemeral\x12\x16\n" +
+	"\x06offset\x18\n" +
+	" \x01(\x04R\x06offsetB\x10\n" +
+	"\x0e_value_versionB\x12\n" +
+	"\x10_current_version\"\xf3\x01\n" +
+	"\x12InstanceStateEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\fR\x05value\x12\x1d\n" +
+	"\aversion\x18\x03 \x01(\x04H\x00R\aversion\x88\x01\x01\x12\x14\n" +
+	"\x05label\x18\x04 \x01(\tR\x05label\x12\x1c\n" +
+	"\tephemeral\x18\x05 \x01(\bR\tephemeral\x12\x12\n" +
+	"\x04size\x18\x06 \x01(\x04R\x04size\x12\x1b\n" +
+	"\tnamed_key\x18\a \x01(\tR\bnamedKey\x12%\n" +
+	"\x0emodel_proposed\x18\b \x01(\bR\rmodelProposedB\n" +
+	"\n" +
+	"\b_version\"\xa1\x03\n" +
+	"\x18ReadInstanceStateRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12J\n" +
+	"\bmetadata\x18\x03 \x03(\v2..api.v1.ReadInstanceStateRequest.MetadataEntryR\bmetadata\x123\n" +
+	"\x06target\x18\x04 \x01(\v2\x1b.api.v1.InstanceStateTargetR\x06target\x12\x12\n" +
+	"\x03key\x18\x05 \x01(\tH\x00R\x03key\x12\x18\n" +
+	"\x06prefix\x18\x06 \x01(\tH\x00R\x06prefix\x12\x1f\n" +
+	"\vwith_values\x18\a \x01(\bR\n" +
+	"withValues\x12\x17\n" +
+	"\aread_id\x18\b \x01(\tR\x06readId\x12\x1d\n" +
+	"\n" +
+	"min_offset\x18\t \x01(\x04R\tminOffset\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\n" +
+	"\n" +
+	"\bselector\"\xcf\x01\n" +
+	"\x19ReadInstanceStateResponse\x124\n" +
+	"\aentries\x18\x01 \x03(\v2\x1a.api.v1.InstanceStateEntryR\aentries\x12#\n" +
+	"\rstate_version\x18\x02 \x01(\x04R\fstateVersion\x12.\n" +
+	"\x10starting_version\x18\x03 \x01(\x04H\x00R\x0fstartingVersion\x88\x01\x01\x12\x12\n" +
+	"\x04kept\x18\x04 \x01(\bR\x04keptB\x13\n" +
+	"\x11_starting_version\"\x98\x02\n" +
+	"\x1dKeepInstanceStateReadsRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12O\n" +
+	"\bmetadata\x18\x03 \x03(\v23.api.v1.KeepInstanceStateReadsRequest.MetadataEntryR\bmetadata\x123\n" +
+	"\x05reads\x18\x04 \x03(\v2\x1d.api.v1.InstanceStateKeptReadR\x05reads\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"8\n" +
+	"\x1eKeepInstanceStateReadsResponse\x12\x16\n" +
+	"\x06offset\x18\x01 \x01(\x04R\x06offset\"\xfd\x01\n" +
+	"\x14InstanceStateVersion\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x12\n" +
+	"\x04keys\x18\x02 \x03(\tR\x04keys\x12\x14\n" +
+	"\x05actor\x18\x03 \x01(\tR\x05actor\x12\x14\n" +
+	"\x05cause\x18\x04 \x01(\tR\x05cause\x12\"\n" +
+	"\rcreated_at_ns\x18\x05 \x01(\x03R\vcreatedAtNs\x12\x17\n" +
+	"\aedit_id\x18\x06 \x01(\tR\x06editId\x12%\n" +
+	"\x0emodel_proposed\x18\a \x01(\bR\rmodelProposed\x12\x15\n" +
+	"\x06run_id\x18\b \x01(\tR\x05runId\x12\x12\n" +
+	"\x04step\x18\t \x01(\tR\x04step\"\x80\x03\n" +
+	"\x1bInstanceStateHistoryRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12M\n" +
+	"\bmetadata\x18\x03 \x03(\v21.api.v1.InstanceStateHistoryRequest.MetadataEntryR\bmetadata\x123\n" +
+	"\x06target\x18\x04 \x01(\v2\x1b.api.v1.InstanceStateTargetR\x06target\x12\x10\n" +
+	"\x03key\x18\x05 \x01(\tR\x03key\x12\x1a\n" +
+	"\tby_run_id\x18\x06 \x01(\tR\abyRunId\x12\x14\n" +
+	"\x05limit\x18\a \x01(\rR\x05limit\x12\x1b\n" +
+	"\x06before\x18\b \x01(\x04H\x00R\x06before\x88\x01\x01\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\t\n" +
+	"\a_before\"}\n" +
+	"\x1cInstanceStateHistoryResponse\x128\n" +
+	"\bversions\x18\x01 \x03(\v2\x1c.api.v1.InstanceStateVersionR\bversions\x12#\n" +
+	"\rstate_version\x18\x02 \x01(\x04R\fstateVersion\"\x8f\x06\n" +
 	"\x03Job\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x1d\n" +
@@ -12096,7 +15907,7 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\tintent_id\x18\x01 \x01(\tR\bintentId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12'\n" +
 	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x123\n" +
-	"\apayload\x18\x04 \x01(\v2\x19.api.v1.ActivationPayloadR\apayload\"\xde\x01\n" +
+	"\apayload\x18\x04 \x01(\v2\x19.api.v1.ActivationPayloadR\apayload\"\x8e\x02\n" +
 	"\x0fActivationUsage\x12\x1b\n" +
 	"\ttokens_in\x18\x01 \x01(\x03R\btokensIn\x12\x1d\n" +
 	"\n" +
@@ -12106,7 +15917,17 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"latency_ms\x18\x04 \x01(\x03R\tlatencyMs\x12\x1a\n" +
 	"\bprovider\x18\x05 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x06 \x01(\tR\x05model\x12#\n" +
-	"\rcached_tokens\x18\a \x01(\x03R\fcachedTokens\"\x86\x01\n" +
+	"\rcached_tokens\x18\a \x01(\x03R\fcachedTokens\x12.\n" +
+	"\x13web_search_requests\x18\b \x01(\x03R\x11webSearchRequests\"\x90\x01\n" +
+	"\x0fModelCallBounds\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
+	"\x05model\x18\x02 \x01(\tR\x05model\x12*\n" +
+	"\x11max_output_tokens\x18\x03 \x01(\rR\x0fmaxOutputTokens\x12\x1f\n" +
+	"\vinput_bytes\x18\x04 \x01(\x04R\n" +
+	"inputBytes\"s\n" +
+	"\x16ActivationSpendReceipt\x12*\n" +
+	"\x11max_output_tokens\x18\x01 \x01(\rR\x0fmaxOutputTokens\x12-\n" +
+	"\x12reservation_micros\x18\x02 \x01(\x03R\x11reservationMicros\"\x86\x01\n" +
 	"\x12ActivationEvidence\x12#\n" +
 	"\revidence_type\x18\x01 \x01(\tR\fevidenceType\x123\n" +
 	"\apayload\x18\x02 \x01(\v2\x19.api.v1.ActivationPayloadR\apayload\x12\x16\n" +
@@ -12118,7 +15939,7 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\x10child_session_id\x18\x03 \x01(\tR\x0echildSessionId\x126\n" +
 	"\x17child_definition_digest\x18\x04 \x01(\fR\x15childDefinitionDigest\x128\n" +
 	"\vjoin_policy\x18\x05 \x01(\x0e2\x17.api.v1.ChildJoinPolicyR\n" +
-	"joinPolicy\"\x9b\x05\n" +
+	"joinPolicy\"\x8c\x06\n" +
 	"\x16BeginActivationRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
@@ -12138,7 +15959,9 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\fdisplay_name\x18\r \x01(\tR\vdisplayName\x12\x1d\n" +
 	"\n" +
 	"input_data\x18\x0e \x01(\fR\tinputData\x12A\n" +
-	"\x1ddisplay_parent_correlation_id\x18\x0f \x01(\tR\x1adisplayParentCorrelationId\"\xd5\x02\n" +
+	"\x1ddisplay_parent_correlation_id\x18\x0f \x01(\tR\x1adisplayParentCorrelationId\x123\n" +
+	"\x15requires_confirmation\x18\x10 \x01(\bR\x14requiresConfirmation\x12:\n" +
+	"\fmodel_bounds\x18\x11 \x01(\v2\x17.api.v1.ModelCallBoundsR\vmodelBounds\"\xd5\x02\n" +
 	"\x19ActivationConflictReceipt\x12:\n" +
 	"\n" +
 	"error_code\x18\x01 \x01(\x0e2\x1b.api.v1.ActivationErrorCodeR\terrorCode\x122\n" +
@@ -12156,7 +15979,18 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"error_code\x18\x01 \x01(\tR\terrorCode\x128\n" +
 	"\n" +
 	"error_data\x18\x02 \x01(\v2\x19.api.v1.ActivationPayloadR\terrorData\x126\n" +
-	"\x17accepted_journal_offset\x18\x03 \x01(\x04R\x15acceptedJournalOffset\"\xef\x03\n" +
+	"\x17accepted_journal_offset\x18\x03 \x01(\x04R\x15acceptedJournalOffset\":\n" +
+	"\x19ActivationApprovalReceipt\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\"I\n" +
+	"\x17ActivationPolicyReceipt\x12\x16\n" +
+	"\x06result\x18\x01 \x01(\fR\x06result\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x87\x01\n" +
+	"\x1eActivationInjectedFaultReceipt\x12\x19\n" +
+	"\bfault_id\x18\x01 \x01(\tR\afaultId\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\x12\x1c\n" +
+	"\tretryable\x18\x04 \x01(\bR\tretryable\"\xb1\x06\n" +
 	"\x17BeginActivationResponse\x128\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1e.api.v1.BeginActivationOutcomeR\aoutcome\x12#\n" +
 	"\ractivation_id\x18\x02 \x01(\tR\factivationId\x12\x18\n" +
@@ -12167,7 +16001,13 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\rreplay_result\x18\x06 \x01(\v2\x19.api.v1.ActivationPayloadR\freplayResult\x12=\n" +
 	"\bconflict\x18\a \x01(\v2!.api.v1.ActivationConflictReceiptR\bconflict\x121\n" +
 	"\x04wait\x18\b \x01(\v2\x1d.api.v1.ActivationWaitReceiptR\x04wait\x12P\n" +
-	"\x0funknown_outcome\x18\t \x01(\v2'.api.v1.ActivationUnknownOutcomeReceiptR\x0eunknownOutcome\"\x81\x04\n" +
+	"\x0funknown_outcome\x18\t \x01(\v2'.api.v1.ActivationUnknownOutcomeReceiptR\x0eunknownOutcome\x12=\n" +
+	"\bapproval\x18\n" +
+	" \x01(\v2!.api.v1.ActivationApprovalReceiptR\bapproval\x127\n" +
+	"\x06policy\x18\v \x01(\v2\x1f.api.v1.ActivationPolicyReceiptR\x06policy\x124\n" +
+	"\x05spend\x18\f \x01(\v2\x1e.api.v1.ActivationSpendReceiptR\x05spend\x12C\n" +
+	"\x0freplay_evidence\x18\r \x03(\v2\x1a.api.v1.ActivationEvidenceR\x0ereplayEvidence\x12M\n" +
+	"\x0einjected_fault\x18\x0e \x01(\v2&.api.v1.ActivationInjectedFaultReceiptR\rinjectedFault\"\x81\x04\n" +
 	"\x19CompleteActivationRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
@@ -12188,7 +16028,7 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\breplayed\x18\x02 \x01(\bR\breplayed\x12#\n" +
 	"\ractivation_id\x18\x03 \x01(\tR\factivationId\x12\x18\n" +
 	"\aattempt\x18\x04 \x01(\rR\aattempt\x126\n" +
-	"\x17accepted_journal_offset\x18\x05 \x01(\x04R\x15acceptedJournalOffset\"\xe5\x03\n" +
+	"\x17accepted_journal_offset\x18\x05 \x01(\x04R\x15acceptedJournalOffset\"\x94\x04\n" +
 	"\x15FailActivationRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
@@ -12206,7 +16046,8 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\bevidence\x18\n" +
 	" \x03(\v2\x1a.api.v1.ActivationEvidenceR\bevidence\x12\x1d\n" +
 	"\n" +
-	"latency_ms\x18\v \x01(\x03R\tlatencyMs\"\xf9\x01\n" +
+	"latency_ms\x18\v \x01(\x03R\tlatencyMs\x12-\n" +
+	"\x05usage\x18\f \x01(\v2\x17.api.v1.ActivationUsageR\x05usage\"\xf9\x01\n" +
 	"\x16FailActivationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x1a\n" +
 	"\breplayed\x18\x02 \x01(\bR\breplayed\x12#\n" +
@@ -12235,7 +16076,53 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\ractivation_id\x18\x03 \x01(\tR\factivationId\x12\x18\n" +
 	"\aattempt\x18\x04 \x01(\rR\aattempt\x126\n" +
 	"\x17accepted_journal_offset\x18\x05 \x01(\x04R\x15acceptedJournalOffset\x12\x19\n" +
-	"\btimer_id\x18\x06 \x01(\tR\atimerId\"\xfe\x01\n" +
+	"\btimer_id\x18\x06 \x01(\tR\atimerId\"\xec\x01\n" +
+	"\x19CommitApprovalWaitRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12*\n" +
+	"\x11worker_session_id\x18\x03 \x01(\tR\x0fworkerSessionId\x12#\n" +
+	"\rrun_authority\x18\x04 \x01(\fR\frunAuthority\x12'\n" +
+	"\x0flease_authority\x18\x05 \x01(\fR\x0eleaseAuthority\x12\x1f\n" +
+	"\vrequest_ids\x18\x06 \x03(\tR\n" +
+	"requestIds\"\x89\x01\n" +
+	"\x1aCommitApprovalWaitResponse\x12\x17\n" +
+	"\await_id\x18\x01 \x01(\tR\x06waitId\x126\n" +
+	"\x17accepted_journal_offset\x18\x02 \x01(\x04R\x15acceptedJournalOffset\x12\x1a\n" +
+	"\breplayed\x18\x03 \x01(\bR\breplayed\"v\n" +
+	"\x17WriteActivationsRequest\x12*\n" +
+	"\x11worker_session_id\x18\x01 \x01(\tR\x0fworkerSessionId\x12/\n" +
+	"\x04runs\x18\x02 \x03(\v2\x1b.api.v1.RunActivationWritesR\x04runs\"\xd0\x01\n" +
+	"\x13RunActivationWrites\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12#\n" +
+	"\rrun_authority\x18\x03 \x01(\fR\frunAuthority\x12'\n" +
+	"\x0flease_authority\x18\x04 \x01(\fR\x0eleaseAuthority\x12/\n" +
+	"\x06writes\x18\x06 \x03(\v2\x17.api.v1.ActivationWriteR\x06writesJ\x04\b\x05\x10\x06\"\x8c\x02\n" +
+	"\x0fActivationWrite\x124\n" +
+	"\x05begin\x18\x01 \x01(\v2\x1e.api.v1.BeginActivationRequestR\x05begin\x12\x18\n" +
+	"\aattempt\x18\x02 \x01(\rR\aattempt\x12\"\n" +
+	"\rstarted_at_ms\x18\x03 \x01(\x03R\vstartedAtMs\x12A\n" +
+	"\tcompleted\x18\x04 \x01(\v2!.api.v1.CompleteActivationRequestH\x00R\tcompleted\x127\n" +
+	"\x06failed\x18\x05 \x01(\v2\x1d.api.v1.FailActivationRequestH\x00R\x06failedB\t\n" +
+	"\aoutcome\"\xa7\x03\n" +
+	"\x15ActivationWriteResult\x128\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\x1e.api.v1.ActivationWriteOutcomeR\aoutcome\x12#\n" +
+	"\ractivation_id\x18\x02 \x01(\tR\factivationId\x12\x18\n" +
+	"\aattempt\x18\x03 \x01(\rR\aattempt\x126\n" +
+	"\x17accepted_journal_offset\x18\x04 \x01(\x04R\x15acceptedJournalOffset\x120\n" +
+	"\x06status\x18\x05 \x01(\x0e2\x18.api.v1.ActivationStatusR\x06status\x12\x1f\n" +
+	"\vfence_token\x18\x06 \x01(\fR\n" +
+	"fenceToken\x12;\n" +
+	"\bdecision\x18\a \x01(\v2\x1f.api.v1.BeginActivationResponseR\bdecision\x123\n" +
+	"\x05error\x18\b \x01(\v2\x1d.api.v1.ActivationErrorDetailR\x05error\x12\x18\n" +
+	"\amessage\x18\t \x01(\tR\amessage\"i\n" +
+	"\x19RunActivationWriteResults\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x125\n" +
+	"\x06writes\x18\x02 \x03(\v2\x1d.api.v1.ActivationWriteResultR\x06writes\"Q\n" +
+	"\x18WriteActivationsResponse\x125\n" +
+	"\x04runs\x18\x01 \x03(\v2!.api.v1.RunActivationWriteResultsR\x04runs\"\xfe\x01\n" +
 	"\x12EventStreamMessage\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
@@ -12302,7 +16189,11 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\x0fPollJobResponse\x12'\n" +
 	"\x03job\x18\x01 \x01(\v2\x15.api.v1.JobAssignmentR\x03job\x12:\n" +
 	"\fslot_scaling\x18\x02 \x01(\v2\x17.api.v1.SlotScalingHintR\vslotScaling\x125\n" +
-	"\frevoked_runs\x18\x03 \x03(\v2\x12.api.v1.RevokedRunR\vrevokedRuns\"\x80\x04\n" +
+	"\frevoked_runs\x18\x03 \x03(\v2\x12.api.v1.RevokedRunR\vrevokedRuns\">\n" +
+	"\n" +
+	"RevokedRun\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x19\n" +
+	"\blease_id\x18\x02 \x01(\tR\aleaseId\"\x9d\x04\n" +
 	"\rJobAssignment\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12!\n" +
@@ -12318,7 +16209,8 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\btrace_id\x18\n" +
 	" \x01(\tR\atraceId\x12\x19\n" +
 	"\blease_id\x18\v \x01(\tR\aleaseId\x12-\n" +
-	"\x13lease_expires_at_ms\x18\f \x01(\x03R\x10leaseExpiresAtMs\x1a;\n" +
+	"\x13lease_expires_at_ms\x18\f \x01(\x03R\x10leaseExpiresAtMs\x12\x1b\n" +
+	"\trun_lease\x18\r \x01(\tR\brunLease\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd2\x02\n" +
@@ -12334,11 +16226,12 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"project_id\x18\b \x01(\tR\tprojectId\x12#\n" +
 	"\rdeployment_id\x18\t \x01(\tR\fdeploymentIdB\n" +
 	"\n" +
-	"\b_attempt\"\x97\x01\n" +
+	"\b_attempt\"\xb4\x01\n" +
 	"\x15RenewJobLeaseResponse\x12\x18\n" +
 	"\arenewed\x18\x01 \x01(\bR\arenewed\x12-\n" +
 	"\x13lease_expires_at_ms\x18\x02 \x01(\x03R\x10leaseExpiresAtMs\x125\n" +
-	"\aoutcome\x18\x03 \x01(\x0e2\x1b.api.v1.LeaseRenewalOutcomeR\aoutcome\"\xec\x02\n" +
+	"\aoutcome\x18\x03 \x01(\x0e2\x1b.api.v1.LeaseRenewalOutcomeR\aoutcome\x12\x1b\n" +
+	"\trun_lease\x18\x04 \x01(\tR\brunLease\"\xec\x02\n" +
 	"\x1bReportWorkerCapacityRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12*\n" +
 	"\x11worker_session_id\x18\x02 \x01(\tR\x0fworkerSessionId\x12&\n" +
@@ -12376,44 +16269,44 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\b_attempt\"q\n" +
 	"\x13CompleteJobResponse\x12\"\n" +
 	"\facknowledged\x18\x01 \x01(\bR\facknowledged\x126\n" +
-	"\x17lifecycle_written_count\x18\x02 \x01(\rR\x15lifecycleWrittenCount\">\n" +
-	"\n" +
-	"RevokedRun\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x19\n" +
-	"\blease_id\x18\x02 \x01(\tR\aleaseId\"v\n" +
-	"\x17WriteActivationsRequest\x12*\n" +
-	"\x11worker_session_id\x18\x01 \x01(\tR\x0fworkerSessionId\x12/\n" +
-	"\x04runs\x18\x02 \x03(\v2\x1b.api.v1.RunActivationWritesR\x04runs\"\xd0\x01\n" +
-	"\x13RunActivationWrites\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x15\n" +
-	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12#\n" +
-	"\rrun_authority\x18\x03 \x01(\fR\frunAuthority\x12'\n" +
-	"\x0flease_authority\x18\x04 \x01(\fR\x0eleaseAuthority\x12/\n" +
-	"\x06writes\x18\x06 \x03(\v2\x17.api.v1.ActivationWriteR\x06writesJ\x04\b\x05\x10\x06\"\x8c\x02\n" +
-	"\x0fActivationWrite\x124\n" +
-	"\x05begin\x18\x01 \x01(\v2\x1e.api.v1.BeginActivationRequestR\x05begin\x12\x18\n" +
-	"\aattempt\x18\x02 \x01(\rR\aattempt\x12\"\n" +
-	"\rstarted_at_ms\x18\x03 \x01(\x03R\vstartedAtMs\x12A\n" +
-	"\tcompleted\x18\x04 \x01(\v2!.api.v1.CompleteActivationRequestH\x00R\tcompleted\x127\n" +
-	"\x06failed\x18\x05 \x01(\v2\x1d.api.v1.FailActivationRequestH\x00R\x06failedB\t\n" +
-	"\aoutcome\"\xa7\x03\n" +
-	"\x15ActivationWriteResult\x128\n" +
-	"\aoutcome\x18\x01 \x01(\x0e2\x1e.api.v1.ActivationWriteOutcomeR\aoutcome\x12#\n" +
-	"\ractivation_id\x18\x02 \x01(\tR\factivationId\x12\x18\n" +
-	"\aattempt\x18\x03 \x01(\rR\aattempt\x126\n" +
-	"\x17accepted_journal_offset\x18\x04 \x01(\x04R\x15acceptedJournalOffset\x120\n" +
-	"\x06status\x18\x05 \x01(\x0e2\x18.api.v1.ActivationStatusR\x06status\x12\x1f\n" +
-	"\vfence_token\x18\x06 \x01(\fR\n" +
-	"fenceToken\x12;\n" +
-	"\bdecision\x18\a \x01(\v2\x1f.api.v1.BeginActivationResponseR\bdecision\x123\n" +
-	"\x05error\x18\b \x01(\v2\x1d.api.v1.ActivationErrorDetailR\x05error\x12\x18\n" +
-	"\amessage\x18\t \x01(\tR\amessage\"i\n" +
-	"\x19RunActivationWriteResults\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId\x125\n" +
-	"\x06writes\x18\x02 \x03(\v2\x1d.api.v1.ActivationWriteResultR\x06writes\"Q\n" +
-	"\x18WriteActivationsResponse\x125\n" +
-	"\x04runs\x18\x01 \x03(\v2!.api.v1.RunActivationWriteResultsR\x04runs*\xbc\x01\n" +
+	"\x17lifecycle_written_count\x18\x02 \x01(\rR\x15lifecycleWrittenCount*\xd4\x01\n" +
+	"\x1aInstanceTimerRefusalReason\x12-\n" +
+	")INSTANCE_TIMER_REFUSAL_REASON_UNSPECIFIED\x10\x00\x12)\n" +
+	"%INSTANCE_TIMER_REFUSAL_REASON_TOO_FAR\x10\x01\x12/\n" +
+	"+INSTANCE_TIMER_REFUSAL_REASON_LIMIT_REACHED\x10\x02\x12+\n" +
+	"'INSTANCE_TIMER_REFUSAL_REASON_TOO_LARGE\x10\x03*\xc6\x02\n" +
+	"\x1aInstanceTimerCancelOutcome\x12-\n" +
+	")INSTANCE_TIMER_CANCEL_OUTCOME_UNSPECIFIED\x10\x00\x123\n" +
+	"/INSTANCE_TIMER_CANCEL_OUTCOME_CANCELLED_PENDING\x10\x01\x121\n" +
+	"-INSTANCE_TIMER_CANCEL_OUTCOME_CANCELLED_FIRED\x10\x02\x12/\n" +
+	"+INSTANCE_TIMER_CANCEL_OUTCOME_ALREADY_TAKEN\x10\x03\x123\n" +
+	"/INSTANCE_TIMER_CANCEL_OUTCOME_ALREADY_CANCELLED\x10\x04\x12+\n" +
+	"'INSTANCE_TIMER_CANCEL_OUTCOME_NOT_FOUND\x10\x05*\x8c\x02\n" +
+	"\x16InstanceCronSetOutcome\x12)\n" +
+	"%INSTANCE_CRON_SET_OUTCOME_UNSPECIFIED\x10\x00\x12!\n" +
+	"\x1dINSTANCE_CRON_SET_OUTCOME_SET\x10\x01\x12'\n" +
+	"#INSTANCE_CRON_SET_OUTCOME_UNCHANGED\x10\x02\x12%\n" +
+	"!INSTANCE_CRON_SET_OUTCOME_INVALID\x10\x03\x12+\n" +
+	"'INSTANCE_CRON_SET_OUTCOME_LIMIT_REACHED\x10\x04\x12'\n" +
+	"#INSTANCE_CRON_SET_OUTCOME_TOO_LARGE\x10\x05*\xd5\x01\n" +
+	"\x19InstanceCronCancelOutcome\x12,\n" +
+	"(INSTANCE_CRON_CANCEL_OUTCOME_UNSPECIFIED\x10\x00\x12*\n" +
+	"&INSTANCE_CRON_CANCEL_OUTCOME_CANCELLED\x10\x01\x122\n" +
+	".INSTANCE_CRON_CANCEL_OUTCOME_ALREADY_CANCELLED\x10\x02\x12*\n" +
+	"&INSTANCE_CRON_CANCEL_OUTCOME_NOT_FOUND\x10\x03*\xce\x01\n" +
+	"\x0fInstanceStateOp\x12!\n" +
+	"\x1dINSTANCE_STATE_OP_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15INSTANCE_STATE_OP_SET\x10\x01\x12\x1c\n" +
+	"\x18INSTANCE_STATE_OP_DELETE\x10\x02\x12\x1a\n" +
+	"\x16INSTANCE_STATE_OP_EDIT\x10\x03\x12\x1c\n" +
+	"\x18INSTANCE_STATE_OP_APPEND\x10\x04\x12%\n" +
+	"!INSTANCE_STATE_OP_CLEAR_EPHEMERAL\x10\x05*\xfa\x01\n" +
+	"\x1aInstanceStateChangeOutcome\x12-\n" +
+	")INSTANCE_STATE_CHANGE_OUTCOME_UNSPECIFIED\x10\x00\x12)\n" +
+	"%INSTANCE_STATE_CHANGE_OUTCOME_APPLIED\x10\x01\x12+\n" +
+	"'INSTANCE_STATE_CHANGE_OUTCOME_UNCHANGED\x10\x02\x12*\n" +
+	"&INSTANCE_STATE_CHANGE_OUTCOME_CONFLICT\x10\x03\x12)\n" +
+	"%INSTANCE_STATE_CHANGE_OUTCOME_REFUSED\x10\x04*\xbc\x01\n" +
 	"\x0eCheckpointType\x12\x1f\n" +
 	"\x1bCHECKPOINT_TYPE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cCHECKPOINT_TYPE_STEP_STARTED\x10\x01\x12\"\n" +
@@ -12429,7 +16322,7 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\x15ACTIVATION_KIND_CHILD\x10\x05\x12\x1c\n" +
 	"\x18ACTIVATION_KIND_APPROVAL\x10\x06\x12\x19\n" +
 	"\x15ACTIVATION_KIND_TIMER\x10\a\x12\x18\n" +
-	"\x14ACTIVATION_KIND_EVAL\x10\b\"\x04\b\t\x10\x0f*\xad\x02\n" +
+	"\x14ACTIVATION_KIND_EVAL\x10\b\"\x04\b\t\x10\x0f*\xaf\x03\n" +
 	"\x16BeginActivationOutcome\x12(\n" +
 	"$BEGIN_ACTIVATION_OUTCOME_UNSPECIFIED\x10\x00\x12$\n" +
 	" BEGIN_ACTIVATION_OUTCOME_EXECUTE\x10\x01\x12#\n" +
@@ -12437,7 +16330,10 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\x1dBEGIN_ACTIVATION_OUTCOME_WAIT\x10\x03\x12%\n" +
 	"!BEGIN_ACTIVATION_OUTCOME_CONFLICT\x10\x04\x12&\n" +
 	"\"BEGIN_ACTIVATION_OUTCOME_CANCELLED\x10\x05\x12,\n" +
-	"(BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME\x10\x06*\xa5\x02\n" +
+	"(BEGIN_ACTIVATION_OUTCOME_UNKNOWN_OUTCOME\x10\x06\x12.\n" +
+	"*BEGIN_ACTIVATION_OUTCOME_APPROVAL_REQUIRED\x10\a\x12#\n" +
+	"\x1fBEGIN_ACTIVATION_OUTCOME_DENIED\x10\b\x12+\n" +
+	"'BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT\x10\t*\xa5\x02\n" +
 	"\x18ActivationRecoveryPolicy\x12*\n" +
 	"&ACTIVATION_RECOVERY_POLICY_UNSPECIFIED\x10\x00\x12/\n" +
 	"+ACTIVATION_RECOVERY_POLICY_IDEMPOTENT_RETRY\x10\x01\x12,\n" +
@@ -12475,7 +16371,16 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"(ACTIVATION_ERROR_CODE_REFERENCE_REQUIRED\x10\b\x120\n" +
 	",ACTIVATION_ERROR_CODE_STATE_VERSION_CONFLICT\x10\t\x123\n" +
 	"/ACTIVATION_ERROR_CODE_REQUIRED_CHILD_UNRESOLVED\x10\n" +
-	"*\xa6\x01\n" +
+	"*\xd5\x02\n" +
+	"\x16ActivationWriteOutcome\x12(\n" +
+	"$ACTIVATION_WRITE_OUTCOME_UNSPECIFIED\x10\x00\x12$\n" +
+	" ACTIVATION_WRITE_OUTCOME_WRITTEN\x10\x01\x12%\n" +
+	"!ACTIVATION_WRITE_OUTCOME_REPLAYED\x10\x02\x12$\n" +
+	" ACTIVATION_WRITE_OUTCOME_DECIDED\x10\x03\x12$\n" +
+	" ACTIVATION_WRITE_OUTCOME_REFUSED\x10\x04\x12*\n" +
+	"&ACTIVATION_WRITE_OUTCOME_NOT_ATTEMPTED\x10\x05\x12\"\n" +
+	"\x1eACTIVATION_WRITE_OUTCOME_RETRY\x10\x06\x12(\n" +
+	"$ACTIVATION_WRITE_OUTCOME_UNSUPPORTED\x10\a*\xa6\x01\n" +
 	"\x13SlotScalingDecision\x12%\n" +
 	"!SLOT_SCALING_DECISION_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aSLOT_SCALING_DECISION_HOLD\x10\x01\x12\"\n" +
@@ -12486,16 +16391,7 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\x1dLEASE_RENEWAL_OUTCOME_RENEWED\x10\x01\x12(\n" +
 	"$LEASE_RENEWAL_OUTCOME_AUTHORITY_LOST\x10\x02\x12\"\n" +
 	"\x1eLEASE_RENEWAL_OUTCOME_TERMINAL\x10\x03\x12*\n" +
-	"&LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE\x10\x04*\xd5\x02\n" +
-	"\x16ActivationWriteOutcome\x12(\n" +
-	"$ACTIVATION_WRITE_OUTCOME_UNSPECIFIED\x10\x00\x12$\n" +
-	" ACTIVATION_WRITE_OUTCOME_WRITTEN\x10\x01\x12%\n" +
-	"!ACTIVATION_WRITE_OUTCOME_REPLAYED\x10\x02\x12$\n" +
-	" ACTIVATION_WRITE_OUTCOME_DECIDED\x10\x03\x12$\n" +
-	" ACTIVATION_WRITE_OUTCOME_REFUSED\x10\x04\x12*\n" +
-	"&ACTIVATION_WRITE_OUTCOME_NOT_ATTEMPTED\x10\x05\x12\"\n" +
-	"\x1eACTIVATION_WRITE_OUTCOME_RETRY\x10\x06\x12(\n" +
-	"$ACTIVATION_WRITE_OUTCOME_UNSUPPORTED\x10\a2\xe2\x18\n" +
+	"&LEASE_RENEWAL_OUTCOME_SESSION_INACTIVE\x10\x042\xdc \n" +
 	"\rEngineService\x127\n" +
 	"\x06Append\x12\x15.api.v1.AppendRequest\x1a\x16.api.v1.AppendResponse\x12F\n" +
 	"\vAppendBatch\x12\x1a.api.v1.AppendBatchRequest\x1a\x1b.api.v1.AppendBatchResponse\x12C\n" +
@@ -12504,7 +16400,8 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\x0fBeginActivation\x12\x1e.api.v1.BeginActivationRequest\x1a\x1f.api.v1.BeginActivationResponse\x12[\n" +
 	"\x12CompleteActivation\x12!.api.v1.CompleteActivationRequest\x1a\".api.v1.CompleteActivationResponse\x12O\n" +
 	"\x0eFailActivation\x12\x1d.api.v1.FailActivationRequest\x1a\x1e.api.v1.FailActivationResponse\x12X\n" +
-	"\x11SuspendActivation\x12 .api.v1.SuspendActivationRequest\x1a!.api.v1.SuspendActivationResponse\x12U\n" +
+	"\x11SuspendActivation\x12 .api.v1.SuspendActivationRequest\x1a!.api.v1.SuspendActivationResponse\x12[\n" +
+	"\x12CommitApprovalWait\x12!.api.v1.CommitApprovalWaitRequest\x1a\".api.v1.CommitApprovalWaitResponse\x12U\n" +
 	"\x10WriteActivations\x12\x1f.api.v1.WriteActivationsRequest\x1a .api.v1.WriteActivationsResponse\x12C\n" +
 	"\vEventStream\x12\x1a.api.v1.EventStreamMessage\x1a\x16.api.v1.EventStreamAck(\x01\x12=\n" +
 	"\bPollJobs\x12\x17.api.v1.PollJobsRequest\x1a\x18.api.v1.PollJobsResponse\x12d\n" +
@@ -12528,7 +16425,17 @@ const file_api_v1_engine_proto_rawDesc = "" +
 	"\bGetTimer\x12\x17.api.v1.GetTimerRequest\x1a\x18.api.v1.GetTimerResponse\x12C\n" +
 	"\n" +
 	"ListTimers\x12\x19.api.v1.ListTimersRequest\x1a\x1a.api.v1.ListTimersResponse\x12L\n" +
-	"\rListDueTimers\x12\x1c.api.v1.ListDueTimersRequest\x1a\x1d.api.v1.ListDueTimersResponse\x127\n" +
+	"\rListDueTimers\x12\x1c.api.v1.ListDueTimersRequest\x1a\x1d.api.v1.ListDueTimersResponse\x12J\n" +
+	"\x10SetInstanceTimer\x12\x1f.api.v1.SetInstanceTimerRequest\x1a\x15.api.v1.InstanceTimer\x12^\n" +
+	"\x13CancelInstanceTimer\x12\".api.v1.CancelInstanceTimerRequest\x1a#.api.v1.CancelInstanceTimerResponse\x12R\n" +
+	"\x0fSetInstanceCron\x12\x1e.api.v1.SetInstanceCronRequest\x1a\x1f.api.v1.SetInstanceCronResponse\x12[\n" +
+	"\x12CancelInstanceCron\x12!.api.v1.CancelInstanceCronRequest\x1a\".api.v1.CancelInstanceCronResponse\x12X\n" +
+	"\x11ListInstanceCrons\x12 .api.v1.ListInstanceCronsRequest\x1a!.api.v1.ListInstanceCronsResponse\x12^\n" +
+	"\x13SendInstanceMessage\x12\".api.v1.SendInstanceMessageRequest\x1a#.api.v1.SendInstanceMessageResponse\x12^\n" +
+	"\x13ChangeInstanceState\x12\".api.v1.ChangeInstanceStateRequest\x1a#.api.v1.ChangeInstanceStateResponse\x12X\n" +
+	"\x11ReadInstanceState\x12 .api.v1.ReadInstanceStateRequest\x1a!.api.v1.ReadInstanceStateResponse\x12g\n" +
+	"\x16KeepInstanceStateReads\x12%.api.v1.KeepInstanceStateReadsRequest\x1a&.api.v1.KeepInstanceStateReadsResponse\x12a\n" +
+	"\x14InstanceStateHistory\x12#.api.v1.InstanceStateHistoryRequest\x1a$.api.v1.InstanceStateHistoryResponse\x127\n" +
 	"\x06GetJob\x12\x15.api.v1.GetJobRequest\x1a\x16.api.v1.GetJobResponse\x12L\n" +
 	"\rListJobsByRun\x12\x1c.api.v1.ListJobsByRunRequest\x1a\x1d.api.v1.ListJobsByRunResponse\x12R\n" +
 	"\x0fListJobsByBatch\x12\x1e.api.v1.ListJobsByBatchRequest\x1a\x1f.api.v1.ListJobsByBatchResponse\x12=\n" +
@@ -12570,400 +16477,511 @@ func file_api_v1_engine_proto_rawDescGZIP() []byte {
 	return file_api_v1_engine_proto_rawDescData
 }
 
-var file_api_v1_engine_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_api_v1_engine_proto_msgTypes = make([]protoimpl.MessageInfo, 143)
+var file_api_v1_engine_proto_enumTypes = make([]protoimpl.EnumInfo, 17)
+var file_api_v1_engine_proto_msgTypes = make([]protoimpl.MessageInfo, 189)
 var file_api_v1_engine_proto_goTypes = []any{
-	(CheckpointType)(0),                       // 0: api.v1.CheckpointType
-	(ActivationKind)(0),                       // 1: api.v1.ActivationKind
-	(BeginActivationOutcome)(0),               // 2: api.v1.BeginActivationOutcome
-	(ActivationRecoveryPolicy)(0),             // 3: api.v1.ActivationRecoveryPolicy
-	(ChildJoinPolicy)(0),                      // 4: api.v1.ChildJoinPolicy
-	(ActivationExternalOutcomeCertainty)(0),   // 5: api.v1.ActivationExternalOutcomeCertainty
-	(ActivationStatus)(0),                     // 6: api.v1.ActivationStatus
-	(ActivationErrorCode)(0),                  // 7: api.v1.ActivationErrorCode
-	(SlotScalingDecision)(0),                  // 8: api.v1.SlotScalingDecision
-	(LeaseRenewalOutcome)(0),                  // 9: api.v1.LeaseRenewalOutcome
-	(ActivationWriteOutcome)(0),               // 10: api.v1.ActivationWriteOutcome
-	(*Record)(nil),                            // 11: api.v1.Record
-	(*AppendRequest)(nil),                     // 12: api.v1.AppendRequest
-	(*AppendResponse)(nil),                    // 13: api.v1.AppendResponse
-	(*AppendBatchRequest)(nil),                // 14: api.v1.AppendBatchRequest
-	(*AppendBatchResponse)(nil),               // 15: api.v1.AppendBatchResponse
-	(*ReadByRunIDRequest)(nil),                // 16: api.v1.ReadByRunIDRequest
-	(*ReadByRunIDResponse)(nil),               // 17: api.v1.ReadByRunIDResponse
-	(*FindByStepKeyRequest)(nil),              // 18: api.v1.FindByStepKeyRequest
-	(*FindByStepKeyResponse)(nil),             // 19: api.v1.FindByStepKeyResponse
-	(*GetRunRequest)(nil),                     // 20: api.v1.GetRunRequest
-	(*GetRunResponse)(nil),                    // 21: api.v1.GetRunResponse
-	(*ListRoutingWorkersRequest)(nil),         // 22: api.v1.ListRoutingWorkersRequest
-	(*ListRoutingWorkersResponse)(nil),        // 23: api.v1.ListRoutingWorkersResponse
-	(*Run)(nil),                               // 24: api.v1.Run
-	(*ModelUsage)(nil),                        // 25: api.v1.ModelUsage
-	(*TailRequest)(nil),                       // 26: api.v1.TailRequest
-	(*TailResponse)(nil),                      // 27: api.v1.TailResponse
-	(*GetStatusRequest)(nil),                  // 28: api.v1.GetStatusRequest
-	(*GetStatusResponse)(nil),                 // 29: api.v1.GetStatusResponse
-	(*StoreRequest)(nil),                      // 30: api.v1.StoreRequest
-	(*StoreResponse)(nil),                     // 31: api.v1.StoreResponse
-	(*GetRecordsRequest)(nil),                 // 32: api.v1.GetRecordsRequest
-	(*GetRecordsResponse)(nil),                // 33: api.v1.GetRecordsResponse
-	(*SealRequest)(nil),                       // 34: api.v1.SealRequest
-	(*SealResponse)(nil),                      // 35: api.v1.SealResponse
-	(*HeartbeatRequest)(nil),                  // 36: api.v1.HeartbeatRequest
-	(*HeartbeatResponse)(nil),                 // 37: api.v1.HeartbeatResponse
-	(*PartitionStatus)(nil),                   // 38: api.v1.PartitionStatus
-	(*VoteRequest)(nil),                       // 39: api.v1.VoteRequest
-	(*VoteResponse)(nil),                      // 40: api.v1.VoteResponse
-	(*AnnounceLeaderRequest)(nil),             // 41: api.v1.AnnounceLeaderRequest
-	(*AnnounceLeaderResponse)(nil),            // 42: api.v1.AnnounceLeaderResponse
-	(*ForwardAppendRequest)(nil),              // 43: api.v1.ForwardAppendRequest
-	(*ForwardAppendResponse)(nil),             // 44: api.v1.ForwardAppendResponse
-	(*AddMemberRequest)(nil),                  // 45: api.v1.AddMemberRequest
-	(*AddMemberResponse)(nil),                 // 46: api.v1.AddMemberResponse
-	(*RemoveMemberRequest)(nil),               // 47: api.v1.RemoveMemberRequest
-	(*RemoveMemberResponse)(nil),              // 48: api.v1.RemoveMemberResponse
-	(*TransferLeadershipRequest)(nil),         // 49: api.v1.TransferLeadershipRequest
-	(*TransferLeadershipResponse)(nil),        // 50: api.v1.TransferLeadershipResponse
-	(*GetEntityStateRequest)(nil),             // 51: api.v1.GetEntityStateRequest
-	(*GetEntityStateResponse)(nil),            // 52: api.v1.GetEntityStateResponse
-	(*PutEntityStateRequest)(nil),             // 53: api.v1.PutEntityStateRequest
-	(*PutEntityStateResponse)(nil),            // 54: api.v1.PutEntityStateResponse
-	(*Approval)(nil),                          // 55: api.v1.Approval
-	(*GetApprovalRequest)(nil),                // 56: api.v1.GetApprovalRequest
-	(*GetApprovalResponse)(nil),               // 57: api.v1.GetApprovalResponse
-	(*EngineListApprovalsRequest)(nil),        // 58: api.v1.EngineListApprovalsRequest
-	(*EngineListApprovalsResponse)(nil),       // 59: api.v1.EngineListApprovalsResponse
-	(*Signal)(nil),                            // 60: api.v1.Signal
-	(*GetSignalRequest)(nil),                  // 61: api.v1.GetSignalRequest
-	(*GetSignalResponse)(nil),                 // 62: api.v1.GetSignalResponse
-	(*LookupSignalRequest)(nil),               // 63: api.v1.LookupSignalRequest
-	(*LookupSignalResponse)(nil),              // 64: api.v1.LookupSignalResponse
-	(*ListSignalsRequest)(nil),                // 65: api.v1.ListSignalsRequest
-	(*ListSignalsResponse)(nil),               // 66: api.v1.ListSignalsResponse
-	(*Timer)(nil),                             // 67: api.v1.Timer
-	(*GetTimerRequest)(nil),                   // 68: api.v1.GetTimerRequest
-	(*GetTimerResponse)(nil),                  // 69: api.v1.GetTimerResponse
-	(*ListTimersRequest)(nil),                 // 70: api.v1.ListTimersRequest
-	(*ListTimersResponse)(nil),                // 71: api.v1.ListTimersResponse
-	(*ListDueTimersRequest)(nil),              // 72: api.v1.ListDueTimersRequest
-	(*ListDueTimersResponse)(nil),             // 73: api.v1.ListDueTimersResponse
-	(*Job)(nil),                               // 74: api.v1.Job
-	(*GetJobRequest)(nil),                     // 75: api.v1.GetJobRequest
-	(*GetJobResponse)(nil),                    // 76: api.v1.GetJobResponse
-	(*ListJobsByRunRequest)(nil),              // 77: api.v1.ListJobsByRunRequest
-	(*ListJobsByRunResponse)(nil),             // 78: api.v1.ListJobsByRunResponse
-	(*ListJobsByBatchRequest)(nil),            // 79: api.v1.ListJobsByBatchRequest
-	(*ListJobsByBatchResponse)(nil),           // 80: api.v1.ListJobsByBatchResponse
-	(*Batch)(nil),                             // 81: api.v1.Batch
-	(*GetBatchRequest)(nil),                   // 82: api.v1.GetBatchRequest
-	(*GetBatchResponse)(nil),                  // 83: api.v1.GetBatchResponse
-	(*Session)(nil),                           // 84: api.v1.Session
-	(*GetSessionRequest)(nil),                 // 85: api.v1.GetSessionRequest
-	(*GetSessionResponse)(nil),                // 86: api.v1.GetSessionResponse
-	(*ListSessionsRequest)(nil),               // 87: api.v1.ListSessionsRequest
-	(*ListSessionsResponse)(nil),              // 88: api.v1.ListSessionsResponse
-	(*ChatMessage)(nil),                       // 89: api.v1.ChatMessage
-	(*GetMessageRequest)(nil),                 // 90: api.v1.GetMessageRequest
-	(*GetMessageResponse)(nil),                // 91: api.v1.GetMessageResponse
-	(*ListMessagesByCorrelationRequest)(nil),  // 92: api.v1.ListMessagesByCorrelationRequest
-	(*ListMessagesByCorrelationResponse)(nil), // 93: api.v1.ListMessagesByCorrelationResponse
-	(*ListRunsRequest)(nil),                   // 94: api.v1.ListRunsRequest
-	(*ListRunsResponse)(nil),                  // 95: api.v1.ListRunsResponse
-	(*ListEventsRequest)(nil),                 // 96: api.v1.ListEventsRequest
-	(*EventSummary)(nil),                      // 97: api.v1.EventSummary
-	(*ListEventsResponse)(nil),                // 98: api.v1.ListEventsResponse
-	(*GetRunStatsRequest)(nil),                // 99: api.v1.GetRunStatsRequest
-	(*GetRunStatsResponse)(nil),               // 100: api.v1.GetRunStatsResponse
-	(*DurableStepCheckpoint)(nil),             // 101: api.v1.DurableStepCheckpoint
-	(*CheckpointRequest)(nil),                 // 102: api.v1.CheckpointRequest
-	(*CheckpointResponse)(nil),                // 103: api.v1.CheckpointResponse
-	(*ActivationErrorDetail)(nil),             // 104: api.v1.ActivationErrorDetail
-	(*ImmutablePayloadReference)(nil),         // 105: api.v1.ImmutablePayloadReference
-	(*ActivationPayload)(nil),                 // 106: api.v1.ActivationPayload
-	(*ActivationStateMutation)(nil),           // 107: api.v1.ActivationStateMutation
-	(*ActivationOutboxIntent)(nil),            // 108: api.v1.ActivationOutboxIntent
-	(*ActivationUsage)(nil),                   // 109: api.v1.ActivationUsage
-	(*ActivationEvidence)(nil),                // 110: api.v1.ActivationEvidence
-	(*ChildActivationLinkage)(nil),            // 111: api.v1.ChildActivationLinkage
-	(*BeginActivationRequest)(nil),            // 112: api.v1.BeginActivationRequest
-	(*ActivationConflictReceipt)(nil),         // 113: api.v1.ActivationConflictReceipt
-	(*ActivationWaitReceipt)(nil),             // 114: api.v1.ActivationWaitReceipt
-	(*ActivationUnknownOutcomeReceipt)(nil),   // 115: api.v1.ActivationUnknownOutcomeReceipt
-	(*BeginActivationResponse)(nil),           // 116: api.v1.BeginActivationResponse
-	(*CompleteActivationRequest)(nil),         // 117: api.v1.CompleteActivationRequest
-	(*CompleteActivationResponse)(nil),        // 118: api.v1.CompleteActivationResponse
-	(*FailActivationRequest)(nil),             // 119: api.v1.FailActivationRequest
-	(*FailActivationResponse)(nil),            // 120: api.v1.FailActivationResponse
-	(*SuspendActivationRequest)(nil),          // 121: api.v1.SuspendActivationRequest
-	(*SuspendActivationResponse)(nil),         // 122: api.v1.SuspendActivationResponse
-	(*EventStreamMessage)(nil),                // 123: api.v1.EventStreamMessage
-	(*EventStreamAck)(nil),                    // 124: api.v1.EventStreamAck
-	(*PollJobsRequest)(nil),                   // 125: api.v1.PollJobsRequest
-	(*PollJobsResponse)(nil),                  // 126: api.v1.PollJobsResponse
-	(*WorkerSlotPolicy)(nil),                  // 127: api.v1.WorkerSlotPolicy
-	(*RegisterWorkerSessionRequest)(nil),      // 128: api.v1.RegisterWorkerSessionRequest
-	(*RegisterWorkerSessionResponse)(nil),     // 129: api.v1.RegisterWorkerSessionResponse
-	(*PollJobRequest)(nil),                    // 130: api.v1.PollJobRequest
-	(*SlotScalingHint)(nil),                   // 131: api.v1.SlotScalingHint
-	(*PollJobResponse)(nil),                   // 132: api.v1.PollJobResponse
-	(*JobAssignment)(nil),                     // 133: api.v1.JobAssignment
-	(*RenewJobLeaseRequest)(nil),              // 134: api.v1.RenewJobLeaseRequest
-	(*RenewJobLeaseResponse)(nil),             // 135: api.v1.RenewJobLeaseResponse
-	(*ReportWorkerCapacityRequest)(nil),       // 136: api.v1.ReportWorkerCapacityRequest
-	(*ReportWorkerCapacityResponse)(nil),      // 137: api.v1.ReportWorkerCapacityResponse
-	(*CompleteJobRequest)(nil),                // 138: api.v1.CompleteJobRequest
-	(*CompleteJobResponse)(nil),               // 139: api.v1.CompleteJobResponse
-	(*RevokedRun)(nil),                        // 140: api.v1.RevokedRun
-	(*WriteActivationsRequest)(nil),           // 141: api.v1.WriteActivationsRequest
-	(*RunActivationWrites)(nil),               // 142: api.v1.RunActivationWrites
-	(*ActivationWrite)(nil),                   // 143: api.v1.ActivationWrite
-	(*ActivationWriteResult)(nil),             // 144: api.v1.ActivationWriteResult
-	(*RunActivationWriteResults)(nil),         // 145: api.v1.RunActivationWriteResults
-	(*WriteActivationsResponse)(nil),          // 146: api.v1.WriteActivationsResponse
-	nil,                                       // 147: api.v1.Record.MetadataEntry
-	nil,                                       // 148: api.v1.Run.MetadataEntry
-	nil,                                       // 149: api.v1.Job.MetadataEntry
-	nil,                                       // 150: api.v1.GetRunStatsResponse.CountByStatusEntry
-	nil,                                       // 151: api.v1.GetRunStatsResponse.CountByComponentTypeEntry
-	nil,                                       // 152: api.v1.JobAssignment.MetadataEntry
-	nil,                                       // 153: api.v1.CompleteJobRequest.MetadataEntry
-	(*WorkerInfo)(nil),                        // 154: api.v1.WorkerInfo
-	(*timestamppb.Timestamp)(nil),             // 155: google.protobuf.Timestamp
-	(Priority)(0),                             // 156: api.v1.Priority
-	(*WorkerCapability)(nil),                  // 157: api.v1.WorkerCapability
-	(*ComponentInfo)(nil),                     // 158: api.v1.ComponentInfo
-	(ComponentType)(0),                        // 159: api.v1.ComponentType
-	(WorkerMode)(0),                           // 160: api.v1.WorkerMode
+	(InstanceTimerRefusalReason)(0),           // 0: api.v1.InstanceTimerRefusalReason
+	(InstanceTimerCancelOutcome)(0),           // 1: api.v1.InstanceTimerCancelOutcome
+	(InstanceCronSetOutcome)(0),               // 2: api.v1.InstanceCronSetOutcome
+	(InstanceCronCancelOutcome)(0),            // 3: api.v1.InstanceCronCancelOutcome
+	(InstanceStateOp)(0),                      // 4: api.v1.InstanceStateOp
+	(InstanceStateChangeOutcome)(0),           // 5: api.v1.InstanceStateChangeOutcome
+	(CheckpointType)(0),                       // 6: api.v1.CheckpointType
+	(ActivationKind)(0),                       // 7: api.v1.ActivationKind
+	(BeginActivationOutcome)(0),               // 8: api.v1.BeginActivationOutcome
+	(ActivationRecoveryPolicy)(0),             // 9: api.v1.ActivationRecoveryPolicy
+	(ChildJoinPolicy)(0),                      // 10: api.v1.ChildJoinPolicy
+	(ActivationExternalOutcomeCertainty)(0),   // 11: api.v1.ActivationExternalOutcomeCertainty
+	(ActivationStatus)(0),                     // 12: api.v1.ActivationStatus
+	(ActivationErrorCode)(0),                  // 13: api.v1.ActivationErrorCode
+	(ActivationWriteOutcome)(0),               // 14: api.v1.ActivationWriteOutcome
+	(SlotScalingDecision)(0),                  // 15: api.v1.SlotScalingDecision
+	(LeaseRenewalOutcome)(0),                  // 16: api.v1.LeaseRenewalOutcome
+	(*Record)(nil),                            // 17: api.v1.Record
+	(*AppendRequest)(nil),                     // 18: api.v1.AppendRequest
+	(*AppendResponse)(nil),                    // 19: api.v1.AppendResponse
+	(*AppendBatchRequest)(nil),                // 20: api.v1.AppendBatchRequest
+	(*AppendBatchResponse)(nil),               // 21: api.v1.AppendBatchResponse
+	(*ReadByRunIDRequest)(nil),                // 22: api.v1.ReadByRunIDRequest
+	(*ReadByRunIDResponse)(nil),               // 23: api.v1.ReadByRunIDResponse
+	(*FindByStepKeyRequest)(nil),              // 24: api.v1.FindByStepKeyRequest
+	(*FindByStepKeyResponse)(nil),             // 25: api.v1.FindByStepKeyResponse
+	(*GetRunRequest)(nil),                     // 26: api.v1.GetRunRequest
+	(*GetRunResponse)(nil),                    // 27: api.v1.GetRunResponse
+	(*ListRoutingWorkersRequest)(nil),         // 28: api.v1.ListRoutingWorkersRequest
+	(*ListRoutingWorkersResponse)(nil),        // 29: api.v1.ListRoutingWorkersResponse
+	(*Run)(nil),                               // 30: api.v1.Run
+	(*ModelUsage)(nil),                        // 31: api.v1.ModelUsage
+	(*TailRequest)(nil),                       // 32: api.v1.TailRequest
+	(*TailResponse)(nil),                      // 33: api.v1.TailResponse
+	(*GetStatusRequest)(nil),                  // 34: api.v1.GetStatusRequest
+	(*GetStatusResponse)(nil),                 // 35: api.v1.GetStatusResponse
+	(*StoreRequest)(nil),                      // 36: api.v1.StoreRequest
+	(*StoreResponse)(nil),                     // 37: api.v1.StoreResponse
+	(*GetRecordsRequest)(nil),                 // 38: api.v1.GetRecordsRequest
+	(*GetRecordsResponse)(nil),                // 39: api.v1.GetRecordsResponse
+	(*SealRequest)(nil),                       // 40: api.v1.SealRequest
+	(*SealResponse)(nil),                      // 41: api.v1.SealResponse
+	(*HeartbeatRequest)(nil),                  // 42: api.v1.HeartbeatRequest
+	(*HeartbeatResponse)(nil),                 // 43: api.v1.HeartbeatResponse
+	(*PartitionStatus)(nil),                   // 44: api.v1.PartitionStatus
+	(*VoteRequest)(nil),                       // 45: api.v1.VoteRequest
+	(*VoteResponse)(nil),                      // 46: api.v1.VoteResponse
+	(*AnnounceLeaderRequest)(nil),             // 47: api.v1.AnnounceLeaderRequest
+	(*AnnounceLeaderResponse)(nil),            // 48: api.v1.AnnounceLeaderResponse
+	(*ForwardAppendRequest)(nil),              // 49: api.v1.ForwardAppendRequest
+	(*ForwardAppendResponse)(nil),             // 50: api.v1.ForwardAppendResponse
+	(*AddMemberRequest)(nil),                  // 51: api.v1.AddMemberRequest
+	(*AddMemberResponse)(nil),                 // 52: api.v1.AddMemberResponse
+	(*RemoveMemberRequest)(nil),               // 53: api.v1.RemoveMemberRequest
+	(*RemoveMemberResponse)(nil),              // 54: api.v1.RemoveMemberResponse
+	(*TransferLeadershipRequest)(nil),         // 55: api.v1.TransferLeadershipRequest
+	(*TransferLeadershipResponse)(nil),        // 56: api.v1.TransferLeadershipResponse
+	(*GetEntityStateRequest)(nil),             // 57: api.v1.GetEntityStateRequest
+	(*GetEntityStateResponse)(nil),            // 58: api.v1.GetEntityStateResponse
+	(*PutEntityStateRequest)(nil),             // 59: api.v1.PutEntityStateRequest
+	(*PutEntityStateResponse)(nil),            // 60: api.v1.PutEntityStateResponse
+	(*Approval)(nil),                          // 61: api.v1.Approval
+	(*GetApprovalRequest)(nil),                // 62: api.v1.GetApprovalRequest
+	(*GetApprovalResponse)(nil),               // 63: api.v1.GetApprovalResponse
+	(*EngineListApprovalsRequest)(nil),        // 64: api.v1.EngineListApprovalsRequest
+	(*EngineListApprovalsResponse)(nil),       // 65: api.v1.EngineListApprovalsResponse
+	(*Signal)(nil),                            // 66: api.v1.Signal
+	(*GetSignalRequest)(nil),                  // 67: api.v1.GetSignalRequest
+	(*GetSignalResponse)(nil),                 // 68: api.v1.GetSignalResponse
+	(*LookupSignalRequest)(nil),               // 69: api.v1.LookupSignalRequest
+	(*LookupSignalResponse)(nil),              // 70: api.v1.LookupSignalResponse
+	(*ListSignalsRequest)(nil),                // 71: api.v1.ListSignalsRequest
+	(*ListSignalsResponse)(nil),               // 72: api.v1.ListSignalsResponse
+	(*Timer)(nil),                             // 73: api.v1.Timer
+	(*GetTimerRequest)(nil),                   // 74: api.v1.GetTimerRequest
+	(*GetTimerResponse)(nil),                  // 75: api.v1.GetTimerResponse
+	(*ListTimersRequest)(nil),                 // 76: api.v1.ListTimersRequest
+	(*ListTimersResponse)(nil),                // 77: api.v1.ListTimersResponse
+	(*ListDueTimersRequest)(nil),              // 78: api.v1.ListDueTimersRequest
+	(*ListDueTimersResponse)(nil),             // 79: api.v1.ListDueTimersResponse
+	(*InstanceTimer)(nil),                     // 80: api.v1.InstanceTimer
+	(*SetInstanceTimerRequest)(nil),           // 81: api.v1.SetInstanceTimerRequest
+	(*InstanceTimerRefusal)(nil),              // 82: api.v1.InstanceTimerRefusal
+	(*CancelInstanceTimerRequest)(nil),        // 83: api.v1.CancelInstanceTimerRequest
+	(*CancelInstanceTimerResponse)(nil),       // 84: api.v1.CancelInstanceTimerResponse
+	(*InstanceCron)(nil),                      // 85: api.v1.InstanceCron
+	(*SetInstanceCronRequest)(nil),            // 86: api.v1.SetInstanceCronRequest
+	(*SetInstanceCronResponse)(nil),           // 87: api.v1.SetInstanceCronResponse
+	(*CancelInstanceCronRequest)(nil),         // 88: api.v1.CancelInstanceCronRequest
+	(*CancelInstanceCronResponse)(nil),        // 89: api.v1.CancelInstanceCronResponse
+	(*ListInstanceCronsRequest)(nil),          // 90: api.v1.ListInstanceCronsRequest
+	(*ListInstanceCronsResponse)(nil),         // 91: api.v1.ListInstanceCronsResponse
+	(*SendInstanceMessageRequest)(nil),        // 92: api.v1.SendInstanceMessageRequest
+	(*SentInstanceMessage)(nil),               // 93: api.v1.SentInstanceMessage
+	(*SendRefusal)(nil),                       // 94: api.v1.SendRefusal
+	(*SendInstanceMessageResponse)(nil),       // 95: api.v1.SendInstanceMessageResponse
+	(*InstanceStateTarget)(nil),               // 96: api.v1.InstanceStateTarget
+	(*InstanceStateApiActor)(nil),             // 97: api.v1.InstanceStateApiActor
+	(*InstanceStateKeptRead)(nil),             // 98: api.v1.InstanceStateKeptRead
+	(*ChangeInstanceStateRequest)(nil),        // 99: api.v1.ChangeInstanceStateRequest
+	(*ChangeInstanceStateResponse)(nil),       // 100: api.v1.ChangeInstanceStateResponse
+	(*InstanceStateEntry)(nil),                // 101: api.v1.InstanceStateEntry
+	(*ReadInstanceStateRequest)(nil),          // 102: api.v1.ReadInstanceStateRequest
+	(*ReadInstanceStateResponse)(nil),         // 103: api.v1.ReadInstanceStateResponse
+	(*KeepInstanceStateReadsRequest)(nil),     // 104: api.v1.KeepInstanceStateReadsRequest
+	(*KeepInstanceStateReadsResponse)(nil),    // 105: api.v1.KeepInstanceStateReadsResponse
+	(*InstanceStateVersion)(nil),              // 106: api.v1.InstanceStateVersion
+	(*InstanceStateHistoryRequest)(nil),       // 107: api.v1.InstanceStateHistoryRequest
+	(*InstanceStateHistoryResponse)(nil),      // 108: api.v1.InstanceStateHistoryResponse
+	(*Job)(nil),                               // 109: api.v1.Job
+	(*GetJobRequest)(nil),                     // 110: api.v1.GetJobRequest
+	(*GetJobResponse)(nil),                    // 111: api.v1.GetJobResponse
+	(*ListJobsByRunRequest)(nil),              // 112: api.v1.ListJobsByRunRequest
+	(*ListJobsByRunResponse)(nil),             // 113: api.v1.ListJobsByRunResponse
+	(*ListJobsByBatchRequest)(nil),            // 114: api.v1.ListJobsByBatchRequest
+	(*ListJobsByBatchResponse)(nil),           // 115: api.v1.ListJobsByBatchResponse
+	(*Batch)(nil),                             // 116: api.v1.Batch
+	(*GetBatchRequest)(nil),                   // 117: api.v1.GetBatchRequest
+	(*GetBatchResponse)(nil),                  // 118: api.v1.GetBatchResponse
+	(*Session)(nil),                           // 119: api.v1.Session
+	(*GetSessionRequest)(nil),                 // 120: api.v1.GetSessionRequest
+	(*GetSessionResponse)(nil),                // 121: api.v1.GetSessionResponse
+	(*ListSessionsRequest)(nil),               // 122: api.v1.ListSessionsRequest
+	(*ListSessionsResponse)(nil),              // 123: api.v1.ListSessionsResponse
+	(*ChatMessage)(nil),                       // 124: api.v1.ChatMessage
+	(*GetMessageRequest)(nil),                 // 125: api.v1.GetMessageRequest
+	(*GetMessageResponse)(nil),                // 126: api.v1.GetMessageResponse
+	(*ListMessagesByCorrelationRequest)(nil),  // 127: api.v1.ListMessagesByCorrelationRequest
+	(*ListMessagesByCorrelationResponse)(nil), // 128: api.v1.ListMessagesByCorrelationResponse
+	(*ListRunsRequest)(nil),                   // 129: api.v1.ListRunsRequest
+	(*ListRunsResponse)(nil),                  // 130: api.v1.ListRunsResponse
+	(*ListEventsRequest)(nil),                 // 131: api.v1.ListEventsRequest
+	(*EventSummary)(nil),                      // 132: api.v1.EventSummary
+	(*ListEventsResponse)(nil),                // 133: api.v1.ListEventsResponse
+	(*GetRunStatsRequest)(nil),                // 134: api.v1.GetRunStatsRequest
+	(*GetRunStatsResponse)(nil),               // 135: api.v1.GetRunStatsResponse
+	(*DurableStepCheckpoint)(nil),             // 136: api.v1.DurableStepCheckpoint
+	(*CheckpointRequest)(nil),                 // 137: api.v1.CheckpointRequest
+	(*CheckpointResponse)(nil),                // 138: api.v1.CheckpointResponse
+	(*ActivationErrorDetail)(nil),             // 139: api.v1.ActivationErrorDetail
+	(*ImmutablePayloadReference)(nil),         // 140: api.v1.ImmutablePayloadReference
+	(*ActivationPayload)(nil),                 // 141: api.v1.ActivationPayload
+	(*ActivationStateMutation)(nil),           // 142: api.v1.ActivationStateMutation
+	(*ActivationOutboxIntent)(nil),            // 143: api.v1.ActivationOutboxIntent
+	(*ActivationUsage)(nil),                   // 144: api.v1.ActivationUsage
+	(*ModelCallBounds)(nil),                   // 145: api.v1.ModelCallBounds
+	(*ActivationSpendReceipt)(nil),            // 146: api.v1.ActivationSpendReceipt
+	(*ActivationEvidence)(nil),                // 147: api.v1.ActivationEvidence
+	(*ChildActivationLinkage)(nil),            // 148: api.v1.ChildActivationLinkage
+	(*BeginActivationRequest)(nil),            // 149: api.v1.BeginActivationRequest
+	(*ActivationConflictReceipt)(nil),         // 150: api.v1.ActivationConflictReceipt
+	(*ActivationWaitReceipt)(nil),             // 151: api.v1.ActivationWaitReceipt
+	(*ActivationUnknownOutcomeReceipt)(nil),   // 152: api.v1.ActivationUnknownOutcomeReceipt
+	(*ActivationApprovalReceipt)(nil),         // 153: api.v1.ActivationApprovalReceipt
+	(*ActivationPolicyReceipt)(nil),           // 154: api.v1.ActivationPolicyReceipt
+	(*ActivationInjectedFaultReceipt)(nil),    // 155: api.v1.ActivationInjectedFaultReceipt
+	(*BeginActivationResponse)(nil),           // 156: api.v1.BeginActivationResponse
+	(*CompleteActivationRequest)(nil),         // 157: api.v1.CompleteActivationRequest
+	(*CompleteActivationResponse)(nil),        // 158: api.v1.CompleteActivationResponse
+	(*FailActivationRequest)(nil),             // 159: api.v1.FailActivationRequest
+	(*FailActivationResponse)(nil),            // 160: api.v1.FailActivationResponse
+	(*SuspendActivationRequest)(nil),          // 161: api.v1.SuspendActivationRequest
+	(*SuspendActivationResponse)(nil),         // 162: api.v1.SuspendActivationResponse
+	(*CommitApprovalWaitRequest)(nil),         // 163: api.v1.CommitApprovalWaitRequest
+	(*CommitApprovalWaitResponse)(nil),        // 164: api.v1.CommitApprovalWaitResponse
+	(*WriteActivationsRequest)(nil),           // 165: api.v1.WriteActivationsRequest
+	(*RunActivationWrites)(nil),               // 166: api.v1.RunActivationWrites
+	(*ActivationWrite)(nil),                   // 167: api.v1.ActivationWrite
+	(*ActivationWriteResult)(nil),             // 168: api.v1.ActivationWriteResult
+	(*RunActivationWriteResults)(nil),         // 169: api.v1.RunActivationWriteResults
+	(*WriteActivationsResponse)(nil),          // 170: api.v1.WriteActivationsResponse
+	(*EventStreamMessage)(nil),                // 171: api.v1.EventStreamMessage
+	(*EventStreamAck)(nil),                    // 172: api.v1.EventStreamAck
+	(*PollJobsRequest)(nil),                   // 173: api.v1.PollJobsRequest
+	(*PollJobsResponse)(nil),                  // 174: api.v1.PollJobsResponse
+	(*WorkerSlotPolicy)(nil),                  // 175: api.v1.WorkerSlotPolicy
+	(*RegisterWorkerSessionRequest)(nil),      // 176: api.v1.RegisterWorkerSessionRequest
+	(*RegisterWorkerSessionResponse)(nil),     // 177: api.v1.RegisterWorkerSessionResponse
+	(*PollJobRequest)(nil),                    // 178: api.v1.PollJobRequest
+	(*SlotScalingHint)(nil),                   // 179: api.v1.SlotScalingHint
+	(*PollJobResponse)(nil),                   // 180: api.v1.PollJobResponse
+	(*RevokedRun)(nil),                        // 181: api.v1.RevokedRun
+	(*JobAssignment)(nil),                     // 182: api.v1.JobAssignment
+	(*RenewJobLeaseRequest)(nil),              // 183: api.v1.RenewJobLeaseRequest
+	(*RenewJobLeaseResponse)(nil),             // 184: api.v1.RenewJobLeaseResponse
+	(*ReportWorkerCapacityRequest)(nil),       // 185: api.v1.ReportWorkerCapacityRequest
+	(*ReportWorkerCapacityResponse)(nil),      // 186: api.v1.ReportWorkerCapacityResponse
+	(*CompleteJobRequest)(nil),                // 187: api.v1.CompleteJobRequest
+	(*CompleteJobResponse)(nil),               // 188: api.v1.CompleteJobResponse
+	nil,                                       // 189: api.v1.Record.MetadataEntry
+	nil,                                       // 190: api.v1.Run.MetadataEntry
+	nil,                                       // 191: api.v1.SetInstanceTimerRequest.MetadataEntry
+	nil,                                       // 192: api.v1.CancelInstanceTimerRequest.MetadataEntry
+	nil,                                       // 193: api.v1.SetInstanceCronRequest.MetadataEntry
+	nil,                                       // 194: api.v1.CancelInstanceCronRequest.MetadataEntry
+	nil,                                       // 195: api.v1.ListInstanceCronsRequest.MetadataEntry
+	nil,                                       // 196: api.v1.SendInstanceMessageRequest.MetadataEntry
+	nil,                                       // 197: api.v1.ChangeInstanceStateRequest.MetadataEntry
+	nil,                                       // 198: api.v1.ReadInstanceStateRequest.MetadataEntry
+	nil,                                       // 199: api.v1.KeepInstanceStateReadsRequest.MetadataEntry
+	nil,                                       // 200: api.v1.InstanceStateHistoryRequest.MetadataEntry
+	nil,                                       // 201: api.v1.Job.MetadataEntry
+	nil,                                       // 202: api.v1.GetRunStatsResponse.CountByStatusEntry
+	nil,                                       // 203: api.v1.GetRunStatsResponse.CountByComponentTypeEntry
+	nil,                                       // 204: api.v1.JobAssignment.MetadataEntry
+	nil,                                       // 205: api.v1.CompleteJobRequest.MetadataEntry
+	(*WorkerInfo)(nil),                        // 206: api.v1.WorkerInfo
+	(*timestamppb.Timestamp)(nil),             // 207: google.protobuf.Timestamp
+	(Priority)(0),                             // 208: api.v1.Priority
+	(*WorkerCapability)(nil),                  // 209: api.v1.WorkerCapability
+	(*ComponentInfo)(nil),                     // 210: api.v1.ComponentInfo
+	(ComponentType)(0),                        // 211: api.v1.ComponentType
+	(WorkerMode)(0),                           // 212: api.v1.WorkerMode
 }
 var file_api_v1_engine_proto_depIdxs = []int32{
-	147, // 0: api.v1.Record.metadata:type_name -> api.v1.Record.MetadataEntry
-	11,  // 1: api.v1.AppendRequest.record:type_name -> api.v1.Record
-	11,  // 2: api.v1.AppendBatchRequest.records:type_name -> api.v1.Record
-	11,  // 3: api.v1.ReadByRunIDResponse.records:type_name -> api.v1.Record
-	11,  // 4: api.v1.FindByStepKeyResponse.record:type_name -> api.v1.Record
-	24,  // 5: api.v1.GetRunResponse.run:type_name -> api.v1.Run
-	154, // 6: api.v1.ListRoutingWorkersResponse.workers:type_name -> api.v1.WorkerInfo
-	155, // 7: api.v1.Run.submitted_at:type_name -> google.protobuf.Timestamp
-	155, // 8: api.v1.Run.started_at:type_name -> google.protobuf.Timestamp
-	155, // 9: api.v1.Run.completed_at:type_name -> google.protobuf.Timestamp
-	155, // 10: api.v1.Run.gateway_received_at:type_name -> google.protobuf.Timestamp
-	155, // 11: api.v1.Run.assigned_at:type_name -> google.protobuf.Timestamp
-	148, // 12: api.v1.Run.metadata:type_name -> api.v1.Run.MetadataEntry
-	156, // 13: api.v1.Run.priority:type_name -> api.v1.Priority
-	25,  // 14: api.v1.Run.model_usage:type_name -> api.v1.ModelUsage
-	11,  // 15: api.v1.TailResponse.record:type_name -> api.v1.Record
-	11,  // 16: api.v1.StoreRequest.records:type_name -> api.v1.Record
-	11,  // 17: api.v1.GetRecordsResponse.records:type_name -> api.v1.Record
-	38,  // 18: api.v1.HeartbeatRequest.partition_statuses:type_name -> api.v1.PartitionStatus
-	38,  // 19: api.v1.HeartbeatResponse.partition_statuses:type_name -> api.v1.PartitionStatus
-	11,  // 20: api.v1.ForwardAppendRequest.records:type_name -> api.v1.Record
-	155, // 21: api.v1.Approval.requested_at:type_name -> google.protobuf.Timestamp
-	155, // 22: api.v1.Approval.expires_at:type_name -> google.protobuf.Timestamp
-	155, // 23: api.v1.Approval.decided_at:type_name -> google.protobuf.Timestamp
-	55,  // 24: api.v1.GetApprovalResponse.approval:type_name -> api.v1.Approval
-	55,  // 25: api.v1.EngineListApprovalsResponse.approvals:type_name -> api.v1.Approval
-	155, // 26: api.v1.Signal.received_at:type_name -> google.protobuf.Timestamp
-	155, // 27: api.v1.Signal.acknowledged_at:type_name -> google.protobuf.Timestamp
-	155, // 28: api.v1.Signal.expires_at:type_name -> google.protobuf.Timestamp
-	60,  // 29: api.v1.GetSignalResponse.signal:type_name -> api.v1.Signal
-	60,  // 30: api.v1.LookupSignalResponse.signal:type_name -> api.v1.Signal
-	60,  // 31: api.v1.ListSignalsResponse.signals:type_name -> api.v1.Signal
-	155, // 32: api.v1.Timer.fire_at:type_name -> google.protobuf.Timestamp
-	155, // 33: api.v1.Timer.fired_at:type_name -> google.protobuf.Timestamp
-	155, // 34: api.v1.Timer.canceled_at:type_name -> google.protobuf.Timestamp
-	155, // 35: api.v1.Timer.expired_at:type_name -> google.protobuf.Timestamp
-	67,  // 36: api.v1.GetTimerResponse.timer:type_name -> api.v1.Timer
-	67,  // 37: api.v1.ListTimersResponse.timers:type_name -> api.v1.Timer
-	67,  // 38: api.v1.ListDueTimersResponse.timers:type_name -> api.v1.Timer
-	149, // 39: api.v1.Job.metadata:type_name -> api.v1.Job.MetadataEntry
-	155, // 40: api.v1.Job.created_at:type_name -> google.protobuf.Timestamp
-	155, // 41: api.v1.Job.claimed_at:type_name -> google.protobuf.Timestamp
-	155, // 42: api.v1.Job.completed_at:type_name -> google.protobuf.Timestamp
-	74,  // 43: api.v1.GetJobResponse.job:type_name -> api.v1.Job
-	74,  // 44: api.v1.ListJobsByRunResponse.jobs:type_name -> api.v1.Job
-	74,  // 45: api.v1.ListJobsByBatchResponse.jobs:type_name -> api.v1.Job
-	155, // 46: api.v1.Batch.submitted_at:type_name -> google.protobuf.Timestamp
-	155, // 47: api.v1.Batch.started_at:type_name -> google.protobuf.Timestamp
-	155, // 48: api.v1.Batch.completed_at:type_name -> google.protobuf.Timestamp
-	81,  // 49: api.v1.GetBatchResponse.batch:type_name -> api.v1.Batch
-	155, // 50: api.v1.Session.created_at:type_name -> google.protobuf.Timestamp
-	155, // 51: api.v1.Session.updated_at:type_name -> google.protobuf.Timestamp
-	155, // 52: api.v1.Session.last_used_at:type_name -> google.protobuf.Timestamp
-	155, // 53: api.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
-	84,  // 54: api.v1.GetSessionResponse.session:type_name -> api.v1.Session
-	84,  // 55: api.v1.ListSessionsResponse.sessions:type_name -> api.v1.Session
-	155, // 56: api.v1.ChatMessage.scheduled_at:type_name -> google.protobuf.Timestamp
-	155, // 57: api.v1.ChatMessage.delivered_at:type_name -> google.protobuf.Timestamp
-	155, // 58: api.v1.ChatMessage.created_at:type_name -> google.protobuf.Timestamp
-	89,  // 59: api.v1.GetMessageResponse.message:type_name -> api.v1.ChatMessage
-	89,  // 60: api.v1.ListMessagesByCorrelationResponse.messages:type_name -> api.v1.ChatMessage
-	24,  // 61: api.v1.ListRunsResponse.items:type_name -> api.v1.Run
-	97,  // 62: api.v1.ListEventsResponse.items:type_name -> api.v1.EventSummary
-	150, // 63: api.v1.GetRunStatsResponse.count_by_status:type_name -> api.v1.GetRunStatsResponse.CountByStatusEntry
-	151, // 64: api.v1.GetRunStatsResponse.count_by_component_type:type_name -> api.v1.GetRunStatsResponse.CountByComponentTypeEntry
-	0,   // 65: api.v1.DurableStepCheckpoint.type:type_name -> api.v1.CheckpointType
-	101, // 66: api.v1.CheckpointRequest.checkpoint:type_name -> api.v1.DurableStepCheckpoint
-	7,   // 67: api.v1.ActivationErrorDetail.code:type_name -> api.v1.ActivationErrorCode
-	105, // 68: api.v1.ActivationPayload.reference:type_name -> api.v1.ImmutablePayloadReference
-	106, // 69: api.v1.ActivationOutboxIntent.payload:type_name -> api.v1.ActivationPayload
-	106, // 70: api.v1.ActivationEvidence.payload:type_name -> api.v1.ActivationPayload
-	4,   // 71: api.v1.ChildActivationLinkage.join_policy:type_name -> api.v1.ChildJoinPolicy
-	1,   // 72: api.v1.BeginActivationRequest.kind:type_name -> api.v1.ActivationKind
-	3,   // 73: api.v1.BeginActivationRequest.recovery_policy:type_name -> api.v1.ActivationRecoveryPolicy
-	111, // 74: api.v1.BeginActivationRequest.child:type_name -> api.v1.ChildActivationLinkage
-	7,   // 75: api.v1.ActivationConflictReceipt.error_code:type_name -> api.v1.ActivationErrorCode
-	106, // 76: api.v1.ActivationUnknownOutcomeReceipt.error_data:type_name -> api.v1.ActivationPayload
-	2,   // 77: api.v1.BeginActivationResponse.outcome:type_name -> api.v1.BeginActivationOutcome
-	106, // 78: api.v1.BeginActivationResponse.replay_result:type_name -> api.v1.ActivationPayload
-	113, // 79: api.v1.BeginActivationResponse.conflict:type_name -> api.v1.ActivationConflictReceipt
-	114, // 80: api.v1.BeginActivationResponse.wait:type_name -> api.v1.ActivationWaitReceipt
-	115, // 81: api.v1.BeginActivationResponse.unknown_outcome:type_name -> api.v1.ActivationUnknownOutcomeReceipt
-	106, // 82: api.v1.CompleteActivationRequest.output:type_name -> api.v1.ActivationPayload
-	107, // 83: api.v1.CompleteActivationRequest.state_mutations:type_name -> api.v1.ActivationStateMutation
-	108, // 84: api.v1.CompleteActivationRequest.outbox_intents:type_name -> api.v1.ActivationOutboxIntent
-	109, // 85: api.v1.CompleteActivationRequest.usage:type_name -> api.v1.ActivationUsage
-	110, // 86: api.v1.CompleteActivationRequest.evidence:type_name -> api.v1.ActivationEvidence
-	106, // 87: api.v1.FailActivationRequest.error_data:type_name -> api.v1.ActivationPayload
-	5,   // 88: api.v1.FailActivationRequest.external_outcome_certainty:type_name -> api.v1.ActivationExternalOutcomeCertainty
-	110, // 89: api.v1.FailActivationRequest.evidence:type_name -> api.v1.ActivationEvidence
-	6,   // 90: api.v1.FailActivationResponse.status:type_name -> api.v1.ActivationStatus
-	133, // 91: api.v1.PollJobsResponse.jobs:type_name -> api.v1.JobAssignment
-	127, // 92: api.v1.RegisterWorkerSessionRequest.slot_policy:type_name -> api.v1.WorkerSlotPolicy
-	157, // 93: api.v1.RegisterWorkerSessionRequest.capabilities:type_name -> api.v1.WorkerCapability
-	158, // 94: api.v1.RegisterWorkerSessionRequest.components:type_name -> api.v1.ComponentInfo
-	127, // 95: api.v1.RegisterWorkerSessionResponse.effective_slot_policy:type_name -> api.v1.WorkerSlotPolicy
-	8,   // 96: api.v1.SlotScalingHint.decision:type_name -> api.v1.SlotScalingDecision
-	133, // 97: api.v1.PollJobResponse.job:type_name -> api.v1.JobAssignment
-	131, // 98: api.v1.PollJobResponse.slot_scaling:type_name -> api.v1.SlotScalingHint
-	140, // 99: api.v1.PollJobResponse.revoked_runs:type_name -> api.v1.RevokedRun
-	159, // 100: api.v1.JobAssignment.component_type:type_name -> api.v1.ComponentType
-	152, // 101: api.v1.JobAssignment.metadata:type_name -> api.v1.JobAssignment.MetadataEntry
-	160, // 102: api.v1.RenewJobLeaseRequest.mode:type_name -> api.v1.WorkerMode
-	9,   // 103: api.v1.RenewJobLeaseResponse.outcome:type_name -> api.v1.LeaseRenewalOutcome
-	153, // 104: api.v1.CompleteJobRequest.metadata:type_name -> api.v1.CompleteJobRequest.MetadataEntry
-	11,  // 105: api.v1.CompleteJobRequest.lifecycle_records:type_name -> api.v1.Record
-	142, // 106: api.v1.WriteActivationsRequest.runs:type_name -> api.v1.RunActivationWrites
-	143, // 107: api.v1.RunActivationWrites.writes:type_name -> api.v1.ActivationWrite
-	112, // 108: api.v1.ActivationWrite.begin:type_name -> api.v1.BeginActivationRequest
-	117, // 109: api.v1.ActivationWrite.completed:type_name -> api.v1.CompleteActivationRequest
-	119, // 110: api.v1.ActivationWrite.failed:type_name -> api.v1.FailActivationRequest
-	10,  // 111: api.v1.ActivationWriteResult.outcome:type_name -> api.v1.ActivationWriteOutcome
-	6,   // 112: api.v1.ActivationWriteResult.status:type_name -> api.v1.ActivationStatus
-	116, // 113: api.v1.ActivationWriteResult.decision:type_name -> api.v1.BeginActivationResponse
-	104, // 114: api.v1.ActivationWriteResult.error:type_name -> api.v1.ActivationErrorDetail
-	144, // 115: api.v1.RunActivationWriteResults.writes:type_name -> api.v1.ActivationWriteResult
-	145, // 116: api.v1.WriteActivationsResponse.runs:type_name -> api.v1.RunActivationWriteResults
-	12,  // 117: api.v1.EngineService.Append:input_type -> api.v1.AppendRequest
-	14,  // 118: api.v1.EngineService.AppendBatch:input_type -> api.v1.AppendBatchRequest
-	102, // 119: api.v1.EngineService.Checkpoint:input_type -> api.v1.CheckpointRequest
-	112, // 120: api.v1.EngineService.BeginActivation:input_type -> api.v1.BeginActivationRequest
-	117, // 121: api.v1.EngineService.CompleteActivation:input_type -> api.v1.CompleteActivationRequest
-	119, // 122: api.v1.EngineService.FailActivation:input_type -> api.v1.FailActivationRequest
-	121, // 123: api.v1.EngineService.SuspendActivation:input_type -> api.v1.SuspendActivationRequest
-	141, // 124: api.v1.EngineService.WriteActivations:input_type -> api.v1.WriteActivationsRequest
-	123, // 125: api.v1.EngineService.EventStream:input_type -> api.v1.EventStreamMessage
-	125, // 126: api.v1.EngineService.PollJobs:input_type -> api.v1.PollJobsRequest
-	128, // 127: api.v1.EngineService.RegisterWorkerSession:input_type -> api.v1.RegisterWorkerSessionRequest
-	130, // 128: api.v1.EngineService.PollJob:input_type -> api.v1.PollJobRequest
-	134, // 129: api.v1.EngineService.RenewJobLease:input_type -> api.v1.RenewJobLeaseRequest
-	136, // 130: api.v1.EngineService.ReportWorkerCapacity:input_type -> api.v1.ReportWorkerCapacityRequest
-	138, // 131: api.v1.EngineService.CompleteJob:input_type -> api.v1.CompleteJobRequest
-	16,  // 132: api.v1.EngineService.ReadByRunID:input_type -> api.v1.ReadByRunIDRequest
-	18,  // 133: api.v1.EngineService.FindByStepKey:input_type -> api.v1.FindByStepKeyRequest
-	20,  // 134: api.v1.EngineService.GetRun:input_type -> api.v1.GetRunRequest
-	22,  // 135: api.v1.EngineService.ListRoutingWorkers:input_type -> api.v1.ListRoutingWorkersRequest
-	26,  // 136: api.v1.EngineService.Tail:input_type -> api.v1.TailRequest
-	51,  // 137: api.v1.EngineService.GetEntityState:input_type -> api.v1.GetEntityStateRequest
-	53,  // 138: api.v1.EngineService.PutEntityState:input_type -> api.v1.PutEntityStateRequest
-	56,  // 139: api.v1.EngineService.GetApproval:input_type -> api.v1.GetApprovalRequest
-	58,  // 140: api.v1.EngineService.ListApprovals:input_type -> api.v1.EngineListApprovalsRequest
-	61,  // 141: api.v1.EngineService.GetSignal:input_type -> api.v1.GetSignalRequest
-	63,  // 142: api.v1.EngineService.LookupSignal:input_type -> api.v1.LookupSignalRequest
-	65,  // 143: api.v1.EngineService.ListSignals:input_type -> api.v1.ListSignalsRequest
-	68,  // 144: api.v1.EngineService.GetTimer:input_type -> api.v1.GetTimerRequest
-	70,  // 145: api.v1.EngineService.ListTimers:input_type -> api.v1.ListTimersRequest
-	72,  // 146: api.v1.EngineService.ListDueTimers:input_type -> api.v1.ListDueTimersRequest
-	75,  // 147: api.v1.EngineService.GetJob:input_type -> api.v1.GetJobRequest
-	77,  // 148: api.v1.EngineService.ListJobsByRun:input_type -> api.v1.ListJobsByRunRequest
-	79,  // 149: api.v1.EngineService.ListJobsByBatch:input_type -> api.v1.ListJobsByBatchRequest
-	82,  // 150: api.v1.EngineService.GetBatch:input_type -> api.v1.GetBatchRequest
-	85,  // 151: api.v1.EngineService.GetSession:input_type -> api.v1.GetSessionRequest
-	87,  // 152: api.v1.EngineService.ListSessions:input_type -> api.v1.ListSessionsRequest
-	90,  // 153: api.v1.EngineService.GetMessage:input_type -> api.v1.GetMessageRequest
-	92,  // 154: api.v1.EngineService.ListMessagesByCorrelation:input_type -> api.v1.ListMessagesByCorrelationRequest
-	94,  // 155: api.v1.EngineService.ListRuns:input_type -> api.v1.ListRunsRequest
-	99,  // 156: api.v1.EngineService.GetRunStats:input_type -> api.v1.GetRunStatsRequest
-	96,  // 157: api.v1.EngineService.ListEvents:input_type -> api.v1.ListEventsRequest
-	28,  // 158: api.v1.EngineService.GetStatus:input_type -> api.v1.GetStatusRequest
-	30,  // 159: api.v1.ReplicationService.Store:input_type -> api.v1.StoreRequest
-	32,  // 160: api.v1.ReplicationService.GetRecords:input_type -> api.v1.GetRecordsRequest
-	34,  // 161: api.v1.ReplicationService.Seal:input_type -> api.v1.SealRequest
-	36,  // 162: api.v1.ReplicationService.Heartbeat:input_type -> api.v1.HeartbeatRequest
-	39,  // 163: api.v1.ReplicationService.RequestVote:input_type -> api.v1.VoteRequest
-	41,  // 164: api.v1.ReplicationService.AnnounceLeader:input_type -> api.v1.AnnounceLeaderRequest
-	43,  // 165: api.v1.ReplicationService.ForwardAppend:input_type -> api.v1.ForwardAppendRequest
-	43,  // 166: api.v1.ReplicationService.ForwardAppendV2:input_type -> api.v1.ForwardAppendRequest
-	45,  // 167: api.v1.ReplicationService.AddMember:input_type -> api.v1.AddMemberRequest
-	47,  // 168: api.v1.ReplicationService.RemoveMember:input_type -> api.v1.RemoveMemberRequest
-	49,  // 169: api.v1.ReplicationService.TransferLeadership:input_type -> api.v1.TransferLeadershipRequest
-	13,  // 170: api.v1.EngineService.Append:output_type -> api.v1.AppendResponse
-	15,  // 171: api.v1.EngineService.AppendBatch:output_type -> api.v1.AppendBatchResponse
-	103, // 172: api.v1.EngineService.Checkpoint:output_type -> api.v1.CheckpointResponse
-	116, // 173: api.v1.EngineService.BeginActivation:output_type -> api.v1.BeginActivationResponse
-	118, // 174: api.v1.EngineService.CompleteActivation:output_type -> api.v1.CompleteActivationResponse
-	120, // 175: api.v1.EngineService.FailActivation:output_type -> api.v1.FailActivationResponse
-	122, // 176: api.v1.EngineService.SuspendActivation:output_type -> api.v1.SuspendActivationResponse
-	146, // 177: api.v1.EngineService.WriteActivations:output_type -> api.v1.WriteActivationsResponse
-	124, // 178: api.v1.EngineService.EventStream:output_type -> api.v1.EventStreamAck
-	126, // 179: api.v1.EngineService.PollJobs:output_type -> api.v1.PollJobsResponse
-	129, // 180: api.v1.EngineService.RegisterWorkerSession:output_type -> api.v1.RegisterWorkerSessionResponse
-	132, // 181: api.v1.EngineService.PollJob:output_type -> api.v1.PollJobResponse
-	135, // 182: api.v1.EngineService.RenewJobLease:output_type -> api.v1.RenewJobLeaseResponse
-	137, // 183: api.v1.EngineService.ReportWorkerCapacity:output_type -> api.v1.ReportWorkerCapacityResponse
-	139, // 184: api.v1.EngineService.CompleteJob:output_type -> api.v1.CompleteJobResponse
-	17,  // 185: api.v1.EngineService.ReadByRunID:output_type -> api.v1.ReadByRunIDResponse
-	19,  // 186: api.v1.EngineService.FindByStepKey:output_type -> api.v1.FindByStepKeyResponse
-	21,  // 187: api.v1.EngineService.GetRun:output_type -> api.v1.GetRunResponse
-	23,  // 188: api.v1.EngineService.ListRoutingWorkers:output_type -> api.v1.ListRoutingWorkersResponse
-	27,  // 189: api.v1.EngineService.Tail:output_type -> api.v1.TailResponse
-	52,  // 190: api.v1.EngineService.GetEntityState:output_type -> api.v1.GetEntityStateResponse
-	54,  // 191: api.v1.EngineService.PutEntityState:output_type -> api.v1.PutEntityStateResponse
-	57,  // 192: api.v1.EngineService.GetApproval:output_type -> api.v1.GetApprovalResponse
-	59,  // 193: api.v1.EngineService.ListApprovals:output_type -> api.v1.EngineListApprovalsResponse
-	62,  // 194: api.v1.EngineService.GetSignal:output_type -> api.v1.GetSignalResponse
-	64,  // 195: api.v1.EngineService.LookupSignal:output_type -> api.v1.LookupSignalResponse
-	66,  // 196: api.v1.EngineService.ListSignals:output_type -> api.v1.ListSignalsResponse
-	69,  // 197: api.v1.EngineService.GetTimer:output_type -> api.v1.GetTimerResponse
-	71,  // 198: api.v1.EngineService.ListTimers:output_type -> api.v1.ListTimersResponse
-	73,  // 199: api.v1.EngineService.ListDueTimers:output_type -> api.v1.ListDueTimersResponse
-	76,  // 200: api.v1.EngineService.GetJob:output_type -> api.v1.GetJobResponse
-	78,  // 201: api.v1.EngineService.ListJobsByRun:output_type -> api.v1.ListJobsByRunResponse
-	80,  // 202: api.v1.EngineService.ListJobsByBatch:output_type -> api.v1.ListJobsByBatchResponse
-	83,  // 203: api.v1.EngineService.GetBatch:output_type -> api.v1.GetBatchResponse
-	86,  // 204: api.v1.EngineService.GetSession:output_type -> api.v1.GetSessionResponse
-	88,  // 205: api.v1.EngineService.ListSessions:output_type -> api.v1.ListSessionsResponse
-	91,  // 206: api.v1.EngineService.GetMessage:output_type -> api.v1.GetMessageResponse
-	93,  // 207: api.v1.EngineService.ListMessagesByCorrelation:output_type -> api.v1.ListMessagesByCorrelationResponse
-	95,  // 208: api.v1.EngineService.ListRuns:output_type -> api.v1.ListRunsResponse
-	100, // 209: api.v1.EngineService.GetRunStats:output_type -> api.v1.GetRunStatsResponse
-	98,  // 210: api.v1.EngineService.ListEvents:output_type -> api.v1.ListEventsResponse
-	29,  // 211: api.v1.EngineService.GetStatus:output_type -> api.v1.GetStatusResponse
-	31,  // 212: api.v1.ReplicationService.Store:output_type -> api.v1.StoreResponse
-	33,  // 213: api.v1.ReplicationService.GetRecords:output_type -> api.v1.GetRecordsResponse
-	35,  // 214: api.v1.ReplicationService.Seal:output_type -> api.v1.SealResponse
-	37,  // 215: api.v1.ReplicationService.Heartbeat:output_type -> api.v1.HeartbeatResponse
-	40,  // 216: api.v1.ReplicationService.RequestVote:output_type -> api.v1.VoteResponse
-	42,  // 217: api.v1.ReplicationService.AnnounceLeader:output_type -> api.v1.AnnounceLeaderResponse
-	44,  // 218: api.v1.ReplicationService.ForwardAppend:output_type -> api.v1.ForwardAppendResponse
-	44,  // 219: api.v1.ReplicationService.ForwardAppendV2:output_type -> api.v1.ForwardAppendResponse
-	46,  // 220: api.v1.ReplicationService.AddMember:output_type -> api.v1.AddMemberResponse
-	48,  // 221: api.v1.ReplicationService.RemoveMember:output_type -> api.v1.RemoveMemberResponse
-	50,  // 222: api.v1.ReplicationService.TransferLeadership:output_type -> api.v1.TransferLeadershipResponse
-	170, // [170:223] is the sub-list for method output_type
-	117, // [117:170] is the sub-list for method input_type
-	117, // [117:117] is the sub-list for extension type_name
-	117, // [117:117] is the sub-list for extension extendee
-	0,   // [0:117] is the sub-list for field type_name
+	189, // 0: api.v1.Record.metadata:type_name -> api.v1.Record.MetadataEntry
+	17,  // 1: api.v1.AppendRequest.record:type_name -> api.v1.Record
+	17,  // 2: api.v1.AppendBatchRequest.records:type_name -> api.v1.Record
+	17,  // 3: api.v1.ReadByRunIDResponse.records:type_name -> api.v1.Record
+	17,  // 4: api.v1.FindByStepKeyResponse.record:type_name -> api.v1.Record
+	30,  // 5: api.v1.GetRunResponse.run:type_name -> api.v1.Run
+	206, // 6: api.v1.ListRoutingWorkersResponse.workers:type_name -> api.v1.WorkerInfo
+	207, // 7: api.v1.Run.submitted_at:type_name -> google.protobuf.Timestamp
+	207, // 8: api.v1.Run.started_at:type_name -> google.protobuf.Timestamp
+	207, // 9: api.v1.Run.completed_at:type_name -> google.protobuf.Timestamp
+	207, // 10: api.v1.Run.gateway_received_at:type_name -> google.protobuf.Timestamp
+	207, // 11: api.v1.Run.assigned_at:type_name -> google.protobuf.Timestamp
+	190, // 12: api.v1.Run.metadata:type_name -> api.v1.Run.MetadataEntry
+	208, // 13: api.v1.Run.priority:type_name -> api.v1.Priority
+	31,  // 14: api.v1.Run.model_usage:type_name -> api.v1.ModelUsage
+	17,  // 15: api.v1.TailResponse.record:type_name -> api.v1.Record
+	17,  // 16: api.v1.StoreRequest.records:type_name -> api.v1.Record
+	17,  // 17: api.v1.GetRecordsResponse.records:type_name -> api.v1.Record
+	44,  // 18: api.v1.HeartbeatRequest.partition_statuses:type_name -> api.v1.PartitionStatus
+	44,  // 19: api.v1.HeartbeatResponse.partition_statuses:type_name -> api.v1.PartitionStatus
+	17,  // 20: api.v1.ForwardAppendRequest.records:type_name -> api.v1.Record
+	207, // 21: api.v1.Approval.requested_at:type_name -> google.protobuf.Timestamp
+	207, // 22: api.v1.Approval.expires_at:type_name -> google.protobuf.Timestamp
+	207, // 23: api.v1.Approval.decided_at:type_name -> google.protobuf.Timestamp
+	61,  // 24: api.v1.GetApprovalResponse.approval:type_name -> api.v1.Approval
+	61,  // 25: api.v1.EngineListApprovalsResponse.approvals:type_name -> api.v1.Approval
+	207, // 26: api.v1.Signal.received_at:type_name -> google.protobuf.Timestamp
+	207, // 27: api.v1.Signal.acknowledged_at:type_name -> google.protobuf.Timestamp
+	207, // 28: api.v1.Signal.expires_at:type_name -> google.protobuf.Timestamp
+	66,  // 29: api.v1.GetSignalResponse.signal:type_name -> api.v1.Signal
+	66,  // 30: api.v1.LookupSignalResponse.signal:type_name -> api.v1.Signal
+	66,  // 31: api.v1.ListSignalsResponse.signals:type_name -> api.v1.Signal
+	207, // 32: api.v1.Timer.fire_at:type_name -> google.protobuf.Timestamp
+	207, // 33: api.v1.Timer.fired_at:type_name -> google.protobuf.Timestamp
+	207, // 34: api.v1.Timer.canceled_at:type_name -> google.protobuf.Timestamp
+	207, // 35: api.v1.Timer.expired_at:type_name -> google.protobuf.Timestamp
+	73,  // 36: api.v1.GetTimerResponse.timer:type_name -> api.v1.Timer
+	73,  // 37: api.v1.ListTimersResponse.timers:type_name -> api.v1.Timer
+	73,  // 38: api.v1.ListDueTimersResponse.timers:type_name -> api.v1.Timer
+	191, // 39: api.v1.SetInstanceTimerRequest.metadata:type_name -> api.v1.SetInstanceTimerRequest.MetadataEntry
+	0,   // 40: api.v1.InstanceTimerRefusal.reason:type_name -> api.v1.InstanceTimerRefusalReason
+	192, // 41: api.v1.CancelInstanceTimerRequest.metadata:type_name -> api.v1.CancelInstanceTimerRequest.MetadataEntry
+	1,   // 42: api.v1.CancelInstanceTimerResponse.outcome:type_name -> api.v1.InstanceTimerCancelOutcome
+	80,  // 43: api.v1.CancelInstanceTimerResponse.timer:type_name -> api.v1.InstanceTimer
+	193, // 44: api.v1.SetInstanceCronRequest.metadata:type_name -> api.v1.SetInstanceCronRequest.MetadataEntry
+	2,   // 45: api.v1.SetInstanceCronResponse.outcome:type_name -> api.v1.InstanceCronSetOutcome
+	85,  // 46: api.v1.SetInstanceCronResponse.cron:type_name -> api.v1.InstanceCron
+	194, // 47: api.v1.CancelInstanceCronRequest.metadata:type_name -> api.v1.CancelInstanceCronRequest.MetadataEntry
+	3,   // 48: api.v1.CancelInstanceCronResponse.outcome:type_name -> api.v1.InstanceCronCancelOutcome
+	85,  // 49: api.v1.CancelInstanceCronResponse.cron:type_name -> api.v1.InstanceCron
+	195, // 50: api.v1.ListInstanceCronsRequest.metadata:type_name -> api.v1.ListInstanceCronsRequest.MetadataEntry
+	85,  // 51: api.v1.ListInstanceCronsResponse.crons:type_name -> api.v1.InstanceCron
+	196, // 52: api.v1.SendInstanceMessageRequest.metadata:type_name -> api.v1.SendInstanceMessageRequest.MetadataEntry
+	93,  // 53: api.v1.SendInstanceMessageResponse.sent:type_name -> api.v1.SentInstanceMessage
+	94,  // 54: api.v1.SendInstanceMessageResponse.refused:type_name -> api.v1.SendRefusal
+	197, // 55: api.v1.ChangeInstanceStateRequest.metadata:type_name -> api.v1.ChangeInstanceStateRequest.MetadataEntry
+	96,  // 56: api.v1.ChangeInstanceStateRequest.target:type_name -> api.v1.InstanceStateTarget
+	97,  // 57: api.v1.ChangeInstanceStateRequest.api_actor:type_name -> api.v1.InstanceStateApiActor
+	4,   // 58: api.v1.ChangeInstanceStateRequest.op:type_name -> api.v1.InstanceStateOp
+	98,  // 59: api.v1.ChangeInstanceStateRequest.reads:type_name -> api.v1.InstanceStateKeptRead
+	5,   // 60: api.v1.ChangeInstanceStateResponse.outcome:type_name -> api.v1.InstanceStateChangeOutcome
+	198, // 61: api.v1.ReadInstanceStateRequest.metadata:type_name -> api.v1.ReadInstanceStateRequest.MetadataEntry
+	96,  // 62: api.v1.ReadInstanceStateRequest.target:type_name -> api.v1.InstanceStateTarget
+	101, // 63: api.v1.ReadInstanceStateResponse.entries:type_name -> api.v1.InstanceStateEntry
+	199, // 64: api.v1.KeepInstanceStateReadsRequest.metadata:type_name -> api.v1.KeepInstanceStateReadsRequest.MetadataEntry
+	98,  // 65: api.v1.KeepInstanceStateReadsRequest.reads:type_name -> api.v1.InstanceStateKeptRead
+	200, // 66: api.v1.InstanceStateHistoryRequest.metadata:type_name -> api.v1.InstanceStateHistoryRequest.MetadataEntry
+	96,  // 67: api.v1.InstanceStateHistoryRequest.target:type_name -> api.v1.InstanceStateTarget
+	106, // 68: api.v1.InstanceStateHistoryResponse.versions:type_name -> api.v1.InstanceStateVersion
+	201, // 69: api.v1.Job.metadata:type_name -> api.v1.Job.MetadataEntry
+	207, // 70: api.v1.Job.created_at:type_name -> google.protobuf.Timestamp
+	207, // 71: api.v1.Job.claimed_at:type_name -> google.protobuf.Timestamp
+	207, // 72: api.v1.Job.completed_at:type_name -> google.protobuf.Timestamp
+	109, // 73: api.v1.GetJobResponse.job:type_name -> api.v1.Job
+	109, // 74: api.v1.ListJobsByRunResponse.jobs:type_name -> api.v1.Job
+	109, // 75: api.v1.ListJobsByBatchResponse.jobs:type_name -> api.v1.Job
+	207, // 76: api.v1.Batch.submitted_at:type_name -> google.protobuf.Timestamp
+	207, // 77: api.v1.Batch.started_at:type_name -> google.protobuf.Timestamp
+	207, // 78: api.v1.Batch.completed_at:type_name -> google.protobuf.Timestamp
+	116, // 79: api.v1.GetBatchResponse.batch:type_name -> api.v1.Batch
+	207, // 80: api.v1.Session.created_at:type_name -> google.protobuf.Timestamp
+	207, // 81: api.v1.Session.updated_at:type_name -> google.protobuf.Timestamp
+	207, // 82: api.v1.Session.last_used_at:type_name -> google.protobuf.Timestamp
+	207, // 83: api.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
+	119, // 84: api.v1.GetSessionResponse.session:type_name -> api.v1.Session
+	119, // 85: api.v1.ListSessionsResponse.sessions:type_name -> api.v1.Session
+	207, // 86: api.v1.ChatMessage.scheduled_at:type_name -> google.protobuf.Timestamp
+	207, // 87: api.v1.ChatMessage.delivered_at:type_name -> google.protobuf.Timestamp
+	207, // 88: api.v1.ChatMessage.created_at:type_name -> google.protobuf.Timestamp
+	124, // 89: api.v1.GetMessageResponse.message:type_name -> api.v1.ChatMessage
+	124, // 90: api.v1.ListMessagesByCorrelationResponse.messages:type_name -> api.v1.ChatMessage
+	30,  // 91: api.v1.ListRunsResponse.items:type_name -> api.v1.Run
+	132, // 92: api.v1.ListEventsResponse.items:type_name -> api.v1.EventSummary
+	202, // 93: api.v1.GetRunStatsResponse.count_by_status:type_name -> api.v1.GetRunStatsResponse.CountByStatusEntry
+	203, // 94: api.v1.GetRunStatsResponse.count_by_component_type:type_name -> api.v1.GetRunStatsResponse.CountByComponentTypeEntry
+	6,   // 95: api.v1.DurableStepCheckpoint.type:type_name -> api.v1.CheckpointType
+	136, // 96: api.v1.CheckpointRequest.checkpoint:type_name -> api.v1.DurableStepCheckpoint
+	13,  // 97: api.v1.ActivationErrorDetail.code:type_name -> api.v1.ActivationErrorCode
+	140, // 98: api.v1.ActivationPayload.reference:type_name -> api.v1.ImmutablePayloadReference
+	141, // 99: api.v1.ActivationOutboxIntent.payload:type_name -> api.v1.ActivationPayload
+	141, // 100: api.v1.ActivationEvidence.payload:type_name -> api.v1.ActivationPayload
+	10,  // 101: api.v1.ChildActivationLinkage.join_policy:type_name -> api.v1.ChildJoinPolicy
+	7,   // 102: api.v1.BeginActivationRequest.kind:type_name -> api.v1.ActivationKind
+	9,   // 103: api.v1.BeginActivationRequest.recovery_policy:type_name -> api.v1.ActivationRecoveryPolicy
+	148, // 104: api.v1.BeginActivationRequest.child:type_name -> api.v1.ChildActivationLinkage
+	145, // 105: api.v1.BeginActivationRequest.model_bounds:type_name -> api.v1.ModelCallBounds
+	13,  // 106: api.v1.ActivationConflictReceipt.error_code:type_name -> api.v1.ActivationErrorCode
+	141, // 107: api.v1.ActivationUnknownOutcomeReceipt.error_data:type_name -> api.v1.ActivationPayload
+	8,   // 108: api.v1.BeginActivationResponse.outcome:type_name -> api.v1.BeginActivationOutcome
+	141, // 109: api.v1.BeginActivationResponse.replay_result:type_name -> api.v1.ActivationPayload
+	150, // 110: api.v1.BeginActivationResponse.conflict:type_name -> api.v1.ActivationConflictReceipt
+	151, // 111: api.v1.BeginActivationResponse.wait:type_name -> api.v1.ActivationWaitReceipt
+	152, // 112: api.v1.BeginActivationResponse.unknown_outcome:type_name -> api.v1.ActivationUnknownOutcomeReceipt
+	153, // 113: api.v1.BeginActivationResponse.approval:type_name -> api.v1.ActivationApprovalReceipt
+	154, // 114: api.v1.BeginActivationResponse.policy:type_name -> api.v1.ActivationPolicyReceipt
+	146, // 115: api.v1.BeginActivationResponse.spend:type_name -> api.v1.ActivationSpendReceipt
+	147, // 116: api.v1.BeginActivationResponse.replay_evidence:type_name -> api.v1.ActivationEvidence
+	155, // 117: api.v1.BeginActivationResponse.injected_fault:type_name -> api.v1.ActivationInjectedFaultReceipt
+	141, // 118: api.v1.CompleteActivationRequest.output:type_name -> api.v1.ActivationPayload
+	142, // 119: api.v1.CompleteActivationRequest.state_mutations:type_name -> api.v1.ActivationStateMutation
+	143, // 120: api.v1.CompleteActivationRequest.outbox_intents:type_name -> api.v1.ActivationOutboxIntent
+	144, // 121: api.v1.CompleteActivationRequest.usage:type_name -> api.v1.ActivationUsage
+	147, // 122: api.v1.CompleteActivationRequest.evidence:type_name -> api.v1.ActivationEvidence
+	141, // 123: api.v1.FailActivationRequest.error_data:type_name -> api.v1.ActivationPayload
+	11,  // 124: api.v1.FailActivationRequest.external_outcome_certainty:type_name -> api.v1.ActivationExternalOutcomeCertainty
+	147, // 125: api.v1.FailActivationRequest.evidence:type_name -> api.v1.ActivationEvidence
+	144, // 126: api.v1.FailActivationRequest.usage:type_name -> api.v1.ActivationUsage
+	12,  // 127: api.v1.FailActivationResponse.status:type_name -> api.v1.ActivationStatus
+	166, // 128: api.v1.WriteActivationsRequest.runs:type_name -> api.v1.RunActivationWrites
+	167, // 129: api.v1.RunActivationWrites.writes:type_name -> api.v1.ActivationWrite
+	149, // 130: api.v1.ActivationWrite.begin:type_name -> api.v1.BeginActivationRequest
+	157, // 131: api.v1.ActivationWrite.completed:type_name -> api.v1.CompleteActivationRequest
+	159, // 132: api.v1.ActivationWrite.failed:type_name -> api.v1.FailActivationRequest
+	14,  // 133: api.v1.ActivationWriteResult.outcome:type_name -> api.v1.ActivationWriteOutcome
+	12,  // 134: api.v1.ActivationWriteResult.status:type_name -> api.v1.ActivationStatus
+	156, // 135: api.v1.ActivationWriteResult.decision:type_name -> api.v1.BeginActivationResponse
+	139, // 136: api.v1.ActivationWriteResult.error:type_name -> api.v1.ActivationErrorDetail
+	168, // 137: api.v1.RunActivationWriteResults.writes:type_name -> api.v1.ActivationWriteResult
+	169, // 138: api.v1.WriteActivationsResponse.runs:type_name -> api.v1.RunActivationWriteResults
+	182, // 139: api.v1.PollJobsResponse.jobs:type_name -> api.v1.JobAssignment
+	175, // 140: api.v1.RegisterWorkerSessionRequest.slot_policy:type_name -> api.v1.WorkerSlotPolicy
+	209, // 141: api.v1.RegisterWorkerSessionRequest.capabilities:type_name -> api.v1.WorkerCapability
+	210, // 142: api.v1.RegisterWorkerSessionRequest.components:type_name -> api.v1.ComponentInfo
+	175, // 143: api.v1.RegisterWorkerSessionResponse.effective_slot_policy:type_name -> api.v1.WorkerSlotPolicy
+	15,  // 144: api.v1.SlotScalingHint.decision:type_name -> api.v1.SlotScalingDecision
+	182, // 145: api.v1.PollJobResponse.job:type_name -> api.v1.JobAssignment
+	179, // 146: api.v1.PollJobResponse.slot_scaling:type_name -> api.v1.SlotScalingHint
+	181, // 147: api.v1.PollJobResponse.revoked_runs:type_name -> api.v1.RevokedRun
+	211, // 148: api.v1.JobAssignment.component_type:type_name -> api.v1.ComponentType
+	204, // 149: api.v1.JobAssignment.metadata:type_name -> api.v1.JobAssignment.MetadataEntry
+	212, // 150: api.v1.RenewJobLeaseRequest.mode:type_name -> api.v1.WorkerMode
+	16,  // 151: api.v1.RenewJobLeaseResponse.outcome:type_name -> api.v1.LeaseRenewalOutcome
+	205, // 152: api.v1.CompleteJobRequest.metadata:type_name -> api.v1.CompleteJobRequest.MetadataEntry
+	17,  // 153: api.v1.CompleteJobRequest.lifecycle_records:type_name -> api.v1.Record
+	18,  // 154: api.v1.EngineService.Append:input_type -> api.v1.AppendRequest
+	20,  // 155: api.v1.EngineService.AppendBatch:input_type -> api.v1.AppendBatchRequest
+	137, // 156: api.v1.EngineService.Checkpoint:input_type -> api.v1.CheckpointRequest
+	149, // 157: api.v1.EngineService.BeginActivation:input_type -> api.v1.BeginActivationRequest
+	157, // 158: api.v1.EngineService.CompleteActivation:input_type -> api.v1.CompleteActivationRequest
+	159, // 159: api.v1.EngineService.FailActivation:input_type -> api.v1.FailActivationRequest
+	161, // 160: api.v1.EngineService.SuspendActivation:input_type -> api.v1.SuspendActivationRequest
+	163, // 161: api.v1.EngineService.CommitApprovalWait:input_type -> api.v1.CommitApprovalWaitRequest
+	165, // 162: api.v1.EngineService.WriteActivations:input_type -> api.v1.WriteActivationsRequest
+	171, // 163: api.v1.EngineService.EventStream:input_type -> api.v1.EventStreamMessage
+	173, // 164: api.v1.EngineService.PollJobs:input_type -> api.v1.PollJobsRequest
+	176, // 165: api.v1.EngineService.RegisterWorkerSession:input_type -> api.v1.RegisterWorkerSessionRequest
+	178, // 166: api.v1.EngineService.PollJob:input_type -> api.v1.PollJobRequest
+	183, // 167: api.v1.EngineService.RenewJobLease:input_type -> api.v1.RenewJobLeaseRequest
+	185, // 168: api.v1.EngineService.ReportWorkerCapacity:input_type -> api.v1.ReportWorkerCapacityRequest
+	187, // 169: api.v1.EngineService.CompleteJob:input_type -> api.v1.CompleteJobRequest
+	22,  // 170: api.v1.EngineService.ReadByRunID:input_type -> api.v1.ReadByRunIDRequest
+	24,  // 171: api.v1.EngineService.FindByStepKey:input_type -> api.v1.FindByStepKeyRequest
+	26,  // 172: api.v1.EngineService.GetRun:input_type -> api.v1.GetRunRequest
+	28,  // 173: api.v1.EngineService.ListRoutingWorkers:input_type -> api.v1.ListRoutingWorkersRequest
+	32,  // 174: api.v1.EngineService.Tail:input_type -> api.v1.TailRequest
+	57,  // 175: api.v1.EngineService.GetEntityState:input_type -> api.v1.GetEntityStateRequest
+	59,  // 176: api.v1.EngineService.PutEntityState:input_type -> api.v1.PutEntityStateRequest
+	62,  // 177: api.v1.EngineService.GetApproval:input_type -> api.v1.GetApprovalRequest
+	64,  // 178: api.v1.EngineService.ListApprovals:input_type -> api.v1.EngineListApprovalsRequest
+	67,  // 179: api.v1.EngineService.GetSignal:input_type -> api.v1.GetSignalRequest
+	69,  // 180: api.v1.EngineService.LookupSignal:input_type -> api.v1.LookupSignalRequest
+	71,  // 181: api.v1.EngineService.ListSignals:input_type -> api.v1.ListSignalsRequest
+	74,  // 182: api.v1.EngineService.GetTimer:input_type -> api.v1.GetTimerRequest
+	76,  // 183: api.v1.EngineService.ListTimers:input_type -> api.v1.ListTimersRequest
+	78,  // 184: api.v1.EngineService.ListDueTimers:input_type -> api.v1.ListDueTimersRequest
+	81,  // 185: api.v1.EngineService.SetInstanceTimer:input_type -> api.v1.SetInstanceTimerRequest
+	83,  // 186: api.v1.EngineService.CancelInstanceTimer:input_type -> api.v1.CancelInstanceTimerRequest
+	86,  // 187: api.v1.EngineService.SetInstanceCron:input_type -> api.v1.SetInstanceCronRequest
+	88,  // 188: api.v1.EngineService.CancelInstanceCron:input_type -> api.v1.CancelInstanceCronRequest
+	90,  // 189: api.v1.EngineService.ListInstanceCrons:input_type -> api.v1.ListInstanceCronsRequest
+	92,  // 190: api.v1.EngineService.SendInstanceMessage:input_type -> api.v1.SendInstanceMessageRequest
+	99,  // 191: api.v1.EngineService.ChangeInstanceState:input_type -> api.v1.ChangeInstanceStateRequest
+	102, // 192: api.v1.EngineService.ReadInstanceState:input_type -> api.v1.ReadInstanceStateRequest
+	104, // 193: api.v1.EngineService.KeepInstanceStateReads:input_type -> api.v1.KeepInstanceStateReadsRequest
+	107, // 194: api.v1.EngineService.InstanceStateHistory:input_type -> api.v1.InstanceStateHistoryRequest
+	110, // 195: api.v1.EngineService.GetJob:input_type -> api.v1.GetJobRequest
+	112, // 196: api.v1.EngineService.ListJobsByRun:input_type -> api.v1.ListJobsByRunRequest
+	114, // 197: api.v1.EngineService.ListJobsByBatch:input_type -> api.v1.ListJobsByBatchRequest
+	117, // 198: api.v1.EngineService.GetBatch:input_type -> api.v1.GetBatchRequest
+	120, // 199: api.v1.EngineService.GetSession:input_type -> api.v1.GetSessionRequest
+	122, // 200: api.v1.EngineService.ListSessions:input_type -> api.v1.ListSessionsRequest
+	125, // 201: api.v1.EngineService.GetMessage:input_type -> api.v1.GetMessageRequest
+	127, // 202: api.v1.EngineService.ListMessagesByCorrelation:input_type -> api.v1.ListMessagesByCorrelationRequest
+	129, // 203: api.v1.EngineService.ListRuns:input_type -> api.v1.ListRunsRequest
+	134, // 204: api.v1.EngineService.GetRunStats:input_type -> api.v1.GetRunStatsRequest
+	131, // 205: api.v1.EngineService.ListEvents:input_type -> api.v1.ListEventsRequest
+	34,  // 206: api.v1.EngineService.GetStatus:input_type -> api.v1.GetStatusRequest
+	36,  // 207: api.v1.ReplicationService.Store:input_type -> api.v1.StoreRequest
+	38,  // 208: api.v1.ReplicationService.GetRecords:input_type -> api.v1.GetRecordsRequest
+	40,  // 209: api.v1.ReplicationService.Seal:input_type -> api.v1.SealRequest
+	42,  // 210: api.v1.ReplicationService.Heartbeat:input_type -> api.v1.HeartbeatRequest
+	45,  // 211: api.v1.ReplicationService.RequestVote:input_type -> api.v1.VoteRequest
+	47,  // 212: api.v1.ReplicationService.AnnounceLeader:input_type -> api.v1.AnnounceLeaderRequest
+	49,  // 213: api.v1.ReplicationService.ForwardAppend:input_type -> api.v1.ForwardAppendRequest
+	49,  // 214: api.v1.ReplicationService.ForwardAppendV2:input_type -> api.v1.ForwardAppendRequest
+	51,  // 215: api.v1.ReplicationService.AddMember:input_type -> api.v1.AddMemberRequest
+	53,  // 216: api.v1.ReplicationService.RemoveMember:input_type -> api.v1.RemoveMemberRequest
+	55,  // 217: api.v1.ReplicationService.TransferLeadership:input_type -> api.v1.TransferLeadershipRequest
+	19,  // 218: api.v1.EngineService.Append:output_type -> api.v1.AppendResponse
+	21,  // 219: api.v1.EngineService.AppendBatch:output_type -> api.v1.AppendBatchResponse
+	138, // 220: api.v1.EngineService.Checkpoint:output_type -> api.v1.CheckpointResponse
+	156, // 221: api.v1.EngineService.BeginActivation:output_type -> api.v1.BeginActivationResponse
+	158, // 222: api.v1.EngineService.CompleteActivation:output_type -> api.v1.CompleteActivationResponse
+	160, // 223: api.v1.EngineService.FailActivation:output_type -> api.v1.FailActivationResponse
+	162, // 224: api.v1.EngineService.SuspendActivation:output_type -> api.v1.SuspendActivationResponse
+	164, // 225: api.v1.EngineService.CommitApprovalWait:output_type -> api.v1.CommitApprovalWaitResponse
+	170, // 226: api.v1.EngineService.WriteActivations:output_type -> api.v1.WriteActivationsResponse
+	172, // 227: api.v1.EngineService.EventStream:output_type -> api.v1.EventStreamAck
+	174, // 228: api.v1.EngineService.PollJobs:output_type -> api.v1.PollJobsResponse
+	177, // 229: api.v1.EngineService.RegisterWorkerSession:output_type -> api.v1.RegisterWorkerSessionResponse
+	180, // 230: api.v1.EngineService.PollJob:output_type -> api.v1.PollJobResponse
+	184, // 231: api.v1.EngineService.RenewJobLease:output_type -> api.v1.RenewJobLeaseResponse
+	186, // 232: api.v1.EngineService.ReportWorkerCapacity:output_type -> api.v1.ReportWorkerCapacityResponse
+	188, // 233: api.v1.EngineService.CompleteJob:output_type -> api.v1.CompleteJobResponse
+	23,  // 234: api.v1.EngineService.ReadByRunID:output_type -> api.v1.ReadByRunIDResponse
+	25,  // 235: api.v1.EngineService.FindByStepKey:output_type -> api.v1.FindByStepKeyResponse
+	27,  // 236: api.v1.EngineService.GetRun:output_type -> api.v1.GetRunResponse
+	29,  // 237: api.v1.EngineService.ListRoutingWorkers:output_type -> api.v1.ListRoutingWorkersResponse
+	33,  // 238: api.v1.EngineService.Tail:output_type -> api.v1.TailResponse
+	58,  // 239: api.v1.EngineService.GetEntityState:output_type -> api.v1.GetEntityStateResponse
+	60,  // 240: api.v1.EngineService.PutEntityState:output_type -> api.v1.PutEntityStateResponse
+	63,  // 241: api.v1.EngineService.GetApproval:output_type -> api.v1.GetApprovalResponse
+	65,  // 242: api.v1.EngineService.ListApprovals:output_type -> api.v1.EngineListApprovalsResponse
+	68,  // 243: api.v1.EngineService.GetSignal:output_type -> api.v1.GetSignalResponse
+	70,  // 244: api.v1.EngineService.LookupSignal:output_type -> api.v1.LookupSignalResponse
+	72,  // 245: api.v1.EngineService.ListSignals:output_type -> api.v1.ListSignalsResponse
+	75,  // 246: api.v1.EngineService.GetTimer:output_type -> api.v1.GetTimerResponse
+	77,  // 247: api.v1.EngineService.ListTimers:output_type -> api.v1.ListTimersResponse
+	79,  // 248: api.v1.EngineService.ListDueTimers:output_type -> api.v1.ListDueTimersResponse
+	80,  // 249: api.v1.EngineService.SetInstanceTimer:output_type -> api.v1.InstanceTimer
+	84,  // 250: api.v1.EngineService.CancelInstanceTimer:output_type -> api.v1.CancelInstanceTimerResponse
+	87,  // 251: api.v1.EngineService.SetInstanceCron:output_type -> api.v1.SetInstanceCronResponse
+	89,  // 252: api.v1.EngineService.CancelInstanceCron:output_type -> api.v1.CancelInstanceCronResponse
+	91,  // 253: api.v1.EngineService.ListInstanceCrons:output_type -> api.v1.ListInstanceCronsResponse
+	95,  // 254: api.v1.EngineService.SendInstanceMessage:output_type -> api.v1.SendInstanceMessageResponse
+	100, // 255: api.v1.EngineService.ChangeInstanceState:output_type -> api.v1.ChangeInstanceStateResponse
+	103, // 256: api.v1.EngineService.ReadInstanceState:output_type -> api.v1.ReadInstanceStateResponse
+	105, // 257: api.v1.EngineService.KeepInstanceStateReads:output_type -> api.v1.KeepInstanceStateReadsResponse
+	108, // 258: api.v1.EngineService.InstanceStateHistory:output_type -> api.v1.InstanceStateHistoryResponse
+	111, // 259: api.v1.EngineService.GetJob:output_type -> api.v1.GetJobResponse
+	113, // 260: api.v1.EngineService.ListJobsByRun:output_type -> api.v1.ListJobsByRunResponse
+	115, // 261: api.v1.EngineService.ListJobsByBatch:output_type -> api.v1.ListJobsByBatchResponse
+	118, // 262: api.v1.EngineService.GetBatch:output_type -> api.v1.GetBatchResponse
+	121, // 263: api.v1.EngineService.GetSession:output_type -> api.v1.GetSessionResponse
+	123, // 264: api.v1.EngineService.ListSessions:output_type -> api.v1.ListSessionsResponse
+	126, // 265: api.v1.EngineService.GetMessage:output_type -> api.v1.GetMessageResponse
+	128, // 266: api.v1.EngineService.ListMessagesByCorrelation:output_type -> api.v1.ListMessagesByCorrelationResponse
+	130, // 267: api.v1.EngineService.ListRuns:output_type -> api.v1.ListRunsResponse
+	135, // 268: api.v1.EngineService.GetRunStats:output_type -> api.v1.GetRunStatsResponse
+	133, // 269: api.v1.EngineService.ListEvents:output_type -> api.v1.ListEventsResponse
+	35,  // 270: api.v1.EngineService.GetStatus:output_type -> api.v1.GetStatusResponse
+	37,  // 271: api.v1.ReplicationService.Store:output_type -> api.v1.StoreResponse
+	39,  // 272: api.v1.ReplicationService.GetRecords:output_type -> api.v1.GetRecordsResponse
+	41,  // 273: api.v1.ReplicationService.Seal:output_type -> api.v1.SealResponse
+	43,  // 274: api.v1.ReplicationService.Heartbeat:output_type -> api.v1.HeartbeatResponse
+	46,  // 275: api.v1.ReplicationService.RequestVote:output_type -> api.v1.VoteResponse
+	48,  // 276: api.v1.ReplicationService.AnnounceLeader:output_type -> api.v1.AnnounceLeaderResponse
+	50,  // 277: api.v1.ReplicationService.ForwardAppend:output_type -> api.v1.ForwardAppendResponse
+	50,  // 278: api.v1.ReplicationService.ForwardAppendV2:output_type -> api.v1.ForwardAppendResponse
+	52,  // 279: api.v1.ReplicationService.AddMember:output_type -> api.v1.AddMemberResponse
+	54,  // 280: api.v1.ReplicationService.RemoveMember:output_type -> api.v1.RemoveMemberResponse
+	56,  // 281: api.v1.ReplicationService.TransferLeadership:output_type -> api.v1.TransferLeadershipResponse
+	218, // [218:282] is the sub-list for method output_type
+	154, // [154:218] is the sub-list for method input_type
+	154, // [154:154] is the sub-list for extension type_name
+	154, // [154:154] is the sub-list for extension extendee
+	0,   // [0:154] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_engine_proto_init() }
@@ -12975,28 +16993,41 @@ func file_api_v1_engine_proto_init() {
 	file_api_v1_worker_coordinator_proto_init()
 	file_api_v1_engine_proto_msgTypes[40].OneofWrappers = []any{}
 	file_api_v1_engine_proto_msgTypes[42].OneofWrappers = []any{}
+	file_api_v1_engine_proto_msgTypes[78].OneofWrappers = []any{
+		(*SendInstanceMessageResponse_Sent)(nil),
+		(*SendInstanceMessageResponse_Refused)(nil),
+	}
+	file_api_v1_engine_proto_msgTypes[82].OneofWrappers = []any{}
 	file_api_v1_engine_proto_msgTypes[83].OneofWrappers = []any{}
 	file_api_v1_engine_proto_msgTypes[84].OneofWrappers = []any{}
-	file_api_v1_engine_proto_msgTypes[85].OneofWrappers = []any{}
-	file_api_v1_engine_proto_msgTypes[88].OneofWrappers = []any{}
-	file_api_v1_engine_proto_msgTypes[95].OneofWrappers = []any{
+	file_api_v1_engine_proto_msgTypes[85].OneofWrappers = []any{
+		(*ReadInstanceStateRequest_Key)(nil),
+		(*ReadInstanceStateRequest_Prefix)(nil),
+	}
+	file_api_v1_engine_proto_msgTypes[86].OneofWrappers = []any{}
+	file_api_v1_engine_proto_msgTypes[90].OneofWrappers = []any{}
+	file_api_v1_engine_proto_msgTypes[112].OneofWrappers = []any{}
+	file_api_v1_engine_proto_msgTypes[113].OneofWrappers = []any{}
+	file_api_v1_engine_proto_msgTypes[114].OneofWrappers = []any{}
+	file_api_v1_engine_proto_msgTypes[117].OneofWrappers = []any{}
+	file_api_v1_engine_proto_msgTypes[124].OneofWrappers = []any{
 		(*ActivationPayload_InlineData)(nil),
 		(*ActivationPayload_Reference)(nil),
 	}
-	file_api_v1_engine_proto_msgTypes[114].OneofWrappers = []any{}
-	file_api_v1_engine_proto_msgTypes[123].OneofWrappers = []any{}
-	file_api_v1_engine_proto_msgTypes[127].OneofWrappers = []any{}
-	file_api_v1_engine_proto_msgTypes[132].OneofWrappers = []any{
+	file_api_v1_engine_proto_msgTypes[150].OneofWrappers = []any{
 		(*ActivationWrite_Completed)(nil),
 		(*ActivationWrite_Failed)(nil),
 	}
+	file_api_v1_engine_proto_msgTypes[156].OneofWrappers = []any{}
+	file_api_v1_engine_proto_msgTypes[166].OneofWrappers = []any{}
+	file_api_v1_engine_proto_msgTypes[170].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1_engine_proto_rawDesc), len(file_api_v1_engine_proto_rawDesc)),
-			NumEnums:      11,
-			NumMessages:   143,
+			NumEnums:      17,
+			NumMessages:   189,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
