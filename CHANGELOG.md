@@ -27,6 +27,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Telemetry that a worker sends to AGNT5 carries the worker's runtime token, so AGNT5 can tell who sent it. The token goes only to the host of the worker's runtime endpoint, and only over TLS; a collector of your own never gets it. An `authorization` value in `OTEL_EXPORTER_OTLP_HEADERS` is kept.
 - Workers name their run when they read state, and when they write session, user and global state. A runtime that keeps a dev session's saved state apart from production's needs this. Workers announce it as `saved_data_environment_v1`.
 - `WithAgentMaxParallelTools` limits how many tool calls of one model reply an agent runs at once, and `Agent.MaxParallelTools` holds the limit. With 1, calls run one at a time in the order of the reply, for tools that depend on an earlier call, such as "click" then "type". The default is no limit. An agent called by another has a limit of its own. Changing the limit doesn't affect how a run that is under way resumes.
+- Steps, and the tools that an agent's model calls, can be made to fail from `agnt5 faults` in a dev session, without changing your code.
 
 ### Changed
 

@@ -528,16 +528,20 @@ func beginAndRunStep[T any](ctx *Context, name, stepKey string, policy *StepConf
 // that ran as another attempt runs again as the admitted one, as any retry
 // would: an earlier send of its write may have been recorded, so the runtime
 // has moved past the attempt it ran as, and that result can't be recorded
-// under this one.
+// under this one. An attempt that a fault takes fails without the body, and a
+// result the body already had isn't recorded.
 func runOrReuseStepBody[T any](ctx *Context, policy *StepConfig, fn func(context.Context, string) (T, error), begin *pb.BeginActivationResponse, ran *stepBodyResult[T]) stepBodyResult[T] {
-	if ran != nil && ran.attempt == begin.GetAttempt() {
+	if failure := injectedFailure(begin); failure != nil {
+		var zero T
+		fn = func(context.Context, string) (T, error) { return zero, failure }
+	} else if ran != nil && ran.attempt == begin.GetAttempt() {
 		return *ran
 	}
 	return runStepBody(ctx, policy, fn, begin.GetActivationId(), begin.GetAttempt())
 }
 
-// admitStepDecision handles a begin decision. done is false only for EXECUTE,
-// when the step runs under the returned fence.
+// admitStepDecision handles a begin decision. done is false only for an
+// admitted attempt, which the step settles under the returned fence.
 func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.BeginActivationResponse, expectedActivationID string) (T, bool, error) {
 	var zero T
 	if begin.GetActivationId() != expectedActivationID {
@@ -550,7 +554,7 @@ func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.Begi
 		)
 	}
 
-	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+	if !beginAdmits(begin) {
 		ctx.skippedStep(begin.GetActivationId(), begin.GetAttempt())
 	}
 	switch begin.GetOutcome() {
@@ -599,11 +603,10 @@ func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.Begi
 			Code: ActivationErrorUnknownOutcome, Message: message, ActivationID: begin.GetActivationId(), Attempt: begin.GetAttempt(),
 			Cause: recorded, recorded: how,
 		}
-	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE:
-		if begin.GetAttempt() == 0 || len(begin.GetFenceToken()) == 0 {
-			return zero, true, newActivationError(ActivationErrorUnknownOutcome, "EXECUTE receipt is missing fenced authority", begin.GetActivationId(), begin.GetAttempt(), nil)
-		}
-		return zero, false, nil
+	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT:
+		err := incompleteAdmission(begin)
+		return zero, err != nil, err
 	default:
 		return zero, true, newActivationError(ActivationErrorUnknownOutcome, "runtime returned an unspecified activation decision", begin.GetActivationId(), begin.GetAttempt(), nil)
 	}
@@ -901,7 +904,7 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 		// no longer knows what the run has recorded.
 		decision := written.GetDecision()
 		step.decided(decision)
-		if decision.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+		if beginAdmits(decision) {
 			return beginAndRunStep(ctx, name, stepKey, policy, fn, beginRequest, activationID, &result)
 		}
 		cached, _, err := admitStepDecision[T](ctx, name, stepKey, decision, activationID)

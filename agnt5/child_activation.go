@@ -175,7 +175,8 @@ func runChildAgent(
 	switch begin.GetOutcome() {
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_WAIT,
 		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CONFLICT,
-		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED:
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED,
+		pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT:
 		return AgentResult{}, &unrecordedToolCallError{activationBeginDecisionError(begin, "child")}
 	}
 	if begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY {
