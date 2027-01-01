@@ -24,6 +24,13 @@ const (
 	// maxResendBase is the longest wait between two sends, before up to half
 	// more or less.
 	maxResendBase = 1500 * time.Millisecond
+	// completeJobFor is how long a finished job's result waits for the runtime
+	// to take it. A lease renews for as long as the worker asks, so a result the
+	// runtime can never take would otherwise keep its slot for good.
+	completeJobFor = 300 * time.Second
+	// maxCompleteJobRefusals is how often a result is refused, for a reason that
+	// may pass, before it is dropped.
+	maxCompleteJobRefusals = 3
 )
 
 // resendDelay is how long to wait after the given number of sends. The jitter
@@ -108,10 +115,11 @@ var (
 	}
 )
 
-// sendEventsUntilRecorded is for the events ahead of a step write: they go again
-// for as long as the write would, which its context limits. The runtime gives
-// events no identity, so a batch whose answer was lost after it was recorded is
-// recorded twice. Losing it, or ending the attempt over it, would be worse.
+// sendEventsUntilRecorded is for the events ahead of a step write or of a job's
+// result: they go again for as long as what follows them would, which its
+// context limits. The runtime gives events no identity, so a batch whose answer
+// was lost after it was recorded is recorded twice. Losing it, or ending the
+// attempt over it, would be worse.
 var sendEventsUntilRecorded = eventRetry{
 	repeatable: func(ctx context.Context, err error) bool {
 		return ctx.Err() != nil || isRetryableActivationRPCError(err)
@@ -147,6 +155,61 @@ func neverReachedJournal(err error) bool {
 		"reset reason: remote connection failure",
 		"reset reason: local connection failure",
 		"reset reason: connection timeout",
+	} {
+		if strings.Contains(message, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+// isFinalCompletionRefusal reports whether the runtime decided against a job's
+// result, so that sending it again can't help: the request is invalid, the lease
+// is no longer this worker's, or the run has another outcome.
+func isFinalCompletionRefusal(err error) bool {
+	if strings.Contains(err.Error(), "lease fence mismatch") {
+		return true
+	}
+	switch status.Code(err) {
+	case codes.InvalidArgument, codes.AlreadyExists:
+		return true
+	case codes.FailedPrecondition:
+		return !isCompletionOutage(err)
+	}
+	return false
+}
+
+// isCompletionSessionRefusal reports whether a job's result was refused because
+// of the worker session it came under.
+func isCompletionSessionRefusal(err error) bool {
+	// The worker's route leaves a session when the node it registered on stops.
+	// The runtime says so before it looks at who holds the lease, so under a new
+	// session the result either arrives or is refused for good.
+	return isExpiredSessionRefusal(err) || isSessionRegistrationRejection(err) &&
+		strings.Contains(err.Error(), "worker session does not own this project/deployment lease")
+}
+
+// isCompletionOutage reports whether the runtime couldn't take a job's result,
+// rather than refused it. It may have recorded the result all the same.
+func isCompletionOutage(err error) bool {
+	grpcStatus, ok := status.FromError(err)
+	// Without a status, the runtime answered but didn't acknowledge the result.
+	if !ok || isRetryableActivationRPCError(err) {
+		return true
+	}
+	message := strings.ToLower(grpcStatus.Message())
+	for _, fragment := range []string{
+		// A segment is sealed while its partition changes leader.
+		"segment sealed",
+		// A connection that broke, as gRPC and proxies put it under other codes.
+		"upstream connect error",
+		"disconnect/reset before headers",
+		"connection termination",
+		"connection refused",
+		"broken pipe",
+		"stream terminated by rst_stream",
+		"server closed the stream without sending trailers",
+		"timeout expired",
 	} {
 		if strings.Contains(message, fragment) {
 			return true

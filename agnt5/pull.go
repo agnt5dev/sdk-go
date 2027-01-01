@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"sort"
 	"strconv"
@@ -26,8 +27,8 @@ const (
 	defaultPollErrorBackoffMax    = 5 * time.Second
 	sessionRejectThreshold        = 3
 	defaultCompleteJobTimeout     = 3 * time.Second
-	defaultCompleteJobAttempts    = 3
 	defaultCompleteJobBackoff     = 100 * time.Millisecond
+	defaultCompleteJobBackoffMax  = 2 * time.Second
 	defaultRetireEmptyPolls       = 2
 	defaultSlotRampThrottle       = time.Second
 	serverSlotScalingV1Capability = "server_slot_scaling_v1"
@@ -98,23 +99,6 @@ type pullSlotEvent struct {
 	slotScaling   *serverSlotScalingHint
 	retired       bool
 	err           error
-}
-
-type definitiveCompletionRejection struct {
-	err error
-}
-
-func (e *definitiveCompletionRejection) Error() string {
-	return e.err.Error()
-}
-
-func (e *definitiveCompletionRejection) Unwrap() error {
-	return e.err
-}
-
-func isDefinitiveCompletionRejection(err error) bool {
-	var rejection *definitiveCompletionRejection
-	return errors.As(err, &rejection)
 }
 
 func (w *Worker) runPullWorker(ctx context.Context, client pb.EngineServiceClient) error {
@@ -457,9 +441,6 @@ func (w *Worker) runPullSlot(ctx context.Context, client pb.EngineServiceClient,
 			return w.executePolledJob(executionCtx, client, session, sessionID, config.claimTimeoutMS, job, config.activeLeases)
 		}()
 		activeSlots.Add(^uint32(0))
-		if isDefinitiveCompletionRejection(err) {
-			continue
-		}
 		if err != nil {
 			return false, err
 		}
@@ -548,10 +529,7 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		if err == nil {
 			err = w.suspendPolledJob(suspendCtx, client, job, suspension)
 		}
-		if authorityLost.Load() {
-			return nil
-		}
-		return err
+		return jobReported(ctx, job, authorityLost.Load(), err)
 	}
 	if terminal == nil {
 		terminal = dispatchResponseFromResult(req, InvocationResult{LeaseID: job.GetLeaseId()}, fmt.Errorf("agnt5: pull job produced no terminal response"))
@@ -562,10 +540,22 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		cancel()
 	}
 	err := w.completePolledJob(jobCtx, client, session, job, terminal, held)
-	if authorityLost.Load() {
+	return jobReported(ctx, job, authorityLost.Load(), err)
+}
+
+// jobReported is what a job's slot gets once the job's outcome was sent. An
+// error from it would end the worker session and every other job with it, so a
+// result that the runtime didn't take is this job's loss alone: its lease runs
+// out, and the runtime decides what becomes of the run.
+func jobReported(ctx context.Context, job *pb.JobAssignment, authorityLost bool, err error) error {
+	if err == nil || authorityLost {
 		return nil
 	}
-	return err
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	warnActivationWrites("the runtime didn't take the outcome of run %s, so its lease runs out: %v", job.GetRunId(), err)
+	return nil
 }
 
 func (w *Worker) suspendPolledJob(ctx context.Context, client pb.EngineServiceClient, job *pb.JobAssignment, suspension *pb.WorkerSuspension) error {
@@ -684,19 +674,23 @@ func validatePolledJobAssignment(job *pb.JobAssignment) error {
 	return nil
 }
 
+// completePolledJob reports a finished job. It holds the result, and the events
+// that go ahead of it, for completeJobFor while the runtime can't take them.
 func (w *Worker) completePolledJob(ctx context.Context, client pb.EngineServiceClient, session *pullSession, job *pb.JobAssignment, resp *pb.DispatchComponentResponse, held []journalEvent) error {
 	request, err := w.polledJobCompletionRequest(session.current(), job, resp)
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(ctx, completeJobFor)
+	defer cancel()
 	if len(held) > 0 {
 		if records, ok := lifecycleRecordsFromEvents(held); ok && w.pullCompletionLifecycleEnabled() {
 			request.LifecycleRecords = records
-		} else if err := w.writeEventsDirect(ctx, held); err != nil {
+		} else if _, err := w.sendEvents(ctx, held, sendEventsUntilRecorded); err != nil {
 			return err
 		}
 	}
-	return w.completePolledJobRequestWithRetry(ctx, client, session, request, defaultCompleteJobTimeout, defaultCompleteJobAttempts, defaultCompleteJobBackoff)
+	return w.completePolledJobRequest(ctx, client, session, request, defaultCompleteJobTimeout)
 }
 
 func (w *Worker) completePolledJobWithin(ctx context.Context, client pb.EngineServiceClient, sessionID string, job *pb.JobAssignment, resp *pb.DispatchComponentResponse, timeout time.Duration) error {
@@ -736,40 +730,56 @@ func (w *Worker) polledJobCompletionRequest(sessionID string, job *pb.JobAssignm
 	}, nil
 }
 
-func (w *Worker) completePolledJobRequestWithRetry(ctx context.Context, client pb.EngineServiceClient, session *pullSession, request *pb.CompleteJobRequest, timeout time.Duration, attempts int, backoff time.Duration) error {
-	if attempts < 1 {
-		attempts = 1
-	}
+// completePolledJobRequest sends a finished job's result until the runtime takes
+// it or refuses it, and only while ctx lasts: it ends with the job's lease.
+// Without its result the run would be handed out and worked through again.
+//
+// Sending the same result again is safe. The runtime keeps one outcome for each
+// lease and attempt, and answers a repeat with it, also after the run ended or
+// moved on. If the first one never arrived and the lease has moved, it refuses
+// the repeat and records nothing. Only the session may differ between two sends.
+func (w *Worker) completePolledJobRequest(ctx context.Context, client pb.EngineServiceClient, session *pullSession, request *pb.CompleteJobRequest, timeout time.Duration) error {
+	backoff := defaultCompleteJobBackoff
+	refusals := 0
+	retriedNewSession := false
 	var lastErr error
-	for attempt := 0; attempt < attempts; attempt++ {
-		// The session can be replaced between two tries.
+	for {
 		request.WorkerSessionId = session.current()
-		if err := w.completePolledJobRequestWithin(ctx, client, request, timeout); err == nil {
+		err := w.completePolledJobRequestWithin(ctx, client, request, timeout)
+		if err == nil {
 			return nil
-		} else {
-			lastErr = err
-			if isDefinitiveCompletionRejection(err) {
-				return err
-			}
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if attempt+1 < attempts {
-			if isExpiredSessionRefusal(lastErr) && session.refresh(ctx, request.GetWorkerSessionId()) == nil {
-				continue
+			// What the runtime said before says more than the context does.
+			if lastErr != nil {
+				return lastErr
 			}
-			if err := sleepContext(ctx, backoff); err != nil {
+			return err
+		}
+		lastErr = err
+		if isFinalCompletionRefusal(err) {
+			return err
+		}
+		sessionRefused := isCompletionSessionRefusal(err)
+		if !sessionRefused && !isCompletionOutage(err) {
+			refusals++
+			if refusals >= maxCompleteJobRefusals {
 				return err
 			}
 		}
+		// Go again at once under a new session, but only once: a runtime that
+		// refuses that one too must not be asked for sessions without a pause.
+		if sessionRefused && session.refresh(ctx, request.GetWorkerSessionId()) == nil && !retriedNewSession {
+			retriedNewSession = true
+			continue
+		}
+		// Spread out, because every job on the partition waits for the same
+		// leader.
+		if sleepContext(ctx, backoff-rand.N(backoff/5)) != nil {
+			return lastErr
+		}
+		backoff = nextBackoff(backoff, defaultCompleteJobBackoffMax)
 	}
-	if isSessionRegistrationRejection(lastErr) {
-		// The runtime won't take this job from this worker. Its lease runs
-		// out; the worker's other jobs are not affected.
-		return &definitiveCompletionRejection{err: lastErr}
-	}
-	return lastErr
 }
 
 func (w *Worker) completePolledJobRequestWithin(ctx context.Context, client pb.EngineServiceClient, request *pb.CompleteJobRequest, timeout time.Duration) error {
@@ -780,13 +790,7 @@ func (w *Worker) completePolledJobRequestWithin(ctx context.Context, client pb.E
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		wrapped := fmt.Errorf("agnt5: complete pull job %s: %w", request.GetJobId(), err)
-		switch status.Code(err) {
-		case codes.FailedPrecondition, codes.AlreadyExists:
-			return &definitiveCompletionRejection{err: wrapped}
-		default:
-			return wrapped
-		}
+		return fmt.Errorf("agnt5: complete pull job %s: %w", request.GetJobId(), err)
 	}
 	if !response.GetAcknowledged() {
 		return fmt.Errorf("agnt5: complete pull job %s was not acknowledged", request.GetJobId())

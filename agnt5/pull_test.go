@@ -1562,7 +1562,7 @@ func TestCompletePolledJobRetriesTransientFailure(t *testing.T) {
 	worker := NewWorker("svc", WithWorkerID("worker-pull"), WithProjectID("proj-1"))
 	request := &pb.CompleteJobRequest{JobId: "job-retry", LeaseId: "lease-1"}
 
-	err := worker.completePolledJobRequestWithRetry(context.Background(), client, newPullSession("session-1", nil), request, 20*time.Millisecond, 2, time.Millisecond)
+	err := worker.completePolledJobRequest(context.Background(), client, newPullSession("session-1", nil), request, time.Second)
 	if err != nil {
 		t.Fatalf("retry CompleteJob: %v", err)
 	}

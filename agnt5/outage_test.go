@@ -425,7 +425,7 @@ func stopsDuringTheWait(t *testing.T, how, op string, capabilities ...string) st
 
 func TestClassicCallStopsWithItsAttempt(t *testing.T) {
 	for _, how := range []string{"lost lease", "cancel", "shutdown"} {
-		for _, op := range []string{"events", "begin", "complete"} {
+		for _, op := range []string{"events", "begin", "complete", "job"} {
 			t.Run(how+"/"+op, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					if journal := stopsDuringTheWait(t, how, op); strings.Contains(journal, "failed") {
