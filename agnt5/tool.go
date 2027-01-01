@@ -164,7 +164,10 @@ func (r *ToolRegistry) Clear() {
 	r.tools = make(map[string]Tool)
 }
 
-// CallTool executes a tool from this registry.
+// CallTool runs a tool from this registry and returns what it returns. It records
+// nothing: the run doesn't show the call, and the tool runs again when the run is
+// resumed or tried again. To record it, get the tool with Get and call it with
+// the function CallTool.
 func (r *ToolRegistry) CallTool(ctx context.Context, name string, input map[string]any) (any, error) {
 	tool, ok := r.Get(name)
 	if !ok {
@@ -178,6 +181,9 @@ func (r *ToolRegistry) CallTool(ctx context.Context, name string, input map[stri
 type agentToolCallOptions struct {
 	toolCallID string
 	iteration  int
+	// logicalKey is the whole key of a call that no model made, which has no id
+	// to make one from.
+	logicalKey string
 	// recordedOutput receives the JSON the runtime recorded for the call, the
 	// same bytes when the tool runs and when a resumed run replays it.
 	recordedOutput *[]byte
@@ -282,7 +288,10 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			nil,
 		)
 	}
-	logicalKey := "tool:" + tool.Name + ":" + stableKey
+	logicalKey := options.logicalKey
+	if logicalKey == "" {
+		logicalKey = "tool:" + tool.Name + ":" + stableKey
+	}
 	parentActivationID := parentActivationID(ctx)
 	expectedActivationID := activationID(
 		ctx.projectID,

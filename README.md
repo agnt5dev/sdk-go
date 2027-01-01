@@ -253,6 +253,14 @@ The tool calls of one model reply run together. When a tool depends on an earlie
 call of the same reply, such as "click" then "type", create the agent with
 `WithAgentMaxParallelTools(1)`: its calls then run one at a time, in order.
 
+To call a tool from a handler yourself, use `CallTool`. The call is recorded like
+one the model makes, so a resumed run gets the saved result instead of running
+the tool again:
+
+```go
+receipt, err := agnt5.CallTool[Receipt](ctx, postSlack, map[string]any{"text": "Hi"})
+```
+
 `RegisterChatBot` advertises the bot as an `agent` component because that is the
 runtime chat routing contract. `Client.Chat` sends the gateway's `message`
 request shape and decodes the returned run envelope. Chat metadata values must
