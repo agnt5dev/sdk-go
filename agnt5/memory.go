@@ -51,6 +51,9 @@ type MemoryResult struct {
 type MemoryAccessor struct {
 	store StateStore
 	ctx   MemoryContext
+	// appending keeps messages that are appended at the same time, as by tool
+	// calls that run together, from replacing each other.
+	appending turns
 }
 
 var defaultMemoryStore StateStore = defaultStateStore
@@ -60,7 +63,7 @@ func NewMemoryAccessor(store StateStore, ctx MemoryContext) *MemoryAccessor {
 	if store == nil {
 		store = defaultMemoryStore
 	}
-	return &MemoryAccessor{store: store, ctx: ctx}
+	return &MemoryAccessor{store: store, ctx: ctx, appending: make(turns, 1)}
 }
 
 // KV returns key/value memory for a scope. User and session scopes require their
@@ -81,7 +84,7 @@ func (m *MemoryAccessor) Working() *WorkingMemory {
 
 // Conversation returns session-scoped conversation memory. Operations require a SessionID.
 func (m *MemoryAccessor) Conversation() *ConversationMemory {
-	return &ConversationMemory{kv: m.KV(MemoryScopeSession)}
+	return &ConversationMemory{kv: m.KV(MemoryScopeSession), appending: m.appending}
 }
 
 func (m *MemoryAccessor) namespace(scope MemoryScope) (string, error) {
@@ -172,13 +175,19 @@ func (m *WorkingMemory) Set(ctx context.Context, value string) error {
 
 // ConversationMemory stores append-only chat messages.
 type ConversationMemory struct {
-	kv *KVMemory
+	kv        *KVMemory
+	appending turns
 }
 
 func (m *ConversationMemory) Append(ctx context.Context, message MemoryMessage) error {
 	if message.CreatedAt.IsZero() {
 		message.CreatedAt = time.Now().UTC()
 	}
+	done, err := m.appending.take(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	value, err := m.kv.Get(ctx, "conversation")
 	if err != nil && !errors.Is(err, ErrStateNotFound) {
 		return err
