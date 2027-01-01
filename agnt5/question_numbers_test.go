@@ -237,6 +237,41 @@ func TestTheSDKNeverReadsARunsJournal(t *testing.T) {
 	}
 }
 
+// The promise is about steps the runtime records, so a worker that turned those
+// off doesn't make it.
+func TestAWorkerWithoutDurableStepsDoesntDeclareScopedQuestions(t *testing.T) {
+	worker := NewWorker("svc", WithDurableActivationMode(DurableActivationDisabled))
+	supported, required := worker.protocolRegistrationCapabilities()
+	if slices.Contains(append(supported, required...), "step_scoped_questions_v1") {
+		t.Fatalf("supported = %v, required = %v", supported, required)
+	}
+}
+
+// step_scoped_questions_v1 also promises that a wait for a signal inside a step
+// can't take another's signal. A worker has no such wait. Whoever adds one has
+// to number it within its step, as a question is, and then change this test.
+func TestWorkersHaveNoWaitForASignal(t *testing.T) {
+	paths, err := filepath.Glob("*.go")
+	if err != nil || len(paths) < 50 {
+		t.Fatalf("found %d files: %v", len(paths), err)
+	}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, declaration := range file.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if ok && function.Name.IsExported() && strings.Contains(strings.ToLower(function.Name.Name), "signal") {
+				t.Errorf("%s has %s", path, function.Name.Name)
+			}
+		}
+	}
+}
+
 // Without durable steps, recording that the step stopped takes the events of
 // its question, the pause among them.
 func TestAQuestionInsideAStepKeepsItsNumberWithoutDurableSteps(t *testing.T) {

@@ -21,9 +21,22 @@ import (
 )
 
 const (
-	durableActivationV1Capability       = "durable_activation_v1"
-	durableSuspensionV1Capability       = "durable_suspension_v1"
-	resumeStateByReferenceV1Capability  = "resume_state_by_reference_v1"
+	durableActivationV1Capability      = "durable_activation_v1"
+	durableSuspensionV1Capability      = "durable_suspension_v1"
+	resumeStateByReferenceV1Capability = "resume_state_by_reference_v1"
+	// stepScopedQuestionsV1Capability says two things, so that a runtime can let a
+	// question inside a step be answered. The start of every step around a
+	// question is recorded before the run pauses; if it can't be, nothing is asked.
+	// And questions are numbered within their step, so in a run that began with
+	// this, one asked after another never gets the other's answer, also when the
+	// resumed run skips a step that asked. It says less in four cases. Questions
+	// asked at the same time in one step are numbered as they come. A step without
+	// a key that a step with retries calls from a goroutine asks again in each
+	// try, and a resumed run can read its first answer. When a worker is lost after
+	// a try failed and before the run pauses, another question in the same place can
+	// get the answer from before that failure. And the changelog's upgrade notes
+	// list the runs from earlier versions that it doesn't hold for.
+	stepScopedQuestionsV1Capability     = "step_scoped_questions_v1"
 	activationArtifactSHA256Metadata    = "activation_artifact_sha256"
 	activationDefinitionVersionMetadata = "activation_definition_version"
 	activationDefinitionConfigMetadata  = "activation_definition_config"
@@ -153,7 +166,7 @@ func activationPlanForStep(ctx *Context, stableKey string, input any) (activatio
 
 func (w *Worker) protocolRegistrationCapabilities() (supported, required []string) {
 	if w.durableActivationMode != DurableActivationDisabled {
-		supported = []string{durableActivationV1Capability, durableSuspensionV1Capability, resumeStateByReferenceV1Capability}
+		supported = []string{durableActivationV1Capability, durableSuspensionV1Capability, resumeStateByReferenceV1Capability, stepScopedQuestionsV1Capability}
 		if w.durableActivationMode == DurableActivationRequired {
 			required = []string{durableActivationV1Capability}
 		}

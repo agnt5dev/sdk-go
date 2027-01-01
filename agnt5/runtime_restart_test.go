@@ -101,7 +101,13 @@ func TestRestartWorkerProcess(t *testing.T) {
 		}
 		return "after", failOnce("outer-failed")
 	}
-	retried, err := NewStep("retried", retrying, StepConfig{MaxAttempts: 9})
+	// Three tries are just enough: the pause doesn't use one up. A lost worker
+	// does, and so does the inner step's recorded failure that then comes back.
+	retried, err := NewStep("retried", retrying, StepConfig{MaxAttempts: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retriedOnLostWorker, err := NewStep("retried", retrying, StepConfig{MaxAttempts: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +146,7 @@ func TestRestartWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker("sdk-restart-tests")
-	if err := RegisterFunction(worker, "retried", retrying, WithRetry(9, 0, 0)); err != nil {
+	if err := RegisterFunction(worker, "retried", retrying, WithRetry(3, 0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	for name, workflow := range map[string]func(*Context, map[string]any) (string, error){
@@ -171,7 +177,7 @@ func TestRestartWorkerProcess(t *testing.T) {
 		},
 		"retry_declared_step_on_a_lost_worker": func(ctx *Context, _ map[string]any) (string, error) {
 			exitOnce = true
-			return retried.Execute(ctx, "", "once")
+			return retriedOnLostWorker.Execute(ctx, "", "once")
 		},
 		"retry_declared_step": func(ctx *Context, _ map[string]any) (string, error) {
 			return retried.Execute(ctx, "", "once")

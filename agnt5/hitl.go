@@ -107,6 +107,16 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 		c.emitHITLResume(pauseIndex, response)
 		return response, nil
 	}
+	// The runtime keeps a run that asked inside a step from workers that would
+	// mix up its answers. It can only tell when it knows that the step started,
+	// and a step that is saved with one write hasn't said so yet. This comes
+	// before the wait below: a step that begins during this call would otherwise
+	// still be running when the run pauses, and be cut off.
+	for _, activationID := range c.enclosingActivations {
+		if err := c.shared.confirmStartOf(c, activationID); err != nil {
+			return "", &questionNotAskedError{&unrecordedToolCallError{err}}
+		}
+	}
 	// Pausing releases the run lease and a person may take days to answer, so
 	// let other steps finish first: under a released lease they never can. This
 	// comes before the metadata below, so the checkpoint holds the steps they
@@ -287,6 +297,10 @@ func withHITLMetadata(event Event, metadata map[string]string) Event {
 }
 
 // RequestApproval asks for a yes/no approval.
+//
+// Inside a step with retries, an approval counts only for the prompt it was
+// given to. If the prompt is another one when the run goes on, the person is
+// asked again, so leave out what changes each time, such as the current time.
 func (c *Context) RequestApproval(prompt string, metadata map[string]any) (bool, error) {
 	response, err := c.AskUser(UserInputRequest{
 		Prompt:   prompt,
@@ -381,6 +395,12 @@ func (c *Context) loadStepEvents(raw string) {
 			if first, isStep := strings.CutPrefix(key, againKeyPrefix); isStep && value != nil {
 				if times, err := strconv.Atoi(*value); err == nil && times > 0 {
 					c.shared.again[first] = innerAgain{times: max(times, c.shared.again[first].times)}
+				}
+			}
+			if id, isStep := strings.CutPrefix(key, pausedKeyPrefix); isStep && value != nil {
+				var paused pausedStep
+				if _, err := fmt.Sscanf(*value, "%d:%d", &paused.attempt, &paused.try); err == nil && paused.attempt >= c.shared.paused[id].attempt {
+					c.shared.paused[id] = paused
 				}
 			}
 			c.shared.triesCounted = c.shared.triesCounted || key == triesCountedKey
@@ -517,6 +537,10 @@ func (c *Context) userResponsesJSON() string {
 	for counter, count := range c.shared.callsBefore {
 		calls := intString(count)
 		out[callsKeyPrefix+counter.parentID+" "+counter.namespace] = &calls
+	}
+	for id, paused := range c.shared.pausedSteps(c.enclosingActivations) {
+		at := fmt.Sprintf("%d:%d", paused.attempt, paused.try)
+		out[pausedKeyPrefix+id] = &at
 	}
 	if len(out) == 0 {
 		return ""

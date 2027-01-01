@@ -31,7 +31,9 @@ import (
 // only for a question that asks the same. A try can fail before it gets to a
 // question, so a pause also names the steps that each question is inside, as
 // "s:0". When a worker is lost after a try failed and before the run pauses, the
-// mark is lost too, and nothing tells the two apart.
+// mark is lost too, and nothing tells the two apart. An approval there is
+// therefore only ever for what it asked: with another text it is asked again,
+// also when all that changed is a time. Other questions keep their answer.
 //
 // Versions up to 0.14.1 numbered all of a run's questions together and kept an
 // answer by that number alone. A worker can only tell whose such an answer is
@@ -111,7 +113,7 @@ func (c *Context) nextQuestionOfTry(q question, request UserInputRequest) (quest
 			}
 		}
 	}
-	q.id = c.questionHere(questionID(c.body.scope, number), q.asked)
+	q.id = c.questionHere(questionID(c.body.scope, number), q.asked, request.Type == HITLApproval)
 	q.runNumber = c.shared.questionsReached
 	if _, known := c.numberOf(q); !known {
 		c.shared.questionsReached++
@@ -126,7 +128,8 @@ func (c *Context) mayHoldLaterTry() bool {
 }
 
 // questionHere returns the ID of the question asked now, in this place of a step.
-func (c *Context) questionHere(place, asked string) string {
+// An approval is never given the ID of one that asked something else.
+func (c *Context) questionHere(place, asked string, approval bool) string {
 	body := c.body
 	pathOf := func(asked string) string { return "~" + hashText(body.path+asked) }
 	first, known := c.numberOf(question{id: place + body.path})
@@ -134,7 +137,7 @@ func (c *Context) questionHere(place, asked string) string {
 		return place + body.path
 	}
 	path := pathOf(asked)
-	if _, known := c.numberOf(question{id: place + path}); !known && !body.again {
+	if _, known := c.numberOf(question{id: place + path}); !known && !body.again && !approval {
 		// A resumed run goes on where it paused, at the latest question here.
 		latest := body.path
 		for number, id := range c.shared.questionIDs {

@@ -24,15 +24,21 @@ type triedRun struct {
 	asked   []string
 	numbers []string
 	declare bool
+	// config is that of the step, when it isn't the usual one.
+	config StepConfig
 	// earlier takes out of a pause what earlier versions don't save in it.
 	earlier func(map[string]string)
 }
 
-// tried is the step under test. It has nine tries: after a crash, each recorded
+// tried is the step under test. Unless config says otherwise, it has nine tries: after a crash, each recorded
 // failure on the way to the one that is run again uses one up.
 func (r *triedRun) tried(ctx *Context, fn func(*Context) (string, error)) (string, error) {
+	config := r.config
+	if config.MaxAttempts == 0 {
+		config = StepConfig{MaxAttempts: 9}
+	}
 	if r.declare {
-		step, err := NewStep("outer", func(ctx *Context, _ string) (string, error) { return fn(ctx) }, StepConfig{MaxAttempts: 9})
+		step, err := NewStep("outer", func(ctx *Context, _ string) (string, error) { return fn(ctx) }, config)
 		if err != nil {
 			return "", err
 		}
@@ -40,7 +46,7 @@ func (r *triedRun) tried(ctx *Context, fn func(*Context) (string, error)) (strin
 	}
 	if ctx.shared.registry == nil {
 		worker := NewWorker("tries-test")
-		if err := RegisterFunction(worker, "outer", func(*Context, int) (int, error) { return 0, nil }, WithRetry(9, 0, 0), WithBackoff("constant", 1)); err != nil {
+		if err := RegisterFunction(worker, "outer", func(*Context, int) (int, error) { return 0, nil }, WithRetry(config.MaxAttempts, int(config.InitialInterval.Milliseconds()), int(config.MaxInterval.Milliseconds())), WithBackoff("exponential", max(config.Multiplier, 1))); err != nil {
 			return "", err
 		}
 		ctx.shared.registry = worker.registry

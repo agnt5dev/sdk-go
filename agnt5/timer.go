@@ -264,6 +264,9 @@ func (c *Context) waitForSleep(begin *pb.BeginActivationResponse, request *pb.Be
 	if waited {
 		suspendMS = max(remaining.Milliseconds(), 1)
 	}
+	for _, activationID := range c.enclosingActivations {
+		c.shared.settleStartOf(activationID)
+	}
 	continuation, err := c.sleepContinuation()
 	if err != nil {
 		return err

@@ -723,3 +723,93 @@ func waitForWrites(t *testing.T, condition func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// A runtime can only tell that a question was asked inside a step when it knows
+// the step has started, and needs that to keep the run from a worker that would
+// mix up its answers. So the start of every step around a question is recorded
+// before the run pauses, and not a second later.
+func TestAQuestionInsideAStepIsAskedOnceTheStepsAroundItAreRecorded(t *testing.T) {
+	ask := func(t *testing.T, client *writesEngineClient, started int) func(*Context) (string, error) {
+		return func(sctx *Context) (string, error) {
+			_, err := sctx.AskUser(UserInputRequest{Prompt: "Go on?"})
+			if !IsWaitingForUserInput(err) {
+				t.Errorf("AskUser = %v, want the run to pause", err)
+			}
+			if writes, begins, _ := client.counts(); writes != started || begins != 0 {
+				t.Errorf("writes = %d, begins = %d when the run pauses, want %d started steps", writes, begins, started)
+			}
+			return "", err
+		}
+	}
+	runs := map[string]func(*testing.T, *writesEngineClient, *Context) error{
+		"a step": func(t *testing.T, client *writesEngineClient, ctx *Context) error {
+			_, err := Step(ctx, "ask", ask(t, client, 1))
+			return err
+		},
+		"a step inside another": func(t *testing.T, client *writesEngineClient, ctx *Context) error {
+			_, err := Step(ctx, "outer", func(outer *Context) (string, error) {
+				return Step(outer, "ask", ask(t, client, 2))
+			})
+			return err
+		},
+		"a declared step": func(t *testing.T, client *writesEngineClient, ctx *Context) error {
+			body := ask(t, client, 1)
+			step, err := NewStep("ask", func(sctx *Context, _ string) (string, error) { return body(sctx) })
+			if err != nil {
+				return err
+			}
+			_, err = step.Execute(ctx, "", "key")
+			return err
+		},
+	}
+	for name, run := range runs {
+		t.Run(name, func(t *testing.T) {
+			fakeLateBeginClock(t)
+			client := &writesEngineClient{answer: func(_ int, request *pb.WriteActivationsRequest) (*pb.WriteActivationsResponse, error) {
+				response := writtenResponse(request, pb.ActivationStatus_ACTIVATION_STATUS_ACTIVE)
+				for _, run := range response.GetRuns() {
+					for _, result := range run.GetWrites() {
+						result.FenceToken = []byte("fence-1")
+					}
+				}
+				return response, nil
+			}}
+			ctx := newWritesTestContext(client, "run-1", true)
+			if err := run(t, client, ctx); !IsWaitingForUserInput(err) {
+				t.Fatalf("err = %v, want the run to pause", err)
+			}
+			for _, request := range client.writes {
+				for _, runWrites := range request.GetRuns() {
+					for _, write := range runWrites.GetWrites() {
+						if write.GetOutcome() != nil {
+							t.Errorf("a step that paused has an outcome: %v", write)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// A start that can't be recorded asks nothing: a person could answer a question
+// that the runtime wouldn't know was inside a step.
+func TestAQuestionIsNotAskedWhenItsStepCantBeRecorded(t *testing.T) {
+	fakeLateBeginClock(t)
+	inner := &writesEngineClient{}
+	inner.answer = lateBeginRecordsNothing(func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult {
+		return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_WRITTEN, Attempt: 1}
+	})
+	ctx := newWritesTestContext(&firstStepBeginFails{writesEngineClient: inner}, "run-1", true)
+	_, _ = Step(ctx, "ask", func(sctx *Context) (string, error) {
+		_, err := sctx.AskUser(UserInputRequest{Prompt: "Go on?"})
+		if err == nil || IsWaitingForUserInput(err) {
+			t.Errorf("AskUser = %v, want the error of the begin", err)
+		}
+		return "", err
+	})
+	for _, event := range ctx.Events() {
+		if event.Type == "approval.requested" || event.Type == "workflow.paused" {
+			t.Errorf("the run emitted %s", event.Type)
+		}
+	}
+}

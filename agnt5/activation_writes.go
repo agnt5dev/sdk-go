@@ -708,22 +708,72 @@ func (s *contextShared) untrackUnstartedStep(step *writtenStep) {
 	}
 }
 
-// recordStartBeforeChild makes sure a child's parent step is active before
-// the child begins. The runtime starts a child only under an active parent,
-// and a step running under a write has no started record until its late
-// begin, so the late begin goes now and is waited for. Any other parent needs
-// nothing.
-func (s *contextShared) recordStartBeforeChild(ctx *Context, parentActivationID string) error {
-	if s == nil || parentActivationID == "" {
+// recordStartOf makes sure that the runtime knows a step has started, before a
+// child begins under it or a question inside it pauses the run. A step running
+// under a write has no started record until its late begin, so the late begin
+// goes now and is waited for. Any other activation needs nothing.
+func (s *contextShared) recordStartOf(ctx *Context, activationID string) error {
+	if s == nil || activationID == "" {
 		return nil
 	}
 	s.writes.mu.Lock()
-	step := s.writes.unstarted[parentActivationID]
+	step := s.writes.unstarted[activationID]
 	s.writes.mu.Unlock()
 	if step == nil {
 		return nil
 	}
 	return step.recordStartNow(ctx)
+}
+
+// confirmStartOf records a step's start and fails unless the step now runs under
+// it. A child can go on without that, as its own begin gets the runtime's answer.
+// A question can't: nothing after it would show that the step hadn't started.
+func (s *contextShared) confirmStartOf(ctx *Context, activationID string) error {
+	if err := s.recordStartOf(ctx, activationID); err != nil {
+		return err
+	}
+	s.writes.mu.Lock()
+	step := s.writes.unstarted[activationID]
+	s.writes.mu.Unlock()
+	if step == nil || step.started != nil || step.admittedBegin() != nil {
+		return nil
+	}
+	return newActivationError(ActivationErrorContended, "the runtime didn't start the step that asks a question", activationID, step.attempt, nil)
+}
+
+// settleStartOf makes startRecorded certain, before a pause that ends the attempt:
+// a start that is being recorded is waited for, and one that isn't is dropped.
+func (s *contextShared) settleStartOf(activationID string) {
+	s.writes.mu.Lock()
+	step := s.writes.unstarted[activationID]
+	s.writes.mu.Unlock()
+	if step != nil {
+		step.finish()
+	}
+}
+
+// startRecorded reports whether the runtime is known to have a step's start.
+func (s *contextShared) startRecorded(activationID string) bool {
+	s.writes.mu.Lock()
+	step := s.writes.unstarted[activationID]
+	s.writes.mu.Unlock()
+	if step == nil {
+		return true
+	}
+	select {
+	case <-step.done:
+	default:
+		return false
+	}
+	if step.started != nil {
+		return true
+	}
+	// Held during a begin, which hasn't recorded anything until it is answered.
+	if !step.beginMu.TryLock() {
+		return false
+	}
+	defer step.beginMu.Unlock()
+	return step.admitted != nil
 }
 
 // writtenStep is a step running under a write, before its outcome is written.
@@ -840,11 +890,10 @@ func (s *writtenStep) finish() {
 	<-s.done
 }
 
-// recordStartNow records the step as started before a child begins under it,
-// and waits for it. When the late begin records nothing (the runtime doesn't
-// take writes, has a state for the step, refuses it, or can't be reached),
-// the step is begun with the classic call instead, and the begin's receipt
-// is kept for its outcome.
+// recordStartNow records the step as started and waits for it. When the late
+// begin records nothing (the runtime doesn't take writes, has a state for the
+// step, refuses it, or can't be reached), the step is begun with the classic
+// call instead, and the begin's receipt is kept for its outcome.
 func (s *writtenStep) recordStartNow(ctx *Context) error {
 	s.nowOnce.Do(func() { close(s.now) })
 	select {

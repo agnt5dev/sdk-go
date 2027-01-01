@@ -124,6 +124,20 @@ type unrecordedToolCallError struct{ cause error }
 func (e *unrecordedToolCallError) Error() string { return e.cause.Error() }
 func (e *unrecordedToolCallError) Unwrap() error { return e.cause }
 
+// questionNotAskedError reports that a question wasn't asked, as the start of a
+// step around it couldn't be recorded. An agent stops on it: the model must not
+// go on without the person. It isn't the step's outcome either, so that the
+// question is asked when the run is tried again.
+type questionNotAskedError struct{ cause *unrecordedToolCallError }
+
+func (e *questionNotAskedError) Error() string { return e.cause.Error() }
+func (e *questionNotAskedError) Unwrap() error { return e.cause }
+
+func questionNotAsked(err error) bool {
+	var notAsked *questionNotAskedError
+	return errors.As(err, &notAsked)
+}
+
 // clientConnectionClosing is the message gRPC gives a call on a connection
 // this process closed. Its code is CANCELLED, but nothing will answer on that
 // connection again.

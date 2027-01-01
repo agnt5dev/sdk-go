@@ -246,10 +246,10 @@ func TestStepWriteBeginsTheStepAgainForAChildAfterAFailedBegin(t *testing.T) {
 	ctx := newWritesTestContext(client, "run-1", true)
 	stepID := stepActivationID("run-1", "step:draft:0")
 	out, err := Step(ctx, "draft", func(sctx *Context) (string, error) {
-		if err := sctx.shared.recordStartBeforeChild(sctx, stepID); err == nil {
+		if err := sctx.shared.recordStartOf(sctx, stepID); err == nil {
 			t.Error("the first child's begin of the step must fail")
 		}
-		if err := sctx.shared.recordStartBeforeChild(sctx, stepID); err != nil {
+		if err := sctx.shared.recordStartOf(sctx, stepID); err != nil {
 			t.Errorf("second child: %v", err)
 		}
 		if _, begins, _ := inner.counts(); begins != 1 {
@@ -288,7 +288,7 @@ func TestStepWriteKeepsOnlyAnExecuteBeginForAChild(t *testing.T) {
 	}
 	ctx := newWritesTestContext(client, "run-1", true)
 	out, err := Step(ctx, "draft", func(sctx *Context) (string, error) {
-		return "drafted", sctx.shared.recordStartBeforeChild(sctx, stepActivationID("run-1", "step:draft:0"))
+		return "drafted", sctx.shared.recordStartOf(sctx, stepActivationID("run-1", "step:draft:0"))
 	})
 	if err != nil || out != "recorded" {
 		t.Fatalf("step = %q, %v; want the recorded result", out, err)
