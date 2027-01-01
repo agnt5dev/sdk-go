@@ -29,6 +29,10 @@ type engineStateStore struct {
 	mu        sync.Mutex
 	cache     map[string]engineStateCacheEntry
 	causal    bool
+	// updating lets the invocation's writes go one at a time. Each replaces all
+	// the values of a scope, so writes made at the same time, as by tool calls
+	// that run together, would be refused as conflicts.
+	updating turns
 }
 
 type engineStateCacheEntry struct {
@@ -60,7 +64,7 @@ func newEngineStateStore(client pb.EngineServiceClient, projectID string) StateS
 // Completed workflows must not leave their state in a worker-wide cache.
 func (s *engineStateStore) forInvocation() StateStore {
 	return &engineStateStore{client: s.client, projectID: s.projectID,
-		cache: make(map[string]engineStateCacheEntry), causal: true}
+		cache: make(map[string]engineStateCacheEntry), causal: true, updating: make(turns, 1)}
 }
 
 func (s *engineStateStore) Get(ctx context.Context, scope StateScope, namespace, key string) (any, bool, error) {
@@ -100,6 +104,11 @@ func (s *engineStateStore) update(ctx context.Context, scope StateScope, namespa
 	if err != nil {
 		return err
 	}
+	done, err := s.updating.take(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	var lastErr error
 	var request *pb.PutEntityStateRequest
 	var values map[string]any

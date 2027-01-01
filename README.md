@@ -249,6 +249,10 @@ select or emulate a provider. Agents default to 10 model turns, and
 recorded in `ToolCallDetails` and returned to the model as tool messages so it
 can recover. HITL pause errors still stop the loop for runtime resumption.
 
+The tool calls of one model reply run together. When a tool depends on an earlier
+call of the same reply, such as "click" then "type", create the agent with
+`WithAgentMaxParallelTools(1)`: its calls then run one at a time, in order.
+
 `RegisterChatBot` advertises the bot as an `agent` component because that is the
 runtime chat routing contract. `Client.Chat` sends the gateway's `message`
 request shape and decodes the returned run envelope. Chat metadata values must
