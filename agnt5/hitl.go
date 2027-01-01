@@ -297,6 +297,10 @@ func withHITLMetadata(event Event, metadata map[string]string) Event {
 }
 
 // RequestApproval asks for a yes/no approval.
+//
+// Inside a step with retries, an approval counts only for the prompt it was
+// given to. If the prompt is another one when the run goes on, the person is
+// asked again, so leave out what changes each time, such as the current time.
 func (c *Context) RequestApproval(prompt string, metadata map[string]any) (bool, error) {
 	response, err := c.AskUser(UserInputRequest{
 		Prompt:   prompt,
