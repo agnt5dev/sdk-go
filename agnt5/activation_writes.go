@@ -911,7 +911,7 @@ func (s *writtenStep) recordStartNow(ctx *Context) error {
 	s.beginMu.Lock()
 	defer s.beginMu.Unlock()
 	if s.begun {
-		return nil
+		return s.childRefused()
 	}
 	if errors.Is(s.lateErr, errActivationWritesUnsupported) {
 		ctx.shared.stopActivationWrites()
@@ -921,12 +921,20 @@ func (s *writtenStep) recordStartNow(ctx *Context) error {
 		return err
 	}
 	s.begun = true
-	if begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE &&
-		begin.GetActivationId() == s.activationID && begin.GetAttempt() > 0 && len(begin.GetFenceToken()) > 0 {
+	if beginAdmits(begin) && begin.GetActivationId() == s.activationID && incompleteAdmission(begin) == nil {
 		s.admitted = begin
 	}
 	// Any other answer means the step has a recorded state; the child's
 	// begin and the step's own write get the runtime's decision.
+	return s.childRefused()
+}
+
+// childRefused returns the step's failure when a fault took the attempt after
+// its body had started: no more of the step's work may run.
+func (s *writtenStep) childRefused() error {
+	if failure := injectedFailure(s.admitted); failure != nil {
+		return failure
+	}
 	return nil
 }
 

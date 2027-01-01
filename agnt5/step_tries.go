@@ -33,8 +33,8 @@ const againKeyPrefix = "a:"
 // ones counted on. It is left out when no step asked and none has retries.
 const triesCountedKey = "counts_tries"
 
-// callsKeyPrefix marks the entries that say how many model calls or child agents
-// of one name the failed tries of an activation made. Earlier versions skip them.
+// callsKeyPrefix marks the entries that say how many model calls, child agents
+// or tool calls of one name the failed tries of an activation made. Earlier versions skip them.
 const callsKeyPrefix = "n:"
 
 // stepBody is one run of a step's function, or of the workflow's.
@@ -212,7 +212,8 @@ func (c *Context) bodyEnded(err error) {
 	c.body.tries.failed, c.body.failed = true, true
 	parent := parentActivationID(c)
 	for counter, count := range shared.stepCounts {
-		isCall := strings.HasPrefix(counter.namespace, "model:") || strings.HasPrefix(counter.namespace, "child:")
+		isCall := strings.HasPrefix(counter.namespace, "model:") || strings.HasPrefix(counter.namespace, "child:") ||
+			strings.HasPrefix(counter.namespace, "tool:")
 		if isCall && parent != "" && counter.parentID == parent {
 			shared.callsBefore[counter] = count
 		}

@@ -83,8 +83,8 @@ type contextShared struct {
 	tries    map[string]*stepTries
 	again    map[string]innerAgain
 	firstTry map[string]string
-	// callsBefore is how many model calls and child agents the tries of a step
-	// that failed made. A resumed run counts on from there, as the try it paused
+	// callsBefore is how many model calls, child agents and tool calls the tries
+	// of a step that failed made. A resumed run counts on from there, as the try it paused
 	// in did.
 	callsBefore map[activationCounter]int
 	// ran has the attempts of each step's activations, by the first of them.
