@@ -335,6 +335,36 @@ func TestAResultWhoseAnswerWasLostIsRepeatedUnchanged(t *testing.T) {
 	})
 }
 
+// The runtime can know that a result was recorded without being able to read it
+// yet. That decides nothing, so it doesn't count as a refusal.
+func TestAResultWithAnUnknownOutcomeIsSentAgain(t *testing.T) {
+	unknown := typedActivationError(t, codes.Unavailable, pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_UNKNOWN_WRITE_OUTCOME)
+	for name, recorded := range map[string]bool{"recorded": true, "not recorded": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				runtime := &workerRuntime{offers: threeJobsAndALongOne(5 * time.Second)}
+				runtime.result = func(run string, send int) (error, bool) {
+					if run == "run-1" && send <= 2*maxCompleteJobRefusals {
+						return unknown, recorded
+					}
+					return nil, false
+				}
+				runWorkerFor(t, runtime, 20*time.Second, nil)
+				runtime.requireResults(t, "run-1", "run-2", "run-3", "run-long")
+				sent := runtime.completions["run-1"]
+				if len(sent) != 2*maxCompleteJobRefusals+1 {
+					t.Fatalf("sent %d times, want %d", len(sent), 2*maxCompleteJobRefusals+1)
+				}
+				for _, repeat := range sent[1:] {
+					if !proto.Equal(sent[0], repeat) {
+						t.Fatalf("a repeat differs:\n%v\n%v", sent[0], repeat)
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestARefusedResultCostsOnlyItsOwnJob(t *testing.T) {
 	refusals := []struct {
 		err   error
@@ -530,6 +560,8 @@ func TestIsCompletionOutage(t *testing.T) {
 		{status.Error(codes.DeadlineExceeded, "context deadline exceeded"), true},
 		{status.Error(codes.Canceled, "operation cancelled"), true},
 		{status.Error(codes.FailedPrecondition, "segment sealed"), true},
+		{typedActivationError(t, codes.Unavailable, pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_UNKNOWN_WRITE_OUTCOME), true},
+		{typedActivationError(t, codes.Unavailable, pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_PAYLOAD_CONFLICT), false},
 		{status.Error(codes.Internal, "quorum not reached"), true},
 		{status.Error(codes.Internal, "stream terminated by RST_STREAM with error code: PROTOCOL_ERROR"), true},
 		{status.Error(codes.Internal, "decode Run failed"), false},

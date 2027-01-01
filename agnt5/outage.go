@@ -87,10 +87,24 @@ func callThroughOutage[R any](ctx context.Context, call func(context.Context) (R
 	ctx = withActivationRetry(ctx)
 	for sends := 1; ; sends++ {
 		response, err := call(ctx)
-		if err == nil || !isRetryableActivationRPCError(err) || !waitToSendAgain(ctx, sends) {
+		if err == nil || !isRetryableActivationRPCError(err) && !isSealedSegment(err) || !waitToSendAgain(ctx, sends) {
 			return response, err
 		}
 	}
+}
+
+// isSealedSegment reports whether the runtime refused a call because the
+// partition's journal is closed to writes, as it is for a moment while the
+// partition changes leader. FAILED_PRECONDITION is otherwise a decision, so
+// only the runtime's whole, untyped answer counts.
+//
+// It doesn't prove that nothing was recorded: the runtime tries a write several
+// times before it answers, and an earlier try may have got through. So it is
+// only for calls that may come twice, and not for events.
+func isSealedSegment(err error) bool {
+	grpcStatus, ok := status.FromError(err)
+	return ok && grpcStatus.Code() == codes.FailedPrecondition &&
+		grpcStatus.Message() == "segment sealed" && len(grpcStatus.Proto().GetDetails()) == 0
 }
 
 // eventRetry says what to do with a batch of events that wasn't confirmed.

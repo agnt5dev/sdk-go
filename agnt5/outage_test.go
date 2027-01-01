@@ -384,46 +384,52 @@ func TestClassicCallEndsWithALeaseThatCannotBeRenewed(t *testing.T) {
 	}
 }
 
+// stepCallHandlers has, for each classic call, a handler that makes it.
+var stepCallHandlers = map[string]func(*Context) (string, error){
+	"begin":    oneStep,
+	"complete": oneStep,
+	"fail": func(ctx *Context) (string, error) {
+		boom := errors.New("boom")
+		if _, err := Step(ctx, "load", func(*Context) (string, error) { return "", boom }); err != boom {
+			return "", fmt.Errorf("step error = %w, want its own", err)
+		}
+		return "caught", nil
+	},
+	"suspend": func(ctx *Context) (string, error) { return "", ctx.Sleep(time.Hour) },
+}
+
+// requireStepCallGoesAgain refuses the first 5 sends of op with refusal, and
+// requires that the 6th one settles it.
+func requireStepCallGoesAgain(t *testing.T, op string, handler func(*Context) (string, error), refusal error, capabilities ...string) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		runtime := &outageRuntime{}
+		runtime.fail = func(sent string, send int) (error, bool) {
+			if sent == op && send <= 5 {
+				return refusal, false
+			}
+			return nil, false
+		}
+		if err := runPullJob(t, t.Context(), runtime, handler, capabilities...); err != nil || strings.Contains(runtime.recorded(), "run.failed") {
+			t.Fatalf("job = %v, journal = %s", err, runtime.recorded())
+		}
+		if sends := len(runtime.sends(op)); sends != 6 {
+			t.Fatalf("sent %d times, want 6", sends)
+		}
+	})
+}
+
 // Right after a partition's leader changed, the new one can know that a call was
 // recorded without being able to read the record yet. It decided nothing, so the
 // call goes again. Any other typed answer is final.
 func TestClassicCallGoesAgainWhenTheRuntimeCannotTellItsOutcome(t *testing.T) {
-	boom := errors.New("boom")
-	for op, handler := range map[string]func(*Context) (string, error){
-		"begin":    oneStep,
-		"complete": oneStep,
-		"fail": func(ctx *Context) (string, error) {
-			if _, err := Step(ctx, "load", func(*Context) (string, error) { return "", boom }); err != boom {
-				return "", fmt.Errorf("step error = %w, want its own", err)
-			}
-			return "caught", nil
-		},
-		"suspend": func(ctx *Context) (string, error) { return "", ctx.Sleep(time.Hour) },
-		"write":   oneStep,
-	} {
-		t.Run(op, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				unknown := typedActivationError(t, codes.Unavailable, pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_UNKNOWN_WRITE_OUTCOME)
-				runtime := &outageRuntime{}
-				runtime.fail = func(sent string, send int) (error, bool) {
-					if sent == op && send <= 5 {
-						return unknown, false
-					}
-					return nil, false
-				}
-				var capabilities []string
-				if op == "write" {
-					capabilities = append(capabilities, activationWritesV1Capability)
-				}
-				if err := runPullJob(t, t.Context(), runtime, handler, capabilities...); err != nil || strings.Contains(runtime.recorded(), "run.failed") {
-					t.Fatalf("job = %v, journal = %s", err, runtime.recorded())
-				}
-				if sends := len(runtime.sends(op)); sends != 6 {
-					t.Fatalf("sent %d times, want 6", sends)
-				}
-			})
-		})
+	unknown := typedActivationError(t, codes.Unavailable, pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_UNKNOWN_WRITE_OUTCOME)
+	for op, handler := range stepCallHandlers {
+		t.Run(op, func(t *testing.T) { requireStepCallGoesAgain(t, op, handler, unknown) })
 	}
+	t.Run("write", func(t *testing.T) {
+		requireStepCallGoesAgain(t, "write", oneStep, unknown, activationWritesV1Capability)
+	})
 	synctest.Test(t, func(t *testing.T) {
 		conflict := typedActivationError(t, codes.Unavailable, pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_PAYLOAD_CONFLICT)
 		runtime := &outageRuntime{}
@@ -436,6 +442,80 @@ func TestClassicCallGoesAgainWhenTheRuntimeCannotTellItsOutcome(t *testing.T) {
 		_ = runPullJob(t, t.Context(), runtime, oneStep)
 		if sends := len(runtime.sends("complete")); sends != 1 {
 			t.Fatalf("a decided answer was asked for %d times", sends)
+		}
+	})
+}
+
+// While a partition changes leader its journal is sealed, and the runtime says
+// so with the code it uses for decisions.
+func TestClassicCallGoesAgainWhenTheSegmentIsSealed(t *testing.T) {
+	for op, handler := range stepCallHandlers {
+		t.Run(op, func(t *testing.T) {
+			requireStepCallGoesAgain(t, op, handler, status.Error(codes.FailedPrecondition, "segment sealed"))
+		})
+	}
+}
+
+// Every FAILED_PRECONDITION but a sealed segment is a decision.
+func TestOtherFailedPreconditionsOfAClassicCallAreFinal(t *testing.T) {
+	refusals := map[string]error{
+		"no message":          status.Error(codes.FailedPrecondition, ""),
+		"lease":               status.Error(codes.FailedPrecondition, "lease fence mismatch for run run-1: lease lease-run-1 attempt 0 was released (expired)"),
+		"state":               status.Error(codes.FailedPrecondition, "entity-state write fence does not match the active job lease"),
+		"cost cap":            status.Error(codes.FailedPrecondition, "run run-1 cost cap 10 micro-dollars: 9 spent, call reserves 2"),
+		"trimmed":             status.Error(codes.FailedPrecondition, "offset 1 is below retained floor 5; restart through committed cold history"),
+		"gap":                 status.Error(codes.FailedPrecondition, "journal gap at offset 4; next stored offset is None"),
+		"storage version":     status.Error(codes.FailedPrecondition, "unsupported journal storage version 9; readable range is 1..=3, writer version is 3"),
+		"sealed and more":     status.Error(codes.FailedPrecondition, "segment sealed by an operator"),
+		"more and sealed":     status.Error(codes.FailedPrecondition, "run component: segment sealed"),
+		"sealed, other case":  status.Error(codes.FailedPrecondition, "Segment sealed"),
+		"sealed, other code":  status.Error(codes.InvalidArgument, "segment sealed"),
+		"sealed, not a reply": errors.New("segment sealed"),
+	}
+	for value, name := range pb.ActivationErrorCode_name {
+		// The typed answer decides, whatever the message says.
+		typed, err := status.New(codes.FailedPrecondition, "segment sealed").WithDetails(&pb.ActivationErrorDetail{Code: pb.ActivationErrorCode(value)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		refusals[name] = typed.Err()
+	}
+	for name, refusal := range refusals {
+		for op, handler := range stepCallHandlers {
+			t.Run(name+"/"+op, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					runtime := &outageRuntime{}
+					runtime.fail = func(sent string, _ int) (error, bool) {
+						if sent == op {
+							return refusal, false
+						}
+						return nil, false
+					}
+					start := time.Now()
+					_ = runPullJob(t, t.Context(), runtime, handler)
+					if sends := len(runtime.sends(op)); sends != 1 || time.Since(start) != 0 {
+						t.Fatalf("%d sends in %v, want one", sends, time.Since(start))
+					}
+				})
+			})
+		}
+	}
+}
+
+// An earlier try inside the runtime may have recorded the events before the
+// segment was sealed, and a second copy would stay.
+func TestEventsAheadOfAClassicCallDoNotGoAgainWhenTheSegmentIsSealed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runtime := &outageRuntime{}
+		runtime.fail = func(sent string, _ int) (error, bool) {
+			if sent == "events" {
+				return status.Error(codes.FailedPrecondition, "segment sealed"), false
+			}
+			return nil, false
+		}
+		_ = runPullJob(t, t.Context(), runtime, oneStep)
+		if sends := len(runtime.sends("events")); sends != 1 {
+			t.Fatalf("the events were sent %d times, want once", sends)
 		}
 	})
 }
