@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.14.2] - 2027-01-01
+
 ### Upgrade notes
 
 - **Finish waiting runs first if you run your own workers without `AGNT5_ACTIVATION_ARTIFACT_SHA256`.** A run that began on an earlier version and holds an answer to a question stops with `ErrNondeterministicReplay` when a worker on this version continues it, also when it has only one question. Those workers could save an answer under the number of an earlier question, and nothing in the run tells the two cases apart. Before you upgrade, let runs that wait for a person finish on the earlier version, or start them again afterwards. Don't set `AGNT5_ACTIVATION_ARTIFACT_SHA256` for the first time in the same upgrade while such runs wait: the worker then can't tell that the run began without it, and an answer can go to the wrong question. Workers that AGNT5 deploys, and those that `agnt5` starts for you, have the variable set and aren't affected by this.
