@@ -35,6 +35,9 @@ const (
 	// The worker names its run on every read and write of saved state, so the
 	// runtime can keep a development environment's apart from production's.
 	savedDataEnvironmentV1Capability = "saved_data_environment_v1"
+	// The worker fails an attempt when the runtime says so, in place of running
+	// the call's code.
+	injectedFaultsV1Capability = "injected_faults_v1"
 )
 
 var errPullLeaseRevoked = errors.New("agnt5: runtime revoked the pull lease")

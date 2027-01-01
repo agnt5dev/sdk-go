@@ -164,7 +164,10 @@ func (r *ToolRegistry) Clear() {
 	r.tools = make(map[string]Tool)
 }
 
-// CallTool executes a tool from this registry.
+// CallTool runs a tool from this registry and returns what it returns. It records
+// nothing: the run doesn't show the call, and the tool runs again when the run is
+// resumed or tried again. To record it, get the tool with Get and call it with
+// the function CallTool.
 func (r *ToolRegistry) CallTool(ctx context.Context, name string, input map[string]any) (any, error) {
 	tool, ok := r.Get(name)
 	if !ok {
@@ -178,6 +181,9 @@ func (r *ToolRegistry) CallTool(ctx context.Context, name string, input map[stri
 type agentToolCallOptions struct {
 	toolCallID string
 	iteration  int
+	// logicalKey is the whole key of a call that no model made, which has no id
+	// to make one from.
+	logicalKey string
 	// recordedOutput receives the JSON the runtime recorded for the call, the
 	// same bytes when the tool runs and when a resumed run replays it.
 	recordedOutput *[]byte
@@ -282,7 +288,10 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			nil,
 		)
 	}
-	logicalKey := "tool:" + tool.Name + ":" + stableKey
+	logicalKey := options.logicalKey
+	if logicalKey == "" {
+		logicalKey = "tool:" + tool.Name + ":" + stableKey
+	}
 	parentActivationID := parentActivationID(ctx)
 	expectedActivationID := activationID(
 		ctx.projectID,
@@ -326,7 +335,7 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			nil,
 		)}
 	}
-	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+	if !beginAdmits(begin) {
 		ctx.shared.skippedEarlierStep(0)
 	}
 	// These say the call can't go ahead now, not how it ended.
@@ -353,7 +362,7 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 		}
 		return replayed, nil
 	}
-	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+	if !beginAdmits(begin) {
 		if options.failureIsResult {
 			if recorded := recordedToolFailure(begin); recorded != nil {
 				return nil, recorded
@@ -361,14 +370,8 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 		}
 		return nil, activationBeginDecisionError(begin, "tool")
 	}
-	if begin.GetAttempt() == 0 || len(begin.GetFenceToken()) == 0 {
-		return nil, &unrecordedToolCallError{newActivationError(
-			ActivationErrorUnknownOutcome,
-			"EXECUTE receipt is missing fenced authority",
-			begin.GetActivationId(),
-			begin.GetAttempt(),
-			nil,
-		)}
+	if err := incompleteAdmission(begin); err != nil {
+		return nil, &unrecordedToolCallError{err}
 	}
 	execution := ActivationExecution{
 		ActivationID:   begin.GetActivationId(),
@@ -378,7 +381,12 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 	startedAt := time.Now()
 	handlerCtx := ctx.withActivationExecution(execution)
 	handlerCtx.cannotPause = durableToolCannotPause(tool.Name)
-	output, userErr := tool.Handler(handlerCtx, cloneAnyMap(input))
+	handler, mayRetry := tool.Handler, true
+	if failure := injectedFailure(begin); failure != nil {
+		handler = func(ctx context.Context, _ map[string]any) (any, error) { return nil, failure.raise(ctx, 0) }
+		mayRetry = failure.retryable
+	}
+	output, userErr := handler(handlerCtx, cloneAnyMap(input))
 	if userErr != nil {
 		errorCode := toolFailedCode
 		cannotPause := errors.Is(userErr, ErrToolCannotPause)
@@ -389,7 +397,7 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 			"message": userErr.Error(),
 			"type":    fmt.Sprintf("%T", userErr),
 		})
-		retryable := !cannotPause && !options.failureIsResult &&
+		retryable := mayRetry && !cannotPause && !options.failureIsResult &&
 			(policy == RecoveryPolicyIdempotentRetry || policy == RecoveryPolicyDurableSteps)
 		failed, failErr := ctx.activationWriter.FailActivation(ctx, &pb.FailActivationRequest{
 			ProjectId:                ctx.projectID,

@@ -149,6 +149,7 @@ func (c *Context) finishedSleepOf(timerKey string, duration time.Duration) (save
 	if markedAnotherSteps(begin) {
 		return sleepOfAnotherStep, c.markAnotherSteps(timerKey, begin)
 	}
+	c.shared.activity.settledIfAdmitted(begin)
 	return sleepNotSaved, activationBeginDecisionError(begin, "sleep")
 }
 

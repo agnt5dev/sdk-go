@@ -292,6 +292,9 @@ func activationBeginDecisionError(begin *pb.BeginActivationResponse, kind string
 		return newActivationError(ActivationErrorUnknownOutcome, kind+" activation has an unknown outcome", begin.GetActivationId(), begin.GetAttempt(), nil)
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY:
 		return newActivationError(ActivationErrorUnknownOutcome, kind+" activation unexpectedly returned a terminal replay", begin.GetActivationId(), begin.GetAttempt(), nil)
+	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT:
+		// A fault takes only steps and tool calls.
+		return newActivationError(ActivationErrorUnknownOutcome, kind+" activation was answered with an injected fault", begin.GetActivationId(), begin.GetAttempt(), nil)
 	default:
 		return newActivationError(ActivationErrorUnknownOutcome, "runtime returned an unspecified "+kind+" activation decision", begin.GetActivationId(), begin.GetAttempt(), nil)
 	}

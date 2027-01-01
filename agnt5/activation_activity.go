@@ -78,7 +78,7 @@ func (a *activationActivity) settled(activationID string) {
 // answer can name an activation still running in another call, which must keep
 // counting.
 func (a *activationActivity) settledIfAdmitted(begin *pb.BeginActivationResponse) {
-	if begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+	if beginAdmits(begin) {
 		a.settled(begin.GetActivationId())
 	}
 }
@@ -169,7 +169,7 @@ type trackingActivationWriter struct {
 func (w *trackingActivationWriter) BeginActivation(ctx context.Context, request *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {
 	w.activity.beginStarted()
 	response, err := w.stepActivationWriter.BeginActivation(ctx, request)
-	executing := err == nil && response.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE
+	executing := err == nil && beginAdmits(response)
 	w.activity.beginFinished(response.GetActivationId(), executing)
 	return response, err
 }

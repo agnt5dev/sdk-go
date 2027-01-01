@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.14.2] - 2027-01-01
+
 ### Upgrade notes
 
 - **Finish waiting runs first if you run your own workers without `AGNT5_ACTIVATION_ARTIFACT_SHA256`.** A run that began on an earlier version and holds an answer to a question stops with `ErrNondeterministicReplay` when a worker on this version continues it, also when it has only one question. Those workers could save an answer under the number of an earlier question, and nothing in the run tells the two cases apart. Before you upgrade, let runs that wait for a person finish on the earlier version, or start them again afterwards. Don't set `AGNT5_ACTIVATION_ARTIFACT_SHA256` for the first time in the same upgrade while such runs wait: the worker then can't tell that the run began without it, and an answer can go to the wrong question. Workers that AGNT5 deploys, and those that `agnt5` starts for you, have the variable set and aren't affected by this.
@@ -27,6 +29,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Telemetry that a worker sends to AGNT5 carries the worker's runtime token, so AGNT5 can tell who sent it. The token goes only to the host of the worker's runtime endpoint, and only over TLS; a collector of your own never gets it. An `authorization` value in `OTEL_EXPORTER_OTLP_HEADERS` is kept.
 - Workers name their run when they read state, and when they write session, user and global state. A runtime that keeps a dev session's saved state apart from production's needs this. Workers announce it as `saved_data_environment_v1`.
 - `WithAgentMaxParallelTools` limits how many tool calls of one model reply an agent runs at once, and `Agent.MaxParallelTools` holds the limit. With 1, calls run one at a time in the order of the reply, for tools that depend on an earlier call, such as "click" then "type". The default is no limit. An agent called by another has a limit of its own. Changing the limit doesn't affect how a run that is under way resumes.
+- `CallTool` calls a tool from a handler and records it, as an agent does for the tools that its model calls: `receipt, err := agnt5.CallTool[Receipt](ctx, postSlack, input)`. The run shows the call, and a resumed run gets its result without running the tool again. `ToolRegistry.CallTool` still records nothing.
+- Steps, and the tools that an agent's model or `CallTool` calls, can be made to fail or time out from `agnt5 faults` in a dev session, without changing your code.
 
 ### Changed
 

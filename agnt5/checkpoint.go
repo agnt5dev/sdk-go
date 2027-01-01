@@ -408,6 +408,8 @@ func (w *engineEventWriter) BeginActivation(ctx context.Context, req *pb.BeginAc
 			timer.outcome = "conflict"
 		case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED:
 			timer.outcome = "cancelled"
+		case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT:
+			timer.outcome = "injected_fault"
 		default:
 			timer.outcome = "unknown"
 		}
