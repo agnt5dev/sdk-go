@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
@@ -21,36 +22,16 @@ import (
 )
 
 func TestRunStartNegotiation(t *testing.T) {
-	const name = "a_name_for_tests"
-	for _, mode := range []runStartMode{runStartNegotiated, runStartEnabled, runStartDisabled} {
-		// Without a name nothing is offered, and only the switch turns it on.
-		if got := runStartAdvertised(mode, ""); got != nil {
-			t.Fatalf("mode %d advertised %v without a name", mode, got)
-		}
-		if got := runStartCommits(mode, "", []string{""}); got != (mode == runStartEnabled) {
-			t.Fatalf("mode %d without a name commits = %v", mode, got)
-		}
-		on := mode != runStartDisabled
-		if got := len(runStartAdvertised(mode, name)) == 1; got != on {
-			t.Fatalf("mode %d advertised = %v", mode, got)
-		}
-		if got := runStartCommits(mode, name, []string{name}); got != on {
-			t.Fatalf("mode %d commits when negotiated = %v", mode, got)
-		}
-		if runStartCommits(mode, name, []string{"something_else"}) {
-			t.Fatalf("mode %d commits against a runtime that doesn't know it", mode)
-		}
-	}
-}
-
-func TestRunStartSwitch(t *testing.T) {
-	for value, want := range map[string]runStartMode{
-		"enabled": runStartEnabled, " Enabled ": runStartEnabled, "DISABLED": runStartDisabled,
-		"true": runStartNegotiated, "": runStartNegotiated,
+	const name = "run_started_on_receipt_v1"
+	for value, on := range map[string]bool{
+		"": true, "enabled": true, "true": true, "DISABLED": false, " Disabled ": false,
 	} {
 		t.Setenv(envRunStartedOnReceipt, value)
-		if got := runStartModeFromEnv(); got != want {
-			t.Errorf("%q = %v, want %v", value, got, want)
+		if got := runStartCommits([]string{name}); got != on {
+			t.Errorf("%q commits when negotiated = %v", value, got)
+		}
+		if runStartCommits([]string{"something_else"}) {
+			t.Errorf("%q commits against a runtime that doesn't know it", value)
 		}
 	}
 }
@@ -62,8 +43,11 @@ type runStartHarness struct {
 	mu     sync.Mutex
 	log    []string
 	starts []*pb.Record
-	// stop ends the worker and waits for it.
-	stop func()
+	// running is closed when a job with "until_cancelled" in its input runs.
+	running chan struct{}
+	// cancel tells the worker to stop. stop also waits for it.
+	cancel func()
+	stop   func()
 }
 
 func (h *runStartHarness) note(entry string) {
@@ -108,7 +92,7 @@ func startRunStartWorkerWith(t *testing.T, caps []string, answer func(context.Co
 	t.Helper()
 	// Without a collector to send to, telemetry holds up each worker's stop.
 	t.Setenv("OTEL_SDK_DISABLED", "true")
-	h := &runStartHarness{}
+	h := &runStartHarness{running: make(chan struct{})}
 	h.server = &testEngine{
 		jobs:         jobs,
 		jobPolled:    true,
@@ -148,8 +132,12 @@ func startRunStartWorkerWith(t *testing.T, caps []string, answer func(context.Co
 		WithCoordinatorEndpoint("http://bufnet"),
 		withGRPCDialOptions(grpc.WithContextDialer(testBufconnDialer(listener))),
 	)
-	if err := RegisterWorkflow(worker, "flow", func(ctx *Context, _ map[string]any) (string, error) {
+	if err := RegisterWorkflow(worker, "flow", func(ctx *Context, input map[string]any) (string, error) {
 		h.note("run " + ctx.invocation.LeaseID)
+		if input["until_cancelled"] == true {
+			close(h.running)
+			<-ctx.Done()
+		}
 		return "done", nil
 	}); err != nil {
 		t.Fatal(err)
@@ -157,6 +145,7 @@ func startRunStartWorkerWith(t *testing.T, caps []string, answer func(context.Co
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- worker.Run(ctx) }()
+	h.cancel = cancel
 	h.stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
@@ -437,17 +426,114 @@ func TestRunStartLeaseIsRenewedWhileItWaits(t *testing.T) {
 	}
 }
 
-func TestStoppingTheWorkerEndsAWaitingRunStart(t *testing.T) {
-	entered := make(chan struct{}, 1)
-	h := startRunStartWorker(t, nil, holdRunStarts(entered), runStartJob("lease-1", 0, nil))
+// The worker stops while the first try is under way, which then gets answer.
+func stopDuringRunStart(t *testing.T, answer error) *runStartHarness {
+	t.Helper()
+	entered, release := make(chan struct{}), make(chan struct{})
+	h := startRunStartWorker(t, nil, func(_ context.Context, try int) error {
+		if try > 1 {
+			return nil
+		}
+		close(entered)
+		<-release
+		return answer
+	}, runStartJob("lease-1", 0, nil))
 	<-entered
-	began := time.Now()
+	h.cancel()
+	close(release)
 	h.stop()
-	if took := time.Since(began); took > 4*time.Second {
-		t.Fatalf("the worker took %v to stop", took)
+	return h
+}
+
+func TestStoppingWorkerRunsAJobWhoseStartWasUnderWay(t *testing.T) {
+	for name, answer := range map[string]error{
+		"committed": nil,
+		// Can follow a write, so the worker asks again.
+		"no answer": status.Error(codes.Unavailable, "transport is closing"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := stopDuringRunStart(t, answer)
+			if got := h.entries(); !reflect.DeepEqual(got, []string{"start lease-1", "run lease-1"}) {
+				t.Fatalf("order = %v", got)
+			}
+			if len(h.server.completed) != 1 {
+				t.Fatalf("%d completions", len(h.server.completed))
+			}
+			if completion := <-h.server.completed; !completion.GetSuccess() {
+				t.Fatalf("the run failed: %s", completion.GetErrorMessage())
+			}
+		})
 	}
+}
+
+func TestStoppingWorkerDropsAJobWhoseStartWasRefused(t *testing.T) {
+	h := stopDuringRunStart(t, status.Error(codes.ResourceExhausted, "slow down"))
+	if got := h.entries(); len(got) != 0 || len(h.starts) != 1 {
+		t.Fatalf("order = %v after %d starts", got, len(h.starts))
+	}
+	if len(h.server.completed) != 0 {
+		t.Fatal("completed a run that never started")
+	}
+}
+
+// A stop still cancels a job that was running by then, at once.
+func TestStoppingWorkerCancelsARunningJob(t *testing.T) {
+	job := runStartJob("lease-1", 0, nil)
+	job.InputData = []byte(`{"until_cancelled":true}`)
+	h := startRunStartWorker(t, nil, nil, job)
+	<-h.running
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); h.stop() }()
+	select {
+	case <-stopped:
+	case <-time.After(runStartDrainTimeout / 2):
+		t.Fatal("the job outlived the worker")
+	}
+}
+
+// A job whose start is settled ends with the worker, as it does without this.
+// One whose start isn't goes on, but not without end.
+func TestOutliveStopIsBoundedAndEndsOnceTheRunStarted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		worker, stop := context.WithCancel(context.Background())
+		waiting, startWaiting, releaseWaiting := outliveStop(worker)
+		defer releaseWaiting()
+		running, startRunning, releaseRunning := outliveStop(worker)
+		defer releaseRunning()
+		startRunning()
+		stop()
+		synctest.Wait()
+		if running.Err() == nil {
+			t.Fatal("a running job outlived the worker")
+		}
+		startWaiting()
+		time.Sleep(25*time.Second - time.Nanosecond)
+		synctest.Wait()
+		if waiting.Err() != nil {
+			t.Fatal("the drain was cut short")
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if waiting.Err() == nil || runStartEndedReason(waiting) != runStartReasonStopping {
+			t.Fatalf("after the drain: %v, %v", waiting.Err(), context.Cause(waiting))
+		}
+	})
+}
+
+// Without this the run would be handed out and dropped on every attempt, with
+// its reason only in worker logs.
+func TestRefusedRunStartFailsTheRunWithTheReason(t *testing.T) {
+	h := startRunStartWorker(t, nil, func(context.Context, int) error {
+		return status.Error(codes.InvalidArgument, "the record is too large")
+	}, runStartJob("lease-1", 0, nil))
+	completion := h.completion(t)
 	if got := h.entries(); len(got) != 0 {
 		t.Fatalf("order = %v", got)
+	}
+	if completion.GetSuccess() || completion.GetLeaseId() != "lease-1" || completion.GetErrorCode() != "RUN_START_REFUSED" ||
+		!strings.Contains(completion.GetErrorMessage(), "the record is too large") ||
+		completion.GetMetadata()["workerless_retryable"] != "false" || len(completion.GetLifecycleRecords()) != 0 {
+		t.Fatalf("completion = %v", completion)
 	}
 }
 
@@ -503,7 +589,7 @@ func (c *runStartScript) commitOne(t *testing.T, ctx context.Context, wait runSt
 		wait.lease = runStartLeaseOf(time.Minute)
 	}
 	worker := NewWorker("svc", WithWorkerID("worker-1"), WithProjectID("proj-1"))
-	outcome := worker.commitRunStart(ctx, c, Invocation{RunID: "0123456789", ComponentName: "flow", LeaseID: "lease-1", Attempt: 3}, wait)
+	outcome, _ := worker.commitRunStart(ctx, c, Invocation{RunID: "0123456789", ComponentName: "flow", LeaseID: "lease-1", Attempt: 3}, wait)
 	dropped := 0
 	if outcome == runStartDropped {
 		dropped = 1
@@ -621,31 +707,91 @@ func TestCommittedRunStartKeepsItsLeaseRenewed(t *testing.T) {
 	}
 }
 
-func TestRunStartEndsWithACancelOrAStop(t *testing.T) {
+func TestRunStartEndsWithACancel(t *testing.T) {
 	for _, stops := range []bool{false, true} {
 		// The answer arrives, but the run may no longer start.
 		ctx, cancel := context.WithCancel(context.Background())
-		script := &runStartScript{answer: func(context.Context, int) error { cancel(); return nil }}
-		outcome, logged := script.commitOne(t, ctx, runStartWait{stopping: func() bool { return stops && ctx.Err() != nil }})
-		want := "reason=" + runStartReasonRevoked
-		if stops {
-			want = "reason=" + runStartReasonStopping
-		}
-		if outcome != runStartDropped || !strings.Contains(logged, want) {
+		stopping := make(chan struct{})
+		script := &runStartScript{answer: func(context.Context, int) error {
+			if stops {
+				close(stopping)
+			}
+			cancel()
+			return nil
+		}}
+		outcome, logged := script.commitOne(t, ctx, runStartWait{stopping: stopping})
+		if outcome != runStartDropped || !strings.Contains(logged, "reason="+runStartReasonRevoked) {
 			t.Fatalf("outcome = %v: %s", outcome, logged)
 		}
 	}
 }
 
-func TestOnlyARuntimeThatNeverOfferedRunStartsMayGoWithoutOne(t *testing.T) {
-	for _, negotiated := range []bool{false, true} {
-		script := &runStartScript{answer: runStartRefusal(codes.Unimplemented, "no")}
-		want := runStartUnsupported
-		if negotiated {
-			want = runStartDropped
-		}
-		if got, _ := script.commitOne(t, context.Background(), runStartWait{negotiated: negotiated}); got != want {
-			t.Fatalf("negotiated %v: outcome = %v, want %v", negotiated, got, want)
+// A stop drops a start only when it can't be on the journal.
+func TestRunStartWhileTheWorkerStops(t *testing.T) {
+	var (
+		unsaid   = status.Error(codes.Unavailable, "no leader")
+		timedOut = status.Error(codes.DeadlineExceeded, "no answer")
+		slowDown = status.Error(codes.ResourceExhausted, "slow down")
+		expired  = status.Error(codes.PermissionDenied, "worker session is not active")
+		token    = status.Error(codes.Unauthenticated, "workload token has expired")
+	)
+	for _, tc := range []struct {
+		name     string
+		refusals []error
+		// stopped is the try during which the worker stops, or 0 for before.
+		stopped int
+		want    runStartOutcome
+		tries   int
+	}{
+		{name: "committed", stopped: 1, want: runStartCommitted, tries: 1},
+		{name: "unavailable", refusals: []error{unsaid}, stopped: 1, want: runStartCommitted, tries: 2},
+		{name: "no answer", refusals: []error{timedOut}, stopped: 1, want: runStartCommitted, tries: 2},
+		{name: "refused after no answer", refusals: []error{timedOut, slowDown}, stopped: 1, want: runStartCommitted, tries: 3},
+		{name: "overloaded", refusals: []error{slowDown}, stopped: 1, want: runStartDropped, tries: 1},
+		{name: "expired token", refusals: []error{token}, stopped: 1, want: runStartDropped, tries: 1},
+		{name: "expired session", refusals: []error{expired}, stopped: 1, want: runStartDropped, tries: 1},
+		{name: "never sent", stopped: 0, want: runStartDropped, tries: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stopping := make(chan struct{})
+			if tc.stopped == 0 {
+				close(stopping)
+			}
+			script := &runStartScript{answer: func(_ context.Context, try int) error {
+				if try == tc.stopped {
+					close(stopping)
+				}
+				if try <= len(tc.refusals) {
+					return tc.refusals[try-1]
+				}
+				return nil
+			}}
+			session := newPullSession("session-1", func(context.Context) (*pb.RegisterWorkerSessionResponse, error) {
+				t.Error("a stopping worker asked for a new session")
+				return nil, errors.New("no")
+			})
+			outcome, logged := script.commitOne(t, context.Background(), runStartWait{stopping: stopping, session: session})
+			if outcome != tc.want || len(script.sent) != tc.tries {
+				t.Fatalf("outcome = %v after %d tries: %s", outcome, len(script.sent), logged)
+			}
+			if outcome == runStartDropped && !strings.Contains(logged, "reason="+runStartReasonStopping) {
+				t.Fatalf("dropped for another reason: %s", logged)
+			}
+		})
+	}
+}
+
+func TestRunStartTheRuntimeWillNeverTakeIsSentOnce(t *testing.T) {
+	for code, want := range map[codes.Code]runStartOutcome{
+		codes.InvalidArgument: runStartRefused,
+		codes.OutOfRange:      runStartRefused,
+		// Says nothing about the record, so another worker may still start the
+		// run.
+		codes.Unimplemented: runStartDropped,
+	} {
+		script := &runStartScript{answer: runStartRefusal(code, "no")}
+		if got, logged := script.commitOne(t, context.Background(), runStartWait{}); got != want || len(script.sent) != 1 {
+			t.Errorf("%v: outcome = %v after %d tries: %s", code, got, len(script.sent), logged)
 		}
 	}
 }
@@ -707,7 +853,7 @@ func TestRunStartKeepsHTMLInputItsSize(t *testing.T) {
 	input := []byte(`{"pages":[{"body":"` + html + `","<key>":"&"}]}`)
 	script := &runStartScript{}
 	worker := NewWorker("svc", WithWorkerID("worker-1"), WithProjectID("proj-1"))
-	outcome := worker.commitRunStart(context.Background(), script, Invocation{
+	outcome, _ := worker.commitRunStart(context.Background(), script, Invocation{
 		RunID: "0123456789", ComponentName: "flow", LeaseID: "lease-1", Input: input,
 	}, runStartWait{
 		session: newPullSession("session-1", nil), grantedSession: "session-1", lease: runStartLeaseOf(time.Minute),

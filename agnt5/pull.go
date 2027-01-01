@@ -465,6 +465,14 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	req := dispatchRequestFromJob(job, w.serviceName)
 	req.Metadata["worker_id"] = w.workerID
 	req.Metadata["worker_session_id"] = grantedSessionID
+	commitsStart := session.commitsRunStarts()
+	// A stop ends a running job at once, but not one whose start may be saved.
+	stopping, started := ctx.Done(), func() {}
+	if commitsStart {
+		var release func()
+		ctx, started, release = outliveStop(ctx)
+		defer release()
+	}
 	jobCtx, cancelJob := context.WithCancelCause(withPullSession(ctx, session))
 	defer cancelJob(nil)
 	var authorityLost atomic.Bool
@@ -476,7 +484,6 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		})
 		defer activeLeases.Delete(held)
 	}
-	commitsStart := session.commitsRunStarts()
 	lease := newStartLease(job, claimTimeoutMS)
 	if !commitsStart {
 		lease.started()
@@ -490,19 +497,25 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	// Made before the wait below, because the run's clock counts from here.
 	invocation := polledInvocation(req, job)
 	if commitsStart {
-		switch w.commitRunStart(jobCtx, client, invocation, runStartWait{
+		outcome, refusal := w.commitRunStart(jobCtx, client, invocation, runStartWait{
 			session:        session,
 			grantedSession: grantedSessionID,
 			lease:          lease,
-			negotiated:     runStartedOnReceiptCapability != "",
-			stopping:       func() bool { return ctx.Err() != nil },
-		}) {
+			stopping:       stopping,
+		})
+		switch outcome {
 		case runStartCommitted:
 			invocation.runStartCommitted = true
+			started()
+		case runStartRefused:
+			err := w.completePolledJob(jobCtx, client, session, job, refusedRunStartResponse(req, refusal), nil)
+			if authorityLost.Load() {
+				return nil
+			}
+			return err
 		case runStartDropped:
 			// Nothing ran, so there is nothing to report.
 			return nil
-		case runStartUnsupported:
 		}
 	}
 

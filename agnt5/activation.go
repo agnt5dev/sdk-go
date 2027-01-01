@@ -166,8 +166,8 @@ func (w *Worker) protocolRegistrationCapabilities() (supported, required []strin
 		supported = append(supported, activationWritesV1Capability)
 	}
 	// Only pulled jobs commit their start.
-	if w.workerMode == WorkerModePull {
-		supported = append(supported, runStartAdvertised(runStartModeFromEnv(), runStartedOnReceiptCapability)...)
+	if w.workerMode == WorkerModePull && runStartEnabled() {
+		supported = append(supported, runStartedOnReceiptCapability)
 	}
 	return supported, required
 }

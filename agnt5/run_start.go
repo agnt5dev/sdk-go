@@ -25,54 +25,30 @@ import (
 // the start in the usual batch.
 const runStartedOnReceiptCapability = "run_started_on_receipt_v1"
 
-// envRunStartedOnReceipt turns the start off ("disabled"). "enabled" turned it
-// on for trials before the capability had a name; it can't force it on a
-// runtime that doesn't offer it.
+// envRunStartedOnReceipt turns the start off ("disabled"). Nothing forces it on
+// a runtime that doesn't offer it.
 const envRunStartedOnReceipt = "AGNT5_RUN_STARTED_ON_RECEIPT"
 
 const (
 	runStartAttemptTimeout = 5 * time.Second
 	runStartBackoff        = 50 * time.Millisecond
 	runStartBackoffMax     = time.Second
+	// runStartDrainTimeout is how long a job goes on after the worker stops,
+	// when its start was under way then. sdk-core drains a pull worker for as
+	// long, which leaves time to clean up in a 30 second grace period.
+	runStartDrainTimeout = 25 * time.Second
 )
 
-type runStartMode int
-
-const (
-	runStartNegotiated runStartMode = iota
-	runStartEnabled
-	runStartDisabled
-)
-
-func runStartModeFromEnv() runStartMode {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(envRunStartedOnReceipt))) {
-	case "enabled":
-		return runStartEnabled
-	case "disabled":
-		return runStartDisabled
-	default:
-		return runStartNegotiated
-	}
+// runStartEnabled is whether this process may commit starts.
+func runStartEnabled() bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv(envRunStartedOnReceipt)), "disabled")
 }
 
-func runStartAdvertised(mode runStartMode, capability string) []string {
-	if capability == "" || mode == runStartDisabled {
-		return nil
-	}
-	return []string{capability}
-}
-
-// runStartCommits decides whether jobs under a session commit their start.
-// Once the capability has a name, only its negotiation counts, so an older
-// runtime always gets the lifecycle it knows. Until then the switch decides.
-func runStartCommits(mode runStartMode, capability string, runtimeSupported []string) bool {
-	if mode == runStartDisabled {
-		return false
-	}
-	if capability == "" {
-		return mode == runStartEnabled
-	}
-	return stringSliceContains(runtimeSupported, capability)
+// runStartCommits decides whether jobs under a session commit their start. Only
+// its negotiation counts, so an older runtime always gets the lifecycle it
+// knows.
+func runStartCommits(runtimeSupported []string) bool {
+	return runStartEnabled() && stringSliceContains(runtimeSupported, runStartedOnReceiptCapability)
 }
 
 // runStartOutcome is what became of a start.
@@ -83,10 +59,10 @@ const (
 	// more.
 	runStartDropped runStartOutcome = iota
 	runStartCommitted
-	// runStartUnsupported: the runtime doesn't take this record, and never
-	// said it would. The run goes on as it does without this, with its start
-	// in the usual batch.
-	runStartUnsupported
+	// runStartRefused: the runtime won't take this record, for its size for
+	// example. Every attempt would send the same one, so the run fails with
+	// the reason.
+	runStartRefused
 )
 
 // Why a start was not committed and its job dropped, for the log.
@@ -107,6 +83,32 @@ const (
 const runStartExtendsLeaseFor = time.Minute
 
 var errRunStartLetsLeaseEnd = errors.New("agnt5: run.started is still not committed; letting the lease end")
+
+var errRunStartDrainOver = errors.New("agnt5: the worker stopped")
+
+// outliveStop returns a context for a job whose start is not settled. It goes
+// on for runStartDrainTimeout after ctx ends, which is how a worker stops: a
+// start that is on the journal by then would cost the run a try without its
+// code having run. started is called when the run may execute. If the worker
+// isn't stopping by then, the context ends with ctx, as a running job's does.
+func outliveStop(ctx context.Context) (job context.Context, started, release func()) {
+	job, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	unlink := context.AfterFunc(ctx, func() {
+		if sleepContext(job, runStartDrainTimeout) == nil {
+			cancel(errRunStartDrainOver)
+		}
+	})
+	started = func() {
+		if unlink() {
+			unlink = context.AfterFunc(ctx, func() { cancel(context.Cause(ctx)) })
+		}
+	}
+	release = func() {
+		unlink()
+		cancel(nil)
+	}
+	return job, started, release
+}
 
 // startLease is the lease a start waits under, as the renewals of it see it.
 type startLease struct {
@@ -178,41 +180,58 @@ type runStartWait struct {
 	// always takes it, and takes a newer session only once it knows of it.
 	grantedSession string
 	lease          *startLease
-	// negotiated is whether the runtime said it takes these starts.
-	negotiated bool
-	// stopping reports whether the worker is shutting down. The wait's context
-	// ends for that, and also when the run is cancelled or its lease is lost.
-	stopping func() bool
+	// stopping is closed when the worker shuts down. That alone doesn't end the
+	// wait while the start may be on the journal. The wait's context ends when
+	// the run is cancelled, its lease is lost or the worker's drain is over.
+	stopping <-chan struct{}
+}
+
+func (w runStartWait) isStopping() bool {
+	select {
+	case <-w.stopping:
+		return true
+	default:
+		return false
+	}
+}
+
+// runStartEndedReason is why a start's context ended.
+func runStartEndedReason(ctx context.Context) string {
+	if errors.Is(context.Cause(ctx), errRunStartDrainOver) {
+		return runStartReasonStopping
+	}
+	return runStartReasonRevoked
 }
 
 // commitRunStart appends the run's run.started and waits for the runtime to
 // commit it. Every try sends the same record apart from the session it is sent
 // under: a runtime that takes a lease's first start and ignores later ones
-// makes it safe to send again after an answer that never came. A dropped job
-// is logged here, once.
-func (w *Worker) commitRunStart(ctx context.Context, client pb.EngineServiceClient, invocation Invocation, wait runStartWait) runStartOutcome {
+// makes it safe to send again after an answer that never came. A job that
+// doesn't start is logged here, once. The error is why a start was refused.
+func (w *Worker) commitRunStart(ctx context.Context, client pb.EngineServiceClient, invocation Invocation, wait runStartWait) (runStartOutcome, error) {
 	event := w.runStartedEvent(invocation, w.invocationMetadata(invocation), runCorrelationIDFromRunID(invocation.RunID), time.Now().UnixNano())
 	record, err := recordFromJournalEvent(event)
-	if err != nil {
-		// The usual batch fails the same way and reports it.
-		return runStartUnsupported
+	outcome, reason, lastErr := runStartRefused, "", err
+	if err == nil {
+		outcome, reason, lastErr = sendRunStart(ctx, client, record, wait)
 	}
-	outcome, reason, lastErr := sendRunStart(ctx, client, record, wait)
-	// The answer can arrive together with a cancel or a stop.
-	switch {
-	case wait.stopping != nil && wait.stopping():
-		outcome, reason = runStartDropped, runStartReasonStopping
-	case ctx.Err() != nil:
-		outcome, reason = runStartDropped, runStartReasonRevoked
+	// The answer can arrive together with a cancel.
+	if ctx.Err() != nil && outcome != runStartDropped {
+		outcome, reason = runStartDropped, runStartEndedReason(ctx)
 	}
-	if outcome == runStartDropped {
+	switch outcome {
+	case runStartDropped:
 		slog.Warn("agnt5: dropping a job without running it: its run.started was not committed",
 			"run_id", invocation.RunID, "lease_id", invocation.LeaseID, "attempt", invocation.Attempt,
 			"reason", reason, "last_error", lastErr)
-	} else {
-		wait.lease.started()
+		return outcome, nil
+	case runStartRefused:
+		slog.Warn("agnt5: failing a run without running it: the runtime refused its run.started",
+			"run_id", invocation.RunID, "lease_id", invocation.LeaseID, "attempt", invocation.Attempt,
+			"error", lastErr)
 	}
-	return outcome
+	wait.lease.started()
+	return outcome, lastErr
 }
 
 func sendRunStart(ctx context.Context, client pb.EngineServiceClient, record *pb.Record, wait runStartWait) (outcome runStartOutcome, reason string, lastErr error) {
@@ -220,13 +239,18 @@ func sendRunStart(ctx context.Context, client pb.EngineServiceClient, record *pb
 	sendingSession := wait.grantedSession
 	retriedNewSession := false
 	warned := false
+	// A try ended without saying whether the start was written.
+	mayHaveCommitted := false
 	for {
 		remaining := time.Until(wait.lease.endsAt())
 		if remaining <= 0 {
 			return runStartDropped, runStartReasonLeaseEnded, lastErr
 		}
 		if ctx.Err() != nil {
-			return runStartDropped, runStartReasonRevoked, lastErr
+			return runStartDropped, runStartEndedReason(ctx), lastErr
+		}
+		if !mayHaveCommitted && wait.isStopping() {
+			return runStartDropped, runStartReasonStopping, lastErr
 		}
 		record.Metadata["worker_session_id"] = sendingSession
 		// A lease renewed meanwhile gets another try.
@@ -238,9 +262,10 @@ func sendRunStart(ctx context.Context, client pb.EngineServiceClient, record *pb
 			return runStartCommitted, "", nil
 		}
 		if ctx.Err() != nil {
-			return runStartDropped, runStartReasonRevoked, lastErr
+			return runStartDropped, runStartEndedReason(ctx), lastErr
 		}
 		lastErr = err
+		mayHaveCommitted = mayHaveCommitted || !runStartRefusedUnwritten(err)
 
 		sessionRefused := isExpiredSessionRefusal(err)
 		switch {
@@ -254,6 +279,9 @@ func sendRunStart(ctx context.Context, client pb.EngineServiceClient, record *pb
 			}
 			if !sessionRefused {
 				return runStartDropped, runStartReasonLeaseRefused, lastErr
+			}
+			if !mayHaveCommitted && wait.isStopping() {
+				return runStartDropped, runStartReasonStopping, lastErr
 			}
 			refreshCtx, cancel := context.WithDeadline(ctx, wait.lease.endsAt())
 			refreshErr := wait.session.refresh(refreshCtx, sendingSession)
@@ -272,12 +300,11 @@ func sendRunStart(ctx context.Context, client pb.EngineServiceClient, record *pb
 		case status.Code(err) == codes.PermissionDenied:
 			// Such as a token for another project. It won't pass later either.
 			return runStartDropped, runStartReasonNotPermitted, lastErr
+		case status.Code(err) == codes.Unimplemented:
+			return runStartDropped, runStartReasonNotAccepted, lastErr
 		default:
-			if wait.negotiated {
-				return runStartDropped, runStartReasonNotAccepted, lastErr
-			}
-			slog.Warn("agnt5: the runtime does not take run.started on receipt; starting the run without it", "run_id", record.GetRunId(), "error", err)
-			return runStartUnsupported, "", nil
+			// The record itself, such as one over the journal's size limit.
+			return runStartRefused, "", lastErr
 		}
 		// Once per job. The last error is in the line that says it was dropped.
 		if !warned {
@@ -287,7 +314,17 @@ func sendRunStart(ctx context.Context, client pb.EngineServiceClient, record *pb
 		// Spread out, because every run on the partition is waiting for the
 		// same leader.
 		pause := time.Duration(float64(backoff) * (1 - rand.Float64()*0.2))
-		_ = sleepContext(ctx, min(pause, max(time.Until(wait.lease.endsAt()), 0)))
+		retry := time.NewTimer(min(pause, max(time.Until(wait.lease.endsAt()), 0)))
+		stopping := wait.stopping
+		if mayHaveCommitted {
+			stopping = nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-stopping:
+		case <-retry.C:
+		}
+		retry.Stop()
 		backoff = nextBackoff(backoff, runStartBackoffMax)
 	}
 }
@@ -336,4 +373,29 @@ func isRetryableRunStartError(err error) bool {
 	default:
 		return true
 	}
+}
+
+// runStartRefusedUnwritten is true for an error that says the runtime turned
+// the record down before writing it. Any other error, a runtime that can't be
+// reached included, can follow a write.
+func runStartRefusedUnwritten(err error) bool {
+	if isExpiredSessionRefusal(err) {
+		return true
+	}
+	switch status.Code(err) {
+	case codes.FailedPrecondition, codes.PermissionDenied, codes.Unauthenticated, codes.ResourceExhausted:
+		return !isRetryableActivationRPCError(err)
+	default:
+		return false
+	}
+}
+
+// refusedRunStartResponse is the result of a run whose start the runtime
+// refused. It is final, because each attempt would send the same start.
+func refusedRunStartResponse(req *pb.DispatchComponentRequest, refusal error) *pb.DispatchComponentResponse {
+	return dispatchResponseFromResult(req, InvocationResult{Metadata: map[string]string{
+		"error_code":           "RUN_START_REFUSED",
+		"error_type":           "RunStartRefused",
+		"workerless_retryable": "false",
+	}}, fmt.Errorf("agnt5: the runtime could not save this run's start, so its code did not run: %w", refusal))
 }

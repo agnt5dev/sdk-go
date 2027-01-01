@@ -64,7 +64,7 @@ func (s *pullSession) adopt(response *pb.RegisterWorkerSessionResponse) {
 	defer s.mu.Unlock()
 	s.id = response.GetWorkerSessionId()
 	s.leaseRevocations = stringSliceContains(response.GetSupportedProtocolCapabilities(), leaseRevocationsV1Capability)
-	s.commitsRunStart = runStartCommits(runStartModeFromEnv(), runStartedOnReceiptCapability, response.GetSupportedProtocolCapabilities())
+	s.commitsRunStart = runStartCommits(response.GetSupportedProtocolCapabilities())
 }
 
 // refresh replaces observed, the session the runtime refused, unless another
