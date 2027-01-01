@@ -236,8 +236,10 @@ func NewLoadSkillTool(skills map[string]Skill, sandbox SandboxRunner) (Tool, err
 		return Tool{}, err
 	}
 	for _, skill := range skills {
-		// It writes the skill's files, which the calls after it may use.
-		tool.runsInOrder = tool.runsInOrder || (sandbox != nil && skill.ResourcesDir != "")
+		if sandbox != nil && skill.ResourcesDir != "" {
+			// It writes the skill's files, which the calls after it may use.
+			tool.runsInOrder, tool.sandbox = true, sandbox
+		}
 	}
 	return tool, nil
 }

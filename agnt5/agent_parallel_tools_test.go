@@ -368,6 +368,13 @@ func TestGroupToolCalls(t *testing.T) {
 		{name: "an agent with its caller's sandbox", tools: []Tool{plain("a"), child("b", WithAgentSandbox(shared))}, sandbox: shared, want: "a, b"},
 		{name: "an agent with the sandbox its caller inherited", tools: []Tool{plain("a"), child("b", WithAgentSandbox(shared))}, ctx: insideShared, want: "a, b"},
 		{name: "an agent with the sandbox of its caller's tools", tools: []Tool{sharedTools[2], child("b", WithAgentSandbox(shared))}, want: "sandbox_read_file, b"},
+		{name: "agents whose tools share a sandbox", tools: []Tool{
+			child("a", WithAgentSandbox(&namedSandbox{name: "1"}), WithAgentTools(sharedTools...)),
+			child("b", WithAgentSandbox(&namedSandbox{name: "2"}), WithAgentTools(sharedTools...)),
+		}, want: "a, b"},
+		{name: "an agent whose skill puts files in its caller's sandbox", tools: []Tool{
+			plain("a"), child("b", WithAgentSandbox(&namedSandbox{name: "1"}), WithAgentTools(loader("dir", shared))),
+		}, sandbox: shared, want: "a, b"},
 		{name: "a skill with files", tools: []Tool{loader("dir", shared), plain("a")}, want: "load_skill, a"},
 		{name: "a skill without files", tools: []Tool{loader("", shared), plain("a")}, want: "load_skill a"},
 		{name: "a skill and no sandbox", tools: []Tool{loader("dir", nil), plain("a")}, want: "load_skill a"},

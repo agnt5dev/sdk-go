@@ -65,6 +65,9 @@ func (a *Agent) nestedUse() nestedAgentUse {
 			use.sandboxes = append(use.sandboxes, agent.Sandbox)
 		}
 		for _, tool := range agent.Tools {
+			if tool.sandbox != nil {
+				use.sandboxes = append(use.sandboxes, tool.sandbox)
+			}
 			switch {
 			case tool.agent != nil:
 				visit(tool.agent)
