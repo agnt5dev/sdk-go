@@ -7,6 +7,29 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- A run no longer fails when its partition has no leader for a while after a step ran. The worker stopped after 20 tries, about 19 seconds, and a new leader takes about 20. It now sends the step's record again until the runtime answers, at most 2.25 seconds apart, and stops at once when it loses the run, the run is cancelled or the worker shuts down.
+  - After 300 seconds the attempt ends without reporting a failure. The attempt still counts: its lease runs out, and the run goes on if it has an attempt left and fails if it was the last. A step that wasn't recorded may run again.
+  - From then on the run's `Context` is done, and every step, tool call and pause returns an error that matches `ErrStaleActivationAuthority` or a context error, without running its function. What the handler returns is dropped. Your deferred functions still run. Go can't stop a handler that ignores both the error and its context, so check `ctx.Err()` before you do something outside a step.
+  - Events that go ahead of a step follow the same rule and share the 300 seconds. If the connection breaks after the runtime recorded them but before it answered, they are recorded twice.
+  - This applies only to runs whose steps are recorded with one write, on a runtime that offers `activation_writes_v1`.
+- A run no longer fails when the coordinator is away for a few seconds while the worker records the start or the result of a step. The worker stopped after 6 tries, about 1.5 seconds. It now tries again for 45 seconds, and stops at once when it loses the run, the run is cancelled or the worker shuts down. Sending one of these calls again is safe: the runtime answers a repeat with what it recorded first.
+  - It also tries again when the runtime can't tell whether the call was recorded, as just after a partition's leader changed. That failed the run at once.
+  - It also tries again when the runtime answers `segment sealed`, which it does while a partition changes leader. That failed the run at once too. Other `FAILED_PRECONDITION` answers still do.
+  - It also tries again when the runtime can't take a model call's result yet because the run's lease renewal is still being copied to its replicas (`storage error: lease authority has an uncommitted journal transition`), as just after a leader change. Other internal errors still fail the run at once.
+  - When the runtime renews no leases either, the call ends with the run's lease, and no failure is reported. The lease is 60 seconds by default, so that can be before the 45 seconds are over.
+  - This covers steps, tool calls, model calls, child agents and pauses. Before, a worker that couldn't record a pause within 3 tries also dropped its other running jobs.
+  - Events that go ahead of a step are sent again only when it is certain that none arrived, because the runtime would record a second copy. If the connection breaks while they are sent, the step fails as before. Events that weren't sent are kept instead of lost.
+  - Steps of a runtime without durable steps are still sent once.
+- A finished run keeps its result when the runtime is away as the worker reports it. The worker stopped after 3 tries, which took less than a second when nothing answered. It then dropped the result, so the run was worked through again, and it also dropped its other running jobs. It now sends the result again for up to 300 seconds, at most 2 seconds apart, for as long as it holds the run's lease. Sending a result again is safe: the runtime keeps one for each lease.
+  - A result waits no longer than the run's lease, which is 60 seconds by default. The worker goes on renewing the lease, so a result waits the full 300 seconds only if the runtime still answers the renewals.
+  - A waiting result keeps its slot, and the worker's other slots go on. A worker whose slots all wait takes no new runs. Shutting the worker down doesn't wait for results, as before.
+  - When the runtime refuses a result, or doesn't take it or a pause in time, only that run is affected. The worker logs a warning and keeps its other jobs. The run's lease runs out, and the run goes again if it has an attempt left.
+  - Events that don't fit into the result go ahead of it and wait in the same way. If the connection breaks after the runtime recorded them but before it answered, they are recorded twice.
+- A worker that loses a run's lease while the handler runs no longer records the handler's error as a failure of the run.
+- A worker sends a step's record again when the leader of the run's partition refused it because too few replicas were reachable.
+
 ## [0.14.2] - 2027-01-01
 
 ### Upgrade notes
@@ -44,26 +67,6 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- A run no longer fails when its partition has no leader for a while after a step ran. The worker stopped after 20 tries, about 19 seconds, and a new leader takes about 20. It now sends the step's record again until the runtime answers, at most 2.25 seconds apart, and stops at once when it loses the run, the run is cancelled or the worker shuts down.
-  - After 300 seconds the attempt ends without reporting a failure. The attempt still counts: its lease runs out, and the run goes on if it has an attempt left and fails if it was the last. A step that wasn't recorded may run again.
-  - From then on the run's `Context` is done, and every step, tool call and pause returns an error that matches `ErrStaleActivationAuthority` or a context error, without running its function. What the handler returns is dropped. Your deferred functions still run. Go can't stop a handler that ignores both the error and its context, so check `ctx.Err()` before you do something outside a step.
-  - Events that go ahead of a step follow the same rule and share the 300 seconds. If the connection breaks after the runtime recorded them but before it answered, they are recorded twice.
-  - This applies only to runs whose steps are recorded with one write, on a runtime that offers `activation_writes_v1`.
-- A run no longer fails when the coordinator is away for a few seconds while the worker records the start or the result of a step. The worker stopped after 6 tries, about 1.5 seconds. It now tries again for 45 seconds, and stops at once when it loses the run, the run is cancelled or the worker shuts down. Sending one of these calls again is safe: the runtime answers a repeat with what it recorded first.
-  - It also tries again when the runtime can't tell whether the call was recorded, as just after a partition's leader changed. That failed the run at once.
-  - It also tries again when the runtime answers `segment sealed`, which it does while a partition changes leader. That failed the run at once too. Other `FAILED_PRECONDITION` answers still do.
-  - It also tries again when the runtime can't take a model call's result yet because the run's lease renewal is still being copied to its replicas (`storage error: lease authority has an uncommitted journal transition`), as just after a leader change. Other internal errors still fail the run at once.
-  - When the runtime renews no leases either, the call ends with the run's lease, and no failure is reported. The lease is 60 seconds by default, so that can be before the 45 seconds are over.
-  - This covers steps, tool calls, model calls, child agents and pauses. Before, a worker that couldn't record a pause within 3 tries also dropped its other running jobs.
-  - Events that go ahead of a step are sent again only when it is certain that none arrived, because the runtime would record a second copy. If the connection breaks while they are sent, the step fails as before. Events that weren't sent are kept instead of lost.
-  - Steps of a runtime without durable steps are still sent once.
-- A finished run keeps its result when the runtime is away as the worker reports it. The worker stopped after 3 tries, which took less than a second when nothing answered. It then dropped the result, so the run was worked through again, and it also dropped its other running jobs. It now sends the result again for up to 300 seconds, at most 2 seconds apart, for as long as it holds the run's lease. Sending a result again is safe: the runtime keeps one for each lease.
-  - A result waits no longer than the run's lease, which is 60 seconds by default. The worker goes on renewing the lease, so a result waits the full 300 seconds only if the runtime still answers the renewals.
-  - A waiting result keeps its slot, and the worker's other slots go on. A worker whose slots all wait takes no new runs. Shutting the worker down doesn't wait for results, as before.
-  - When the runtime refuses a result, or doesn't take it or a pause in time, only that run is affected. The worker logs a warning and keeps its other jobs. The run's lease runs out, and the run goes again if it has an attempt left.
-  - Events that don't fit into the result go ahead of it and wait in the same way. If the connection breaks after the runtime recorded them but before it answered, they are recorded twice.
-- A worker that loses a run's lease while the handler runs no longer records the handler's error as a failure of the run.
-- A worker sends a step's record again when the leader of the run's partition refused it because too few replicas were reachable.
 - Claude keeps its reasoning between the steps of an agent's tool loop. Its thinking now goes back with the result of the call it led to. Before, it was dropped, so Claude started each step without the reasoning behind its last call. The earlier reasoning counts as input tokens. A run started on an older version resumes as it would have there. `AgentResult.Messages` and trace events leave the reasoning out, so a new run that starts from those messages begins without it.
 - `ReasoningEffort` reaches the Claude models that take it. It was dropped before. `none` and `minimal` are sent as `low`, Claude's lowest level.
 - A step with retries no longer acts on an old answer. When a step asked "Charge?", got a yes and failed, the next try asked again. If the answer was now no, the resumed step started from the top, read the yes and charged. A later try now uses the answer it has when the question has the same text, type and options, and nobody is asked twice. When it asks something else, that is a new question with an answer of its own, also after the run was resumed. This goes for questions that the step asks itself, and for those in an inner step that hasn't finished. An inner step that finished keeps its result, so its question isn't asked again, also when what it asks about has changed: a yes to "Charge 10?" then stands for a charge of 500. If the input of such a step can change, ask it in a `StepWithKey` with the input in the key. Outside steps with retries nothing changes: a question is known by its place, so its text can hold a time. In the first try after the run was resumed, that goes for steps with retries too. A question whose text isn't known gets the answer to the latest question asked in that place, so don't let the text depend on `ctx.Attempt()`. The next entry has the exception.
