@@ -11941,7 +11941,8 @@ func (x *ActivationPolicyReceipt) GetReason() string {
 type ActivationInjectedFaultReceipt struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	FaultId string                 `protobuf:"bytes,1,opt,name=fault_id,json=faultId,proto3" json:"fault_id,omitempty"`
-	// How the call fails: "error".
+	// How the call fails: "error", or "timeout" to take the call's own timeout
+	// first and raise what that timeout raises.
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The error's text. Never empty.
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`

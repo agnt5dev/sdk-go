@@ -374,7 +374,7 @@ func invokeAgentToolWithOptions(ctx *Context, tool Tool, stableKey string, input
 	handlerCtx.cannotPause = durableToolCannotPause(tool.Name)
 	handler, mayRetry := tool.Handler, true
 	if failure := injectedFailure(begin); failure != nil {
-		handler = func(context.Context, map[string]any) (any, error) { return nil, failure }
+		handler = func(ctx context.Context, _ map[string]any) (any, error) { return nil, failure.raise(ctx, 0) }
 		mayRetry = failure.retryable
 	}
 	output, userErr := handler(handlerCtx, cloneAnyMap(input))

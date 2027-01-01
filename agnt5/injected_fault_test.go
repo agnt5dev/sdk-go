@@ -480,3 +480,107 @@ func TestInjectedFaultOnAStepBegunForItsChildStopsTheChild(t *testing.T) {
 	}
 	requireFailure(t, client.fails[0], "STEP_FAILED", faultMessage, 1, false)
 }
+
+func timeoutFault(retryable bool) *pb.ActivationInjectedFaultReceipt {
+	return &pb.ActivationInjectedFaultReceipt{FaultId: "flt_1", Kind: "timeout", Message: "The runtime's words.", Retryable: retryable}
+}
+
+func failureData(t *testing.T, request *pb.FailActivationRequest) string {
+	t.Helper()
+	payload, err := inlineActivationBytes(request.GetErrorData())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(payload)
+}
+
+// A step that must time out takes its own timeout on each attempt, and fails
+// and is reported as one whose handler takes too long.
+func TestInjectedTimeoutIsTheStepsOwnTimeout(t *testing.T) {
+	const limit = 60 * time.Millisecond
+	run := func(faulted uint32) (*faultJournal, error, time.Duration) {
+		j := newFaultJournal(timeoutFault(true), pb.ActivationKind_ACTIVATION_KIND_STEP, faulted)
+		step, err := NewStep("lookup", func(ctx *Context, _ string) (string, error) {
+			if faulted > 0 {
+				t.Error("the step's code ran")
+			}
+			<-ctx.Done()
+			return "", ctx.Err()
+		}, StepConfig{MaxAttempts: 2, Timeout: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		_, err = step.Execute(j.context(), "ord_1", "order")
+		return j, err, time.Since(started)
+	}
+	real, realErr, _ := run(0)
+	j, err, took := run(99)
+	if !errors.Is(err, context.DeadlineExceeded) || err.Error() != realErr.Error() {
+		t.Fatalf("error = %T %v, want %T %v", err, err, realErr, realErr)
+	}
+	if took < 2*limit || took > 2*time.Second {
+		t.Fatalf("two attempts took %v, want two timeouts of %v", took, limit)
+	}
+	if len(j.failures) != 2 || len(real.failures) != 2 {
+		t.Fatalf("failures = %d, and %d for a real timeout", len(j.failures), len(real.failures))
+	}
+	for i := range j.failures {
+		if got, want := failureData(t, j.failures[i]), failureData(t, real.failures[i]); got != want || j.failures[i].GetRetryable() != real.failures[i].GetRetryable() {
+			t.Fatalf("failure %d = %s, want %s", i, got, want)
+		}
+	}
+}
+
+// A call with no timeout of its own fails at once, a tool among them.
+func TestInjectedTimeoutWithoutATimeoutFailsAtOnce(t *testing.T) {
+	started := time.Now()
+	j := newFaultJournal(timeoutFault(true), pb.ActivationKind_ACTIVATION_KIND_STEP, 1)
+	_, err := Step(j.context(), "lookup", func(*Context) (string, error) {
+		t.Error("the step's code ran")
+		return "", nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || len(j.failures) != 1 {
+		t.Fatalf("step = %v after %v", err, j.calls)
+	}
+	j = newFaultJournal(timeoutFault(true), pb.ActivationKind_ACTIVATION_KIND_TOOL, 1)
+	tool, err := NewTool("charge", func(context.Context, map[string]any) (any, error) {
+		t.Error("the tool's code ran")
+		return nil, nil
+	}, WithToolRecoveryPolicy(RecoveryPolicyIdempotentRetry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = invokeAgentTool(j.context(), tool, "call-1", nil)
+	if !errors.Is(err, context.DeadlineExceeded) || len(j.failures) != 1 || !j.failures[0].GetRetryable() {
+		t.Fatalf("tool = %v after %v", err, j.calls)
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Fatalf("took %v", took)
+	}
+}
+
+func TestInjectedTimeoutThatIsNotRetryableUsesOneAttempt(t *testing.T) {
+	j := newFaultJournal(timeoutFault(false), pb.ActivationKind_ACTIVATION_KIND_STEP, 99)
+	step, err := NewStep("lookup", func(*Context, string) (string, error) {
+		t.Error("the step's code ran")
+		return "", nil
+	}, StepConfig{MaxAttempts: 3, Timeout: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = step.Execute(j.context(), "ord_1", "order")
+	if !errors.Is(err, context.DeadlineExceeded) || len(j.failures) != 1 || j.failures[0].GetRetryable() {
+		t.Fatalf("err = %v, calls = %v", err, j.calls)
+	}
+}
+
+// A run that is cancelled meanwhile doesn't wait for the timeout.
+func TestInjectedTimeoutEndsWithTheRun(t *testing.T) {
+	failure := &executionError{message: "m", retryable: true, cause: context.DeadlineExceeded}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(10*time.Millisecond, cancel)
+	if err := failure.raise(ctx, time.Minute); err != context.Canceled {
+		t.Fatalf("err = %v, want the cancellation", err)
+	}
+}

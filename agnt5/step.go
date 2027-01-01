@@ -533,7 +533,11 @@ func beginAndRunStep[T any](ctx *Context, name, stepKey string, policy *StepConf
 func runOrReuseStepBody[T any](ctx *Context, policy *StepConfig, fn func(context.Context, string) (T, error), begin *pb.BeginActivationResponse, ran *stepBodyResult[T]) stepBodyResult[T] {
 	if failure := injectedFailure(begin); failure != nil {
 		var zero T
-		fn = func(context.Context, string) (T, error) { return zero, failure }
+		var limit time.Duration
+		if policy != nil {
+			limit = policy.Timeout
+		}
+		fn = func(ctx context.Context, _ string) (T, error) { return zero, failure.raise(ctx, limit) }
 	} else if ran != nil && ran.attempt == begin.GetAttempt() {
 		return *ran
 	}
