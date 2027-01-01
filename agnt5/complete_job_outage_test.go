@@ -497,19 +497,19 @@ func TestEventsAheadOfAResultSurviveAnOutage(t *testing.T) {
 	}
 }
 
-// A pause has no result to wait with. It is given up after 25 seconds, and the
+// A pause has no result to wait with. It is given up after 45 seconds, and the
 // other jobs go on.
 func TestAPauseTheRuntimeNeverTakesCostsOnlyItsOwnJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		runtime := &workerRuntime{offers: threeJobsAndALongOne(40 * time.Second)}
+		runtime := &workerRuntime{offers: threeJobsAndALongOne(60 * time.Second)}
 		runtime.neverAnswers("suspend")
 		runtime.result = func(string, int) (error, bool) {
-			if time.Since(runtime.start) < 35*time.Second {
+			if time.Since(runtime.start) < 55*time.Second {
 				return errNotSent, false
 			}
 			return nil, false
 		}
-		runWorkerFor(t, runtime, time.Minute, func(ctx *Context) error {
+		runWorkerFor(t, runtime, 70*time.Second, func(ctx *Context) error {
 			if ctx.RunID() == "run-1" {
 				return ctx.Sleep(time.Hour)
 			}

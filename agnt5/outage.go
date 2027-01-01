@@ -12,12 +12,13 @@ import (
 
 const (
 	// activationRetryFor is how long a step's start, result or pause is sent
-	// again while the runtime can't be reached. It is long enough for a restart
-	// and for most changes of a partition's leader. A pull lease lasts 60
-	// seconds by default and up to half of it can be used up when it is next
-	// renewed, so this ends before a lease that can't be renewed does. A
-	// shorter lease ends the call earlier, through its context.
-	activationRetryFor = 25 * time.Second
+	// again while the runtime can't be reached. A change of a partition's leader
+	// takes 20 to 25 seconds, sometimes a little more, so this leaves room for a
+	// slow one. It can outlast the run's lease, which is 60 seconds by default and
+	// may be half used up when the outage begins. A lease that can't be renewed
+	// ends the call when it runs out, through the call's context, and then
+	// nothing is reported about the run.
+	activationRetryFor = 45 * time.Second
 	// minActivationSends is how often a call goes at least, because one send
 	// that hangs can use up all of activationRetryFor.
 	minActivationSends = 6

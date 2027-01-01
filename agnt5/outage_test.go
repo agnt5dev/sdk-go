@@ -1,6 +1,7 @@
 package agnt5
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,7 +45,10 @@ type outageRuntime struct {
 	// renew answers a lease renewal. Nil renews for a minute.
 	renew func() (*pb.RenewJobLeaseResponse, error)
 	// hang makes an operation wait for its context.
-	hang   string
+	hang string
+	// claim is how long the job's lease lasts when it starts. Zero is the
+	// worker's default.
+	claim  time.Duration
 	jobs   []*pb.CompleteJobRequest
 	leases sync.Map
 }
@@ -190,7 +194,8 @@ func runPullJob(t *testing.T, ctx context.Context, runtime *outageRuntime, handl
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return worker.executePolledJob(ctx, runtime, newPullSession("session-1", nil), "session-1", defaultClaimTimeoutMS, &pb.JobAssignment{
+	claim := cmp.Or(runtime.claim.Milliseconds(), defaultClaimTimeoutMS)
+	return worker.executePolledJob(ctx, runtime, newPullSession("session-1", nil), "session-1", claim, &pb.JobAssignment{
 		JobId: "run-1", RunId: "run-1", LeaseId: "lease-1", InputData: []byte(`{}`),
 		ComponentType: pb.ComponentType_COMPONENT_TYPE_WORKFLOW, ComponentName: "workflow",
 		Metadata: map[string]string{activationsRecordedMetadata: activationsRecordedNone},
@@ -234,7 +239,7 @@ func TestClassicCallsSurviveAnOutage(t *testing.T) {
 		{"fail", caught, runBegins + ", load begun, step failed, " + runEnds},
 		{"suspend", func(ctx *Context) (string, error) { return "", ctx.Sleep(time.Hour) }, runBegins + ", sleep:0 begun, suspended"},
 	}
-	for _, outage := range []time.Duration{3 * time.Second, 25 * time.Second} {
+	for _, outage := range []time.Duration{3 * time.Second, 25 * time.Second, 45 * time.Second} {
 		for _, test := range tests {
 			t.Run(fmt.Sprintf("%s/%v", test.op, outage), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
@@ -278,7 +283,7 @@ func TestEventsBeforeAPauseSurviveAnOutage(t *testing.T) {
 func TestStepLookupSurvivesAnOutage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runtime := &outageRuntime{}
-		runtime.awayFor("find", 25*time.Second)
+		runtime.awayFor("find", 45*time.Second)
 		writer := newEngineEventWriter(runtime)
 		defer close(writer.streamOps)
 		if _, err := findByStepKey(newWritesTestContextOn(writer, "run-1", false), "step:load:0"); err != nil {
@@ -333,6 +338,104 @@ func TestClassicCallGivesUpInsideTheLease(t *testing.T) {
 		}
 		if want := runBegins + ", workflow.failed, run.failed"; runtime.recorded() != want {
 			t.Fatalf("journal = %s\nwant      %s", runtime.recorded(), want)
+		}
+	})
+}
+
+// A lease that can't be renewed can run out before the time for a call does.
+// The call ends with it, and nothing is reported: the run is handed out again.
+func TestClassicCallEndsWithALeaseThatCannotBeRenewed(t *testing.T) {
+	tests := map[string]struct {
+		claim, work time.Duration
+	}{
+		"a short lease":                     {claim: 20 * time.Second},
+		"the default lease, mostly used up": {claim: time.Minute, work: 25 * time.Second},
+	}
+	for name, test := range tests {
+		for _, op := range []string{"events", "begin", "complete", "suspend"} {
+			for _, hangs := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/hangs=%v", name, op, hangs), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						runtime := &outageRuntime{claim: test.claim}
+						if hangs {
+							runtime.hang = op
+						} else {
+							runtime.neverAnswers(op)
+						}
+						runtime.renew = func() (*pb.RenewJobLeaseResponse, error) { return nil, errNotSent }
+						start := time.Now()
+						err := runPullJob(t, t.Context(), runtime, func(ctx *Context) (string, error) {
+							time.Sleep(test.work)
+							if op == "suspend" {
+								return "", ctx.Sleep(time.Hour)
+							}
+							return oneStep(ctx)
+						})
+						if took := time.Since(start); err != nil || took != test.claim {
+							t.Fatalf("job = %v after %v, want it to end with its lease after %v", err, took, test.claim)
+						}
+						if len(runtime.sends("job")) != 0 || strings.Contains(runtime.recorded(), "failed") {
+							t.Fatalf("an outcome was reported after the lease: %s", runtime.recorded())
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// Right after a partition's leader changed, the new one can know that a call was
+// recorded without being able to read the record yet. It decided nothing, so the
+// call goes again. Any other typed answer is final.
+func TestClassicCallGoesAgainWhenTheRuntimeCannotTellItsOutcome(t *testing.T) {
+	boom := errors.New("boom")
+	for op, handler := range map[string]func(*Context) (string, error){
+		"begin":    oneStep,
+		"complete": oneStep,
+		"fail": func(ctx *Context) (string, error) {
+			if _, err := Step(ctx, "load", func(*Context) (string, error) { return "", boom }); err != boom {
+				return "", fmt.Errorf("step error = %w, want its own", err)
+			}
+			return "caught", nil
+		},
+		"suspend": func(ctx *Context) (string, error) { return "", ctx.Sleep(time.Hour) },
+		"write":   oneStep,
+	} {
+		t.Run(op, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				unknown := typedActivationError(t, codes.Unavailable, pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_UNKNOWN_WRITE_OUTCOME)
+				runtime := &outageRuntime{}
+				runtime.fail = func(sent string, send int) (error, bool) {
+					if sent == op && send <= 5 {
+						return unknown, false
+					}
+					return nil, false
+				}
+				var capabilities []string
+				if op == "write" {
+					capabilities = append(capabilities, activationWritesV1Capability)
+				}
+				if err := runPullJob(t, t.Context(), runtime, handler, capabilities...); err != nil || strings.Contains(runtime.recorded(), "run.failed") {
+					t.Fatalf("job = %v, journal = %s", err, runtime.recorded())
+				}
+				if sends := len(runtime.sends(op)); sends != 6 {
+					t.Fatalf("sent %d times, want 6", sends)
+				}
+			})
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		conflict := typedActivationError(t, codes.Unavailable, pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_PAYLOAD_CONFLICT)
+		runtime := &outageRuntime{}
+		runtime.fail = func(op string, _ int) (error, bool) {
+			if op == "complete" {
+				return conflict, false
+			}
+			return nil, false
+		}
+		_ = runPullJob(t, t.Context(), runtime, oneStep)
+		if sends := len(runtime.sends("complete")); sends != 1 {
+			t.Fatalf("a decided answer was asked for %d times", sends)
 		}
 	})
 }
@@ -463,7 +566,7 @@ func TestFlushKeepsWhatWasNotRecorded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runtime := &outageRuntime{}
 		runtime.fail = func(op string, send int) (error, bool) {
-			if send >= 2 && time.Since(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)) < 30*time.Second {
+			if send >= 2 && time.Since(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)) < activationRetryFor+5*time.Second {
 				return errNotSent, false
 			}
 			return nil, false
