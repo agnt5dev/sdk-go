@@ -87,7 +87,7 @@ func callThroughOutage[R any](ctx context.Context, call func(context.Context) (R
 	ctx = withActivationRetry(ctx)
 	for sends := 1; ; sends++ {
 		response, err := call(ctx)
-		if err == nil || !isRetryableActivationRPCError(err) && !isSealedSegment(err) || !waitToSendAgain(ctx, sends) {
+		if err == nil || !isRetryableActivationRPCError(err) && !isSealedSegment(err) && !isLeaseRecordSettling(err) || !waitToSendAgain(ctx, sends) {
 			return response, err
 		}
 	}
@@ -105,6 +105,18 @@ func isSealedSegment(err error) bool {
 	grpcStatus, ok := status.FromError(err)
 	return ok && grpcStatus.Code() == codes.FailedPrecondition &&
 		grpcStatus.Message() == "segment sealed" && len(grpcStatus.Proto().GetDetails()) == 0
+}
+
+// isLeaseRecordSettling reports whether the runtime couldn't take a step's
+// result yet, because the run's latest lease renewal still waits for its
+// replicas, as just after a partition changed leader. The runtime reads the
+// lease before it writes the result, and a repeat is harmless anyway. INTERNAL
+// is otherwise final, so only the runtime's whole, untyped answer counts.
+func isLeaseRecordSettling(err error) bool {
+	grpcStatus, ok := status.FromError(err)
+	return ok && grpcStatus.Code() == codes.Internal &&
+		grpcStatus.Message() == "storage error: lease authority has an uncommitted journal transition" &&
+		len(grpcStatus.Proto().GetDetails()) == 0
 }
 
 // eventRetry says what to do with a batch of events that wasn't confirmed.

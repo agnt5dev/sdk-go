@@ -502,7 +502,7 @@ func (b *activationWriteBatcher) exchange(call []*runWriteBatch) {
 					queued.answer = activationWriteAnswer{err: &stepWritesUnsupportedError{mayHaveLanded: queued.mayHaveLanded}}
 				}
 			}
-		case isRetryableActivationRPCError(err):
+		case isRetryableActivationRPCError(err), isLeaseRecordSettling(err):
 			// The call's context is the batcher's own, so CANCELLED here is
 			// the runtime's. A write whose step was cancelled is dropped from
 			// the queue before the next call.

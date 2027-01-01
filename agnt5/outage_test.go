@@ -456,6 +456,63 @@ func TestClassicCallGoesAgainWhenTheSegmentIsSealed(t *testing.T) {
 	}
 }
 
+const leaseRecordSettling = "storage error: lease authority has an uncommitted journal transition"
+
+// Just after a partition changed leader, the run's latest lease renewal can
+// still wait for its replicas when a result arrives. The runtime says so with
+// the code it uses for its own faults.
+func TestStepCallGoesAgainWhileTheLeaseRecordSettles(t *testing.T) {
+	settling := status.Error(codes.Internal, leaseRecordSettling)
+	for _, op := range []string{"complete", "fail"} {
+		t.Run(op, func(t *testing.T) { requireStepCallGoesAgain(t, op, stepCallHandlers[op], settling) })
+	}
+	t.Run("write", func(t *testing.T) {
+		requireStepCallGoesAgain(t, "write", oneStep, settling, activationWritesV1Capability)
+	})
+}
+
+// Events may not come twice, so the answer isn't on the list they share.
+func TestOtherInternalErrorsOfAStepCallAreFinal(t *testing.T) {
+	typed, err := status.New(codes.Internal, leaseRecordSettling).WithDetails(&pb.ActivationErrorDetail{Code: pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_STALE_AUTHORITY})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isRetryableActivationRPCError(status.Error(codes.Internal, leaseRecordSettling)) {
+		t.Error("events would be sent again on it")
+	}
+	for name, refusal := range map[string]error{
+		"typed":       typed.Err(),
+		"no message":  status.Error(codes.Internal, ""),
+		"other fault": status.Error(codes.Internal, "storage error: disk full"),
+		"and more":    status.Error(codes.Internal, leaseRecordSettling+" at offset 7"),
+		"no prefix":   status.Error(codes.Internal, strings.TrimPrefix(leaseRecordSettling, "storage error: ")),
+		"other case":  status.Error(codes.Internal, strings.ToUpper(leaseRecordSettling)),
+		"other code":  status.Error(codes.DataLoss, leaseRecordSettling),
+	} {
+		for _, op := range []string{"complete", "fail", "write"} {
+			t.Run(name+"/"+op, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					runtime := &outageRuntime{}
+					runtime.fail = func(sent string, _ int) (error, bool) {
+						if sent == op {
+							return refusal, false
+						}
+						return nil, false
+					}
+					handler, capabilities := stepCallHandlers[op], []string(nil)
+					if op == "write" {
+						handler, capabilities = oneStep, []string{activationWritesV1Capability}
+					}
+					_ = runPullJob(t, t.Context(), runtime, handler, capabilities...)
+					if sends := len(runtime.sends(op)); sends != 1 {
+						t.Fatalf("%d sends, want one", sends)
+					}
+				})
+			})
+		}
+	}
+}
+
 // Every FAILED_PRECONDITION but a sealed segment is a decision.
 func TestOtherFailedPreconditionsOfAClassicCallAreFinal(t *testing.T) {
 	refusals := map[string]error{
