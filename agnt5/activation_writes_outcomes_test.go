@@ -3,9 +3,11 @@ package agnt5
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
@@ -197,33 +199,34 @@ func TestStepWriteNotAttemptedGoesAgain(t *testing.T) {
 	}
 }
 
-// A write still undecided once its sends run out has an unknown outcome,
-// and the error says which run and step, how many sends, why, and that it
-// may have been written.
-func TestStepWriteHasAnUnknownOutcomeOnceItsSendsRunOut(t *testing.T) {
-	client := &writesEngineClient{answer: answerWrites(func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult {
-		return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_RETRY, Message: "partition has no leader"}
-	})}
-	ctx := newWritesTestContext(client, "run-1", true)
-	seen := &attemptsSeen{}
-	_, err := Step(ctx, "load", seen.body("loaded"))
-	var activationErr *ActivationError
-	if !errors.As(err, &activationErr) || activationErr.Code != ActivationErrorUnknownOutcome || activationErr.Attempt != 1 ||
-		activationErr.ActivationID != stepActivationID("run-1", "step:load:0") {
-		t.Fatalf("err = %v, want an unknown outcome at attempt 1", err)
-	}
-	for _, want := range []string{"run run-1", `"step:load:0"`, "20 sends", "RETRY: partition has no leader", "may have been written"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("err = %q, want it to name %q", err, want)
+// A write that never settles ends the attempt, and the error says which run and
+// step, how many sends, why, and that it may have been written.
+func TestStepWriteThatNeverSettlesSaysWhy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		captureActivationWritesLog(t)
+		client := &writesEngineClient{answer: answerWrites(func(int, *pb.RunActivationWrites, *pb.ActivationWrite) *pb.ActivationWriteResult {
+			return &pb.ActivationWriteResult{Outcome: pb.ActivationWriteOutcome_ACTIVATION_WRITE_OUTCOME_RETRY, Message: "partition has no leader"}
+		})}
+		writer := newEngineEventWriter(client)
+		defer close(writer.streamOps)
+		ctx := newWritesTestContextOn(writer, "run-1", true)
+		seen := &attemptsSeen{}
+		_, err := Step(ctx, "load", seen.body("loaded"))
+		var activationErr *ActivationError
+		if !errors.As(err, &activationErr) || activationErr.Code != ActivationErrorStaleAuthority || activationErr.Attempt != 1 ||
+			activationErr.ActivationID != stepActivationID("run-1", "step:load:0") {
+			t.Fatalf("err = %v, want stale authority at attempt 1", err)
 		}
-	}
-	if len(seen.attempts) != 1 {
-		t.Fatalf("body ran %v, want once", seen.attempts)
-	}
-	// Twenty sends, the bound the Rust core uses, not the classic calls' six.
-	if writes, begins, completes := client.counts(); writes != 20 || begins != 0 || completes != 0 {
-		t.Fatalf("calls: writes=%d begins=%d completes=%d", writes, begins, completes)
-	}
+		writes, begins, completes := client.counts()
+		for _, want := range []string{"run run-1", `"step:load:0"`, fmt.Sprintf("sent %d times", writes), "RETRY: partition has no leader", "may have been written"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %q, want it to name %q", err, want)
+			}
+		}
+		if len(seen.attempts) != 1 || begins != 0 || completes != 0 {
+			t.Fatalf("body ran %v, begins=%d completes=%d", seen.attempts, begins, completes)
+		}
+	})
 }
 
 // A send that got no answer may have been recorded. When the runtime then

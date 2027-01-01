@@ -3,6 +3,7 @@ package agnt5
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -32,9 +33,15 @@ func pullCompletionLifecycleAdvertised() bool {
 // lifecycleFold buffers one run's lifecycle journal events while the handler
 // runs so the run's CompleteJob can carry them.
 type lifecycleFold struct {
-	mu      sync.Mutex
-	flushMu sync.Mutex
-	events  []journalEvent
+	mu     sync.Mutex
+	events []journalEvent
+	// flushing is held while events are sent ahead of a durable write. That
+	// can take as long as an outage, so waiting for it ends with the run.
+	flushing turns
+}
+
+func newLifecycleFold() *lifecycleFold {
+	return &lifecycleFold{flushing: make(turns, 1)}
 }
 
 func (f *lifecycleFold) push(events ...journalEvent) {
@@ -49,6 +56,24 @@ func (f *lifecycleFold) take() []journalEvent {
 	f.events = nil
 	f.mu.Unlock()
 	return events
+}
+
+// putBack returns events that were taken and not recorded to the front, ahead
+// of any that came since.
+func (f *lifecycleFold) putBack(events []journalEvent) {
+	if len(events) == 0 {
+		return
+	}
+	f.mu.Lock()
+	f.events = append(slices.Clip(events), f.events...)
+	f.mu.Unlock()
+}
+
+// flush sends everything held, and keeps what wasn't recorded.
+func (f *lifecycleFold) flush(ctx context.Context, w *Worker, retry eventRetry) error {
+	left, err := w.sendEvents(ctx, f.take(), retry)
+	f.putBack(left)
+	return err
 }
 
 func (w *Worker) pullCompletionLifecycleEnabled() bool {
@@ -68,7 +93,7 @@ func (w *Worker) beginLifecycleFold(runID string) {
 	if w.lifecycleFolds == nil {
 		w.lifecycleFolds = make(map[string]*lifecycleFold)
 	}
-	w.lifecycleFolds[runID] = &lifecycleFold{}
+	w.lifecycleFolds[runID] = newLifecycleFold()
 	w.foldMu.Unlock()
 }
 
@@ -106,9 +131,12 @@ func (w *Worker) flushLifecycleFold(ctx context.Context, runID string) error {
 	if fold == nil {
 		return nil
 	}
-	fold.flushMu.Lock()
-	defer fold.flushMu.Unlock()
-	return w.writeEventsDirect(ctx, fold.take())
+	done, err := fold.flushing.take(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return fold.flush(ctx, w, sendEventsOnce)
 }
 
 // foldEvents routes events whose run is being folded into its buffer and
@@ -168,15 +196,20 @@ type foldingCheckpointWriter struct {
 	inner  stepCheckpointWriter
 }
 
-func (f *foldingCheckpointWriter) withLifecycleFlush(ctx context.Context, operation func() error) error {
+// withLifecycleFlush sends the run's held events, as often as retry allows, and
+// then runs operation.
+func (f *foldingCheckpointWriter) withLifecycleFlush(ctx context.Context, retry eventRetry, operation func(context.Context) error) error {
 	fold := f.worker.lifecycleFoldFor(f.runID)
 	if fold == nil {
-		return operation()
+		return operation(ctx)
 	}
-	fold.flushMu.Lock()
-	defer fold.flushMu.Unlock()
+	done, err := fold.flushing.take(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 
-	if runCtx, ok := ctx.(*Context); ok {
+	if runCtx, ok := ctx.Value(stateAuthorityContextKey).(*Context); ok {
 		events := runCtx.takeEvents()
 		if len(events) > 0 {
 			_, err := f.worker.flushInvocationEvents(
@@ -192,10 +225,10 @@ func (f *foldingCheckpointWriter) withLifecycleFlush(ctx context.Context, operat
 			}
 		}
 	}
-	if err := f.worker.writeEventsDirect(ctx, fold.take()); err != nil {
+	if err := fold.flush(ctx, f.worker, retry); err != nil {
 		return err
 	}
-	return operation()
+	return operation(ctx)
 }
 
 // FindByStepKey only reads, so there is nothing to flush before it.
@@ -205,7 +238,7 @@ func (f *foldingCheckpointWriter) FindByStepKey(ctx context.Context, req *pb.Fin
 
 func (f *foldingCheckpointWriter) Checkpoint(ctx context.Context, req *pb.CheckpointRequest) (*pb.CheckpointResponse, error) {
 	var response *pb.CheckpointResponse
-	err := f.withLifecycleFlush(ctx, func() (err error) {
+	err := f.withLifecycleFlush(ctx, sendEventsOnce, func(ctx context.Context) (err error) {
 		response, err = f.inner.Checkpoint(ctx, req)
 		return err
 	})
@@ -222,7 +255,7 @@ type foldingActivationWriter struct {
 
 func (f *foldingActivationWriter) BeginActivation(ctx context.Context, req *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {
 	var response *pb.BeginActivationResponse
-	err := f.withLifecycleFlush(ctx, func() (err error) {
+	err := f.withLifecycleFlush(withActivationRetry(ctx), sendEventsThroughOutage, func(ctx context.Context) (err error) {
 		response, err = f.activations.BeginActivation(ctx, req)
 		return err
 	})
@@ -231,7 +264,7 @@ func (f *foldingActivationWriter) BeginActivation(ctx context.Context, req *pb.B
 
 func (f *foldingActivationWriter) CompleteActivation(ctx context.Context, req *pb.CompleteActivationRequest) (*pb.CompleteActivationResponse, error) {
 	var response *pb.CompleteActivationResponse
-	err := f.withLifecycleFlush(ctx, func() (err error) {
+	err := f.withLifecycleFlush(withActivationRetry(ctx), sendEventsThroughOutage, func(ctx context.Context) (err error) {
 		response, err = f.activations.CompleteActivation(ctx, req)
 		return err
 	})
@@ -240,7 +273,7 @@ func (f *foldingActivationWriter) CompleteActivation(ctx context.Context, req *p
 
 func (f *foldingActivationWriter) FailActivation(ctx context.Context, req *pb.FailActivationRequest) (*pb.FailActivationResponse, error) {
 	var response *pb.FailActivationResponse
-	err := f.withLifecycleFlush(ctx, func() (err error) {
+	err := f.withLifecycleFlush(withActivationRetry(ctx), sendEventsThroughOutage, func(ctx context.Context) (err error) {
 		response, err = f.activations.FailActivation(ctx, req)
 		return err
 	})
@@ -262,7 +295,7 @@ func (f *foldingActivationWriter) queueActivationWrite(ctx context.Context, targ
 		return activationWriteFailed(errActivationWritesUnsupported)
 	}
 	var wait activationWriteWait
-	if err := f.withLifecycleFlush(ctx, func() error {
+	if err := f.withLifecycleFlush(ctx, sendEventsUntilRecorded, func(ctx context.Context) error {
 		wait = recorder.queueActivationWrite(ctx, target, write)
 		return nil
 	}); err != nil {

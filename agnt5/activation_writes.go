@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"os"
 	"strings"
 	"sync"
@@ -57,10 +56,6 @@ const (
 	// up only its own runs; past the bound, ready writes wait and go together.
 	maxActivationWriteCallsInFlight = 8
 	activationWriteCallTimeout      = 30 * time.Second
-	// maxActivationWriteSends is how many calls may carry one write before it
-	// ends UNKNOWN_OUTCOME, the bound the Rust core uses. A call refused as
-	// too big decided nothing and doesn't count.
-	maxActivationWriteSends = 20
 )
 
 // errActivationWritesUnsupported means the runtime does not serve
@@ -123,8 +118,8 @@ func (t activationWriteTarget) key() string {
 // stepWriteRecorder records steps with WriteActivations. WriteActivation
 // returns only a decided result: WRITTEN, REPLAYED, DECIDED or REFUSED. A
 // runtime that does not take the write is an error matching
-// errActivationWritesUnsupported, and a write still undecided once its
-// resends run out is an UNKNOWN_OUTCOME ActivationError.
+// errActivationWritesUnsupported. An undecided write goes again until its
+// context ends.
 type stepWriteRecorder interface {
 	WriteActivation(context.Context, activationWriteTarget, *pb.ActivationWrite) (*pb.ActivationWriteResult, error)
 	// queueActivationWrite queues the write behind the run's earlier ones and
@@ -156,7 +151,7 @@ type activationWriteBatcher struct {
 	offReason string
 
 	// maxCalls and resendDelay default to maxActivationWriteCallsInFlight and
-	// activationWriteResendDelay; tests narrow them.
+	// resendDelay; tests narrow them.
 	maxCalls    int
 	resendDelay func(sends int) time.Duration
 
@@ -189,14 +184,22 @@ type queuedActivationWrite struct {
 	// sends counts the calls that carried the write. mayHaveLanded is set
 	// once one of them ended without an answer for it: RETRY, an unavailable
 	// runtime or a timeout. lastCause is why the latest send didn't decide it.
-	sends         int
-	mayHaveLanded bool
-	lastCause     string
-	lastErr       error
+	writeProgress
+	// seen is the progress after the latest call, and inCall says that one
+	// carries the write now. The batcher's lock guards both.
+	seen   writeProgress
+	inCall bool
 
 	// The current call's answer, or again when the write goes once more.
 	answer activationWriteAnswer
 	again  bool
+}
+
+type writeProgress struct {
+	sends         int
+	mayHaveLanded bool
+	lastCause     string
+	lastErr       error
 }
 
 type activationWriteAnswer struct {
@@ -245,14 +248,6 @@ func (b *activationWriteBatcher) whyOff() string {
 	return b.offReason
 }
 
-// activationWriteResendDelay is how long a run waits before writes that went
-// unanswered go again. The jitter keeps the runs of a partition that moved
-// from all coming back at the same moment.
-func activationWriteResendDelay(sends int) time.Duration {
-	base := time.Duration(max(sends, 1)) * 100 * time.Millisecond
-	return base/2 + rand.N(base)
-}
-
 // submit queues one write and waits for its decided result. A write that
 // goes again carries the same bytes, so a send that landed answers REPLAYED.
 func (b *activationWriteBatcher) submit(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
@@ -284,8 +279,17 @@ func (b *activationWriteBatcher) queue(ctx context.Context, target activationWri
 		case answer := <-queued.done:
 			return answer.result, answer.err
 		case <-ctx.Done():
-			return nil, ctx.Err()
 		}
+		select {
+		case answer := <-queued.done:
+			// It was decided at the same moment.
+			return answer.result, answer.err
+		default:
+		}
+		if context.Cause(ctx) == errStepWriteUnsettled {
+			return nil, b.unsettled(queued)
+		}
+		return nil, ctx.Err()
 	}
 }
 
@@ -350,10 +354,9 @@ func (b *activationWriteBatcher) takeCallLocked() []*runWriteBatch {
 		var taken []*queuedActivationWrite
 		for len(run.queued) > 0 {
 			next := run.queued[0]
-			if err := next.ctx.Err(); err != nil {
+			if next.ctx.Err() != nil {
 				// Its step stopped waiting for it, so it need not go.
 				run.queued = run.queued[1:]
-				next.done <- activationWriteAnswer{err: err}
 				continue
 			}
 			if count > 0 && (count >= maxActivationWritesPerCall || bytes+next.size > maxActivationWriteBytesPerCall) {
@@ -361,6 +364,7 @@ func (b *activationWriteBatcher) takeCallLocked() []*runWriteBatch {
 				break
 			}
 			run.queued = run.queued[1:]
+			next.inCall = true
 			taken = append(taken, next)
 			count++
 			bytes += next.size
@@ -398,15 +402,13 @@ func (b *activationWriteBatcher) send(call []*runWriteBatch) {
 		var again []*queuedActivationWrite
 		sends := 0
 		for _, queued := range batch.writes {
+			queued.inCall = false
+			queued.seen = queued.writeProgress
 			if !queued.again {
 				queued.done <- queued.answer
 				continue
 			}
 			queued.again = false
-			if queued.sends >= maxActivationWriteSends {
-				queued.done <- queued.unknownOutcome()
-				continue
-			}
 			again = append(again, queued)
 			sends = max(sends, queued.sends)
 		}
@@ -423,7 +425,7 @@ func (b *activationWriteBatcher) send(call []*runWriteBatch) {
 		run.waiting = true
 		delay := b.resendDelay
 		if delay == nil {
-			delay = activationWriteResendDelay
+			delay = resendDelay
 		}
 		time.AfterFunc(delay(sends), func() {
 			b.mu.Lock()
@@ -437,12 +439,39 @@ func (b *activationWriteBatcher) send(call []*runWriteBatch) {
 	b.dispatchLocked()
 }
 
+// stepWriteCallContext bounds one call, and ends it early when no step waits
+// for it any more. A call carries the writes of several runs, so it can't end
+// with any one of them.
+func stepWriteCallContext(call []*runWriteBatch) (context.Context, func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), activationWriteCallTimeout)
+	var waiting atomic.Int64
+	for _, batch := range call {
+		waiting.Add(int64(len(batch.writes)))
+	}
+	var stops []func() bool
+	for _, batch := range call {
+		for _, queued := range batch.writes {
+			stops = append(stops, context.AfterFunc(queued.ctx, func() {
+				if waiting.Add(-1) == 0 {
+					cancel()
+				}
+			}))
+		}
+	}
+	return ctx, func() {
+		for _, stop := range stops {
+			stop()
+		}
+		cancel()
+	}
+}
+
 // exchange sends one call and sets each write's answer, or marks it to go
 // again. It runs outside the lock: the writes belong to this call until send
 // takes them back.
 func (b *activationWriteBatcher) exchange(call []*runWriteBatch) {
 	request := buildWriteActivationsRequest(call)
-	ctx, cancel := context.WithTimeout(context.Background(), activationWriteCallTimeout)
+	ctx, cancel := stepWriteCallContext(call)
 	response, err := b.client.WriteActivations(ctx, request)
 	cancel()
 	total := 0
@@ -473,7 +502,7 @@ func (b *activationWriteBatcher) exchange(call []*runWriteBatch) {
 					queued.answer = activationWriteAnswer{err: &stepWritesUnsupportedError{mayHaveLanded: queued.mayHaveLanded}}
 				}
 			}
-		case isRetryableActivationRPCError(err):
+		case isRetryableActivationRPCError(err), isLeaseRecordSettling(err):
 			// The call's context is the batcher's own, so CANCELLED here is
 			// the runtime's. A write whose step was cancelled is dropped from
 			// the queue before the next call.
@@ -558,16 +587,40 @@ func (b *activationWriteBatcher) exchangeHalves(call []*runWriteBatch) {
 	b.exchange([]*runWriteBatch{{run: batch.run, writes: batch.writes[half:]}})
 }
 
-// unknownOutcome is the answer for a write still undecided after every send.
-func (q *queuedActivationWrite) unknownOutcome() activationWriteAnswer {
-	begin := q.write.GetBegin()
-	message := fmt.Sprintf("step write for run %s, step %q was not decided after %d sends; last: %s",
-		q.target.RunID, begin.GetStableKey(), q.sends, q.lastCause)
-	if q.mayHaveLanded {
+// unsettled says how far a write got that its step no longer waits for.
+func (b *activationWriteBatcher) unsettled(q *queuedActivationWrite) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	message := fmt.Sprintf("the write was sent %d times", q.seen.sends)
+	if q.inCall {
+		message += " and is being sent again"
+	}
+	if q.seen.lastCause != "" {
+		message += "; last: " + q.seen.lastCause
+	}
+	if q.seen.mayHaveLanded || q.inCall {
 		message += "; it may have been written"
 	}
-	id := activationID(q.target.ProjectID, q.target.RunID, begin.GetParentActivationId(), begin.GetKind(), begin.GetStableKey())
-	return activationWriteAnswer{err: newActivationError(ActivationErrorUnknownOutcome, message, id, q.write.GetAttempt(), q.lastErr)}
+	return &unsettledWriteError{message: message, cause: q.seen.lastErr}
+}
+
+type unsettledWriteError struct {
+	message string
+	cause   error
+}
+
+func (e *unsettledWriteError) Error() string { return e.message }
+func (e *unsettledWriteError) Unwrap() error { return e.cause }
+
+// unsettledStepWrite is what the steps of an attempt get from the moment one of
+// them couldn't be recorded. STALE_AUTHORITY is what they would get had the run
+// gone to another worker, which is what happens next.
+func unsettledStepWrite(target activationWriteTarget, write *pb.ActivationWrite, cause error) error {
+	begin := write.GetBegin()
+	message := fmt.Sprintf("step %q of run %s could not be recorded in %v, so this attempt ends without reporting a failure: %v",
+		begin.GetStableKey(), target.RunID, stepWriteSettleFor, cause)
+	id := activationID(target.ProjectID, target.RunID, begin.GetParentActivationId(), begin.GetKind(), begin.GetStableKey())
+	return newActivationError(ActivationErrorStaleAuthority, message, id, write.GetAttempt(), cause)
 }
 
 // buildWriteActivationsRequest puts one session's runs into a request, in

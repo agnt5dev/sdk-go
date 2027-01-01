@@ -158,7 +158,7 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 		body:             &stepBody{},
 	}
 	if writer, ok := checkpointWriter.(stepActivationWriter); ok {
-		ctx.activationWriter = &trackingActivationWriter{stepActivationWriter: writer, activity: ctx.shared.activity}
+		ctx.activationWriter = &trackingActivationWriter{stepActivationWriter: writer, activity: ctx.shared.activity, attempt: runAttemptFrom(parent)}
 	}
 	if inv.mayHaveCheckpoints {
 		ctx.shared.earlier.workflowGoroutine = goroutine.ID()

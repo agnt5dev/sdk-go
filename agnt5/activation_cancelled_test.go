@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
 	"google.golang.org/grpc"
@@ -174,16 +176,21 @@ func TestCallersCancellationStopsAStepWrite(t *testing.T) {
 // A node that stays hung leaves the outcome unknown. Nobody cancelled the
 // step, so it must not be reported as cancelled.
 func TestClassicStepOnANodeThatStaysHungHasAnUnknownOutcome(t *testing.T) {
-	client := &hungNodeClient{hung: 100}
-	ctx := newWritesTestContext(client, "run-1", false)
-	seen := &attemptsSeen{}
-	_, err := Step(ctx, "load", seen.body("loaded"))
-	if !errors.Is(err, ErrActivationUnknownOutcome) || errors.Is(err, ErrActivationCancelled) || len(seen.attempts) != 0 {
-		t.Fatalf("err = %v after runs %v, want an unknown outcome before the body", err, seen.attempts)
-	}
-	if _, begins, _ := client.counts(); begins != activationRPCAttempts {
-		t.Fatalf("begins = %d, want %d", begins, activationRPCAttempts)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		client := &hungNodeClient{hung: 1000}
+		writer := newFastWriter(client)
+		defer close(writer.streamOps)
+		ctx := newWritesTestContextOn(writer, "run-1", false)
+		seen := &attemptsSeen{}
+		start := time.Now()
+		_, err := Step(ctx, "load", seen.body("loaded"))
+		if !errors.Is(err, ErrActivationUnknownOutcome) || errors.Is(err, ErrActivationCancelled) || len(seen.attempts) != 0 {
+			t.Fatalf("err = %v after runs %v, want an unknown outcome before the body", err, seen.attempts)
+		}
+		if took := time.Since(start); took != activationRetryFor {
+			t.Fatalf("gave up after %v, want %v", took, activationRetryFor)
+		}
+	})
 }
 
 // A closed connection also reads as CANCELLED, but it won't come back, so
