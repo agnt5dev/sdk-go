@@ -29,6 +29,18 @@ const (
 	agentJudgeSystemPrompt    = "You are an AGNT5 agent-as-a-judge evaluator. Inspect the structured evidence, trace-eval context, tool-call trajectory, peer scores, and task input before returning a verdict. Do not assume facts that are not present in the provided evidence. If evidence is missing or inconclusive, lower the score and explain the gap. Return only the requested JSON verdict."
 )
 
+// agentJudgeScorePrompt is added when the judge scores directly. A judge with
+// choice_scores is asked for a label instead. Keep it identical in the Python,
+// TypeScript and Go SDKs.
+const agentJudgeScorePrompt = `
+
+Respond with a JSON object containing:
+- "score": a number between 0.0 and 1.0, where 1.0 is fully acceptable and 0.0 is a failure
+- "passed": boolean (true if score >= 0.7)
+- "explanation": brief explanation of your verdict, citing the evidence that decided it
+
+Respond ONLY with the JSON object, no other text.`
+
 type judgeModelContextKey struct{}
 
 // WithLLMJudgeModel injects a deterministic or custom model for built-in judge scorers.
@@ -55,6 +67,12 @@ func runJudgeBuiltIn(ctx context.Context, name string, request ScorerRequest) (S
 }
 
 func runLLMJudge(ctx context.Context, request ScorerRequest) (ScorerResult, error) {
+	return runLLMJudgeOnScale(ctx, request, false)
+}
+
+// runLLMJudgeOnScale runs the judge. With rejectOutOfRangeScore, a score outside
+// 0 to 1 is an error instead of being capped.
+func runLLMJudgeOnScale(ctx context.Context, request ScorerRequest, rejectOutOfRangeScore bool) (ScorerResult, error) {
 	configFailure := func(result ScorerResult) (ScorerResult, error) {
 		if request.Config["choice_scores"] != nil {
 			return ScorerResult{}, fmt.Errorf("judge configuration error: %s", result.Explanation)
@@ -128,7 +146,11 @@ func runLLMJudge(ctx context.Context, request ScorerRequest) (ScorerResult, erro
 		// scorer error instead of a misleading result (AGNT5-1374).
 		return ScorerResult{}, fmt.Errorf("llm_judge: model call failed: %w", err)
 	}
-	result, hasScore, hasPassed := parseLLMJudgeResponse(response.Content)
+	result, rawScore, hasScore, hasPassed := parseLLMJudgeResponse(response.Content)
+	// With choice_scores the label decides, not this number.
+	if rejectOutOfRangeScore && len(choiceScores) == 0 && (rawScore < 0 || rawScore > 1) {
+		return ScorerResult{}, fmt.Errorf("judge score must be between 0 and 1, got %v", rawScore)
+	}
 	return applyJudgeChoiceScores(result, choiceScores, hasScore, hasPassed)
 }
 
@@ -384,23 +406,26 @@ func judgeLanguageModel(ctx context.Context, provider, modelName string) (Langua
 	}
 }
 
-func parseLLMJudgeResponse(content string) (ScorerResult, bool, bool) {
+// parseLLMJudgeResponse returns the verdict with its score capped to 0 to 1, the
+// score as the model gave it, and whether the reply had a score and a passed.
+func parseLLMJudgeResponse(content string) (ScorerResult, float64, bool, bool) {
 	jsonText := extractJudgeJSON(content)
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(jsonText), &parsed); err != nil {
-		return ScorerResult{Score: 0, Passed: false, Label: "parse_error", Explanation: "Could not parse LLM response: " + content, Metadata: map[string]any{"raw_response": content, "error": err.Error()}}, false, false
+		return ScorerResult{Score: 0, Passed: false, Label: "parse_error", Explanation: "Could not parse LLM response: " + content, Metadata: map[string]any{"raw_response": content, "error": err.Error()}}, 0, false, false
 	}
 	if parsed == nil {
-		return ScorerResult{Label: "parse_error", Explanation: "Judge response must be a JSON object"}, false, false
+		return ScorerResult{Label: "parse_error", Explanation: "Judge response must be a JSON object"}, 0, false, false
 	}
 	score, hasScore := scorerFloat(parsed["score"])
 	if raw, exists := parsed["score"]; exists && raw != nil && (!hasScore || math.IsNaN(score) || math.IsInf(score, 0)) {
-		return ScorerResult{Label: "parse_error", Explanation: "Judge score must be finite"}, false, false
+		return ScorerResult{Label: "parse_error", Explanation: "Judge score must be finite"}, 0, false, false
 	}
+	rawScore := score
 	score = maxFloat(0, minFloat(1, score))
 	passed, hasPassed := parsed["passed"].(bool)
 	if raw, exists := parsed["passed"]; exists && raw != nil && !hasPassed {
-		return ScorerResult{Label: "parse_error", Explanation: "Judge passed must be a boolean"}, false, false
+		return ScorerResult{Label: "parse_error", Explanation: "Judge passed must be a boolean"}, 0, false, false
 	}
 	if !hasPassed {
 		passed = score >= .7
@@ -417,7 +442,7 @@ func parseLLMJudgeResponse(content string) (ScorerResult, bool, bool) {
 	if len(extras) > 0 {
 		result.Metadata = extras
 	}
-	return result, hasScore, hasPassed
+	return result, rawScore, hasScore, hasPassed
 }
 
 func extractJudgeJSON(content string) string {
@@ -624,9 +649,18 @@ func runAgentJudge(ctx context.Context, request ScorerRequest) (ScorerResult, er
 	sources := sortedMapKeys(evidence)
 	criteria := stringConfigDefault(config, "criteria", agentJudgeDefaultCriteria)
 	request.Config = judgePresetConfig(config, criteria, true)
-	request.Config["system_prompt"] = stringConfigDefault(config, "system_prompt", agentJudgeSystemPrompt)
+	for _, key := range []string{"choice_scores", "output_schema", "use_cot"} {
+		if value := config[key]; value != nil {
+			request.Config[key] = value
+		}
+	}
+	systemPrompt := agentJudgeSystemPrompt
+	if config["choice_scores"] == nil {
+		systemPrompt += agentJudgeScorePrompt
+	}
+	request.Config["system_prompt"] = stringConfigDefault(config, "system_prompt", systemPrompt)
 	request.Config["context_data"] = map[string]any{"agent_judge_evidence": truncateJudgeEvidence(evidence, judgeMaxEvidenceChars(config))}
-	result, err := runLLMJudge(ctx, request)
+	result, err := runLLMJudgeOnScale(ctx, request, true)
 	if err != nil {
 		return ScorerResult{}, err
 	}

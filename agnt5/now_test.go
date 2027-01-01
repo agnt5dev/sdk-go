@@ -346,6 +346,10 @@ func (j *stepKeyJournal) Checkpoint(_ context.Context, request *pb.CheckpointReq
 	return &pb.CheckpointResponse{Success: true}, nil
 }
 
+func (*stepKeyJournal) FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return &pb.FindByStepKeyResponse{}, nil
+}
+
 func TestNowWithoutDurableActivations(t *testing.T) {
 	j := &stepKeyJournal{done: map[string][]byte{}}
 	run := func(steady time.Duration) (reads []time.Time) {
@@ -360,7 +364,7 @@ func TestNowWithoutDurableActivations(t *testing.T) {
 		return append(reads, mustNow(t, ctx))
 	}
 	first := run(0)
-	want := []string{"now:clock:0", "step:load:0/now:clock:0", "step:load:0", "now:clock:1"}
+	want := []string{"now:clock:0", "11:step:load:0/now:clock:0", "step:load:0", "now:clock:1"}
 	if !reflect.DeepEqual(j.keys, want) {
 		t.Fatalf("keys = %v, want %v", j.keys, want)
 	}

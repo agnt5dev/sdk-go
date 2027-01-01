@@ -28,6 +28,10 @@ func (w *recordingCheckpointWriter) Checkpoint(_ context.Context, req *pb.Checkp
 	return &pb.CheckpointResponse{Success: true}, nil
 }
 
+func (*recordingCheckpointWriter) FindByStepKey(context.Context, *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return &pb.FindByStepKeyResponse{}, nil
+}
+
 func TestStepWritesRuntimeCheckpoints(t *testing.T) {
 	writer := &recordingCheckpointWriter{}
 	ctx := newContext(context.Background(), Invocation{

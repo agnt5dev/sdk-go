@@ -488,6 +488,9 @@ func checkMediaType(mediaType string) error {
 // record can't hold. Messages without parts are returned as they are, so
 // their events don't change.
 func eventMessages(messages []Message) any {
+	// Kept thinking is encrypted: it says nothing to a reader and can push the
+	// record past its size limit.
+	messages, _ = messagesWithoutThinking(messages)
 	if !hasParts(messages) {
 		return messages
 	}

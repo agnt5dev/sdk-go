@@ -107,8 +107,9 @@ func WithDurableActivationMode(mode DurableActivationMode) WorkerOption {
 }
 
 // WithDurableActivationArtifact supplies the immutable deployed artifact
-// SHA-256 used in activation definition identity. Managed runtimes normally
-// inject this value; local E2E workers may set it explicitly.
+// SHA-256 used in activation definition identity. Leave it out: the worker
+// derives it from its deployment ID. A value that doesn't match the deployment
+// makes the worker refuse steps and pauses.
 func WithDurableActivationArtifact(sha256 string) WorkerOption {
 	return func(w *Worker) {
 		if sha256 != "" {

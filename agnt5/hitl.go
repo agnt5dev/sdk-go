@@ -40,6 +40,9 @@ type UserInputRequest struct {
 // WaitingForUserInputError marks an invocation as waiting for user input.
 type WaitingForUserInputError struct {
 	Request UserInputRequest
+	// pause is the metadata of the workflow.paused event, which comes back with
+	// the answer.
+	pause map[string]string
 }
 
 func (e *WaitingForUserInputError) Error() string {
@@ -59,6 +62,25 @@ func IsWaitingForUserInput(err error) bool {
 // approval.requested and workflow.paused before returning WaitingForUserInputError.
 // Inside a durable tool call or a delegated agent, where a run cannot pause, it
 // returns a ToolCannotPauseError and asks nothing.
+//
+// Questions are told apart by their order: in the workflow, and in each step by
+// itself. So a run must ask them in the same order each time it is resumed, and
+// questions asked at the same time belong in a step each.
+//
+// When a step with retries is tried again, a question with the same text, type
+// and options has the answer it got before. Another one is asked. That is for
+// questions the step asks itself, and for those in a step inside it that hasn't
+// finished. One that finished keeps its result and asks nothing, also when what
+// it asks about has changed. So put what an approval depends on, such as the
+// amount, in the inner step's key (StepWithKey). Do the same for a step that asks
+// and is called from a goroutine: without a key, it asks again in each try, and
+// a resumed run can read the first answer.
+//
+// Two limits in a step with retries. When a worker is lost right after a try
+// failed, before the run paused again, the next question asked in the same place
+// can get an answer from before that failure, also if it asks something else. And
+// a model called inside the step with the workflow's context, not the one that the
+// step's function gets, can still lose a no that a later try got.
 func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	if c.cannotPause != nil {
 		return "", c.cannotPause
@@ -69,8 +91,19 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	if request.Type == "" {
 		request.Type = HITLText
 	}
-	pauseIndex := c.nextPauseIndex()
-	if response, ok := c.userResponse(pauseIndex); ok {
+	asked, err := c.nextQuestion(request)
+	if err != nil {
+		return "", err
+	}
+	pauseIndex, answer, answered, err := c.answerTo(asked)
+	if err != nil {
+		return "", err
+	}
+	if answered {
+		response := ""
+		if answer != nil {
+			response = *answer
+		}
 		c.emitHITLResume(pauseIndex, response)
 		return response, nil
 	}
@@ -166,7 +199,7 @@ func (c *Context) AskUser(request UserInputRequest) (string, error) {
 	// they cannot overwrite the correlation metadata of post-resume children.
 	workflowPaused.Metadata = cloneStringMap(metadata)
 	_ = c.Emit(workflowPaused)
-	return "", &WaitingForUserInputError{Request: request}
+	return "", &WaitingForUserInputError{Request: request, pause: metadata}
 }
 
 func (c *Context) emitHITLResume(pauseIndex int, response string) {
@@ -270,39 +303,35 @@ func (c *Context) RequestApproval(prompt string, metadata map[string]any) (bool,
 	return strings.EqualFold(response, "approve") || strings.EqualFold(response, "approved") || strings.EqualFold(response, "yes"), nil
 }
 
-func (c *Context) nextPauseIndex() int {
-	c.shared.hitlMu.Lock()
-	defer c.shared.hitlMu.Unlock()
-	idx := c.shared.pauseIndex
-	c.shared.pauseIndex++
-	return idx
-}
-
-func (c *Context) userResponse(pauseIndex int) (string, bool) {
-	c.shared.hitlMu.Lock()
-	defer c.shared.hitlMu.Unlock()
-	response, ok := c.shared.userResponses[pauseIndex]
-	if !ok {
-		return "", false
-	}
-	if response == nil {
-		return "", true
-	}
-	return *response, true
-}
-
 func (c *Context) loadReplayMetadata(metadata map[string]string) {
 	if len(metadata) == 0 {
 		return
 	}
-	// A sleep's continuation holds the answers given before it, which the
-	// timer's dispatch doesn't otherwise carry. Answers in the metadata are as
-	// new or newer, so they load after it.
-	if continuation, ok := decodeDurableContinuation(metadata); ok && len(continuation.StepEvents) > 0 {
-		c.loadStepEvents(string(continuation.StepEvents))
+	// The runtime keeps what each pause saved until another of its kind replaces
+	// it. So a timer's dispatch still has what the last question saved, beside the
+	// sleep's continuation, and an answer's can still have the continuation of an
+	// earlier sleep. An answer comes with user_response. The newer of the two
+	// loads last.
+	//
+	// Some runtimes also send the old answer after a timer. So loading must not
+	// depend on the order: it takes everything that either has, and the larger
+	// count. The newer one has all that the older one had, and counts only grow.
+	fromQuestion := func() {
+		c.loadStepEvents(metadata["step_events"])
+		c.loadCompletedSteps(metadata["completed_steps"])
 	}
-	c.loadStepEvents(metadata["step_events"])
-	c.loadCompletedSteps(metadata["completed_steps"])
+	fromSleep := func() {
+		continuation, _ := decodeDurableContinuation(metadata)
+		c.loadStepEvents(string(continuation.StepEvents))
+		c.loadCompletedSteps(string(continuation.CompletedSteps))
+	}
+	if _, answered := metadata["user_response"]; answered {
+		fromSleep()
+		fromQuestion()
+	} else {
+		fromQuestion()
+		fromSleep()
+	}
 	if raw, ok := metadata["user_response"]; ok {
 		pauseIndex := 0
 		if parsed, err := strconv.Atoi(metadata["pause_index"]); err == nil && parsed >= 0 {
@@ -325,6 +354,36 @@ func (c *Context) loadStepEvents(raw string) {
 			if err == nil && idx >= 0 {
 				c.shared.userResponses[idx] = value
 			}
+			number, isQuestion := strings.CutPrefix(key, questionKeyPrefix)
+			if idx, err := strconv.Atoi(number); isQuestion && err == nil && idx >= 0 && value != nil {
+				c.shared.questionIDs[idx] = *value
+			}
+			number, isAsked := strings.CutPrefix(key, askedKeyPrefix)
+			if idx, err := strconv.Atoi(number); isAsked && err == nil && idx >= 0 && value != nil {
+				c.shared.questionsAsked[idx] = *value
+			}
+			number, isUsed := strings.CutPrefix(key, usedKeyPrefix)
+			if idx, err := strconv.Atoi(number); isUsed && err == nil && idx >= 0 {
+				c.shared.answersUsed[idx] = true
+			}
+			number, isWithin := strings.CutPrefix(key, withinKeyPrefix)
+			if idx, err := strconv.Atoi(number); isWithin && err == nil && idx >= 0 && value != nil {
+				c.shared.questionsWithin[idx] = strings.Fields(*value)
+			}
+			call, isCall := strings.CutPrefix(key, callsKeyPrefix)
+			if parent, namespace, ok := strings.Cut(call, " "); isCall && ok && value != nil {
+				if count, err := strconv.Atoi(*value); err == nil && count > 0 {
+					counter := activationCounter{parentID: parent, namespace: namespace}
+					count = max(count, c.shared.callsBefore[counter])
+					c.shared.stepCounts[counter], c.shared.callsBefore[counter] = count, count
+				}
+			}
+			if first, isStep := strings.CutPrefix(key, againKeyPrefix); isStep && value != nil {
+				if times, err := strconv.Atoi(*value); err == nil && times > 0 {
+					c.shared.again[first] = innerAgain{times: max(times, c.shared.again[first].times)}
+				}
+			}
+			c.shared.triesCounted = c.shared.triesCounted || key == triesCountedKey
 		}
 		return
 	}
@@ -415,12 +474,52 @@ func (c *Context) pauseMetadata(
 func (c *Context) userResponsesJSON() string {
 	c.shared.hitlMu.Lock()
 	defer c.shared.hitlMu.Unlock()
-	if len(c.shared.userResponses) == 0 {
-		return ""
+	out := make(map[string]*string, len(c.shared.userResponses)+len(c.shared.questionIDs)+1)
+	if c.invocation.noCheckpoints {
+		began := durableActivationV1Capability
+		out[runBeganKey] = &began
 	}
-	out := make(map[string]*string, len(c.shared.userResponses))
 	for idx, response := range c.shared.userResponses {
 		out[strconv.Itoa(idx)] = response
+	}
+	counts := c.shared.triesCounted
+	for idx, id := range c.shared.questionIDs {
+		out[questionKeyPrefix+strconv.Itoa(idx)] = &id
+		// Also when the question was in a step that finishes before one with
+		// retries starts.
+		counts = counts || strings.Contains(id, ":")
+		if asked := c.shared.questionsAsked[idx]; asked != "" {
+			out[askedKeyPrefix+strconv.Itoa(idx)] = &asked
+		}
+		if within := strings.Join(c.shared.questionsWithin[idx], " "); within != "" {
+			out[withinKeyPrefix+strconv.Itoa(idx)] = &within
+		}
+		if c.shared.answersUsed[idx] {
+			used := "true"
+			out[usedKeyPrefix+strconv.Itoa(idx)] = &used
+		}
+	}
+	c.shared.stepMu.Lock()
+	defer c.shared.stepMu.Unlock()
+	for _, tries := range c.shared.tries {
+		counts = counts || len(tries.calls) > 0
+	}
+	if counts {
+		counted := "true"
+		out[triesCountedKey] = &counted
+	}
+	for first, again := range c.shared.again {
+		if again.times > 0 {
+			times := intString(again.times)
+			out[againKeyPrefix+first] = &times
+		}
+	}
+	for counter, count := range c.shared.callsBefore {
+		calls := intString(count)
+		out[callsKeyPrefix+counter.parentID+" "+counter.namespace] = &calls
+	}
+	if len(out) == 0 {
+		return ""
 	}
 	payload, err := json.Marshal(out)
 	if err != nil {

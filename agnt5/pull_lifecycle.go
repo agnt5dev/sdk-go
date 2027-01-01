@@ -198,6 +198,11 @@ func (f *foldingCheckpointWriter) withLifecycleFlush(ctx context.Context, operat
 	return operation()
 }
 
+// FindByStepKey only reads, so there is nothing to flush before it.
+func (f *foldingCheckpointWriter) FindByStepKey(ctx context.Context, req *pb.FindByStepKeyRequest) (*pb.FindByStepKeyResponse, error) {
+	return f.inner.FindByStepKey(ctx, req)
+}
+
 func (f *foldingCheckpointWriter) Checkpoint(ctx context.Context, req *pb.CheckpointRequest) (*pb.CheckpointResponse, error) {
 	var response *pb.CheckpointResponse
 	err := f.withLifecycleFlush(ctx, func() (err error) {

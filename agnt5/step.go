@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	pb "github.com/agnt5dev/sdk-go/internal/pb/api/v1"
+	"github.com/agnt5dev/sdk-go/internal/steperror"
 )
 
 // Step runs a named unit of work as a durable workflow step and memoizes its
@@ -25,10 +27,25 @@ import (
 //	})
 //
 // When name is a function registered with WithRetry, Step retries the closure
-// with that policy. A retried attempt runs the whole closure again, including
-// nested steps that are numbered by call order; give nested work an explicit
-// key (StepWithKey) when it must not run twice. Values the closure captures
-// are shared by every attempt, so do not change them before returning an error.
+// with that policy. A retried attempt runs the whole closure again. Steps inside
+// it that finished return their results, also after a worker is lost, and the one
+// that failed runs again. If the closure went on from that failure to another
+// step, it gets the failure again. Values the closure captures are shared by
+// every attempt, so do not change them before returning an error.
+//
+// All of this is for steps that the closure calls itself. They are known by name
+// and order, and calls from goroutines have no order. So steps that the closure
+// calls from goroutines run again in every attempt, whether they finished or
+// failed. So does a step that the closure calls itself, if a goroutine calls one
+// of the same name. Without keys, steps that share a name in either of these ways
+// can also get each other's result after a failed attempt and a pause or a lost
+// worker, so give them keys. To keep the result of one, give it a key
+// (StepWithKey). To try it again too, make it with NewStep and MaxAttempts.
+//
+// When a run is replayed, a step that failed returns its error again, inside an
+// *ActivationError. errors.Is then knows a sentinel by its type and text, because
+// a sentinel is another value in each process. So give each sentinel that you
+// check a text of its own.
 func Step[T any](ctx *Context, name string, fn func(*Context) (T, error)) (T, error) {
 	var zero T
 	if fn == nil {
@@ -83,23 +100,39 @@ func runStep[T any](ctx *Context, name, explicitKey string, input any, fn func(c
 	}
 	ctx, finishTelemetry := ctx.startTelemetrySpan("workflow.step." + name)
 	defer finishTelemetryScope(finishTelemetry, &err)
-	stepKey := ""
-	if explicitKey != "" {
-		stepKey = "step:" + name + ":" + explicitKey
-	} else {
-		stepKey = ctx.nextStepKey(name)
+	defer func() {
+		if err == nil {
+			ctx.finishedStep()
+		}
+	}()
+	stepKey, call := "step:"+name+":"+explicitKey, callNumber{}
+	if explicitKey == "" {
+		call = ctx.nextNumber("step:" + name)
+		stepKey += intString(call.number)
 	}
 	plan, activationEnabled, err := activationPlanForStep(ctx, stepKey, input)
 	if err != nil {
 		return zero, err
 	}
-	if policy != nil {
-		return runStepWithRetries(ctx, name, stepKey, plan, activationEnabled, fn, policy)
+	plan.numbered = explicitKey == ""
+	plan.earlierKey = stepKey
+	if plan.numbered && ctx.invocation.mayHaveCheckpoints {
+		plan.earlierNumber = call.inRun
+		plan.earlierKey = "step:" + name + ":" + intString(plan.earlierNumber)
 	}
-	if activationEnabled {
-		return runActivatedStep(ctx, name, stepKey, plan, fn)
+	run := func(ctx *Context, plan activationPlan) (T, error) {
+		if policy != nil {
+			return runStepWithRetries(ctx, name, stepKey, plan, activationEnabled, fn, policy)
+		}
+		if activationEnabled {
+			return runActivatedStep(ctx, name, stepKey, plan, fn)
+		}
+		return runLegacyStep(ctx, name, stepKey, fn)
 	}
-	return runLegacyStep(ctx, name, stepKey, fn)
+	if activationEnabled && plan.numbered && ctx.body.retried {
+		return runInnerStep(ctx, name, plan, run)
+	}
+	return run(ctx, plan)
 }
 
 // registeredRetryPolicy returns the retry policy the named function was
@@ -171,6 +204,9 @@ func runStepWithRetries[T any](ctx *Context, name, stepKey string, plan activati
 			scope := ctx.withParentCorrelationID(ctx.parentCID)
 			stepAttempt := int(attempt) - 1
 			scope.stepAttempt = &stepAttempt
+			body := *ctx.body
+			body.retried = true
+			scope.body = &body
 			// Only the handler's own error is retried. A checkpoint that fails
 			// after the handler succeeded must reach the workflow: the output
 			// is already cached locally, so another pass would return it as a
@@ -291,7 +327,9 @@ func runLegacyStep[T any](ctx *Context, name, stepKey string, fn func(context.Co
 	}
 
 	startedAt := time.Now()
-	out, err := fn(ctx.withKeyedStep(stepKey), stepCorrelationID)
+	scope := ctx.withKeyedStep(stepKey)
+	out, err := fn(scope, stepCorrelationID)
+	scope.bodyEnded(err)
 	if err != nil {
 		if ctx.checkpointWriter != nil && ctx.projectID != "" {
 			_, _ = ctx.checkpointWriter.Checkpoint(ctx, &pb.CheckpointRequest{
@@ -397,7 +435,21 @@ func runActivatedStep[T any](ctx *Context, name, stepKey string, plan activation
 		)
 	}
 
-	parentActivationID := parentActivationID(ctx)
+	parentActivationID := ctx.stepParentID()
+	if plan.earlierKey == "" && parentActivationID == "" {
+		plan.earlierKey = stepKey
+	}
+	if ctx.invocation.mayHaveCheckpoints && plan.earlierKey != "" {
+		scope, body, finish, saved, err := earlierStep(ctx, name, plan, fn)
+		if err != nil {
+			return zero, err
+		}
+		if saved != nil {
+			return *saved, nil
+		}
+		ctx, fn = scope, body
+		defer finish()
+	}
 	expectedActivationID := activationID(ctx.projectID, ctx.RunID(), parentActivationID, pb.ActivationKind_ACTIVATION_KIND_STEP, plan.stableKey)
 	beginRequest := &pb.BeginActivationRequest{
 		ProjectId:                  ctx.projectID,
@@ -498,8 +550,14 @@ func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.Begi
 		)
 	}
 
+	if begin.GetOutcome() != pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+		ctx.skippedStep(begin.GetActivationId(), begin.GetAttempt())
+	}
 	switch begin.GetOutcome() {
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_REPLAY:
+		if ctx.triedAgain && ctx.hidesLaterAnswer() {
+			return zero, true, newActivationError(ActivationErrorNondeterministicReplay, unknownQuestionMessage, "", 0, nil)
+		}
 		payload, payloadErr := inlineActivationBytes(begin.GetReplayResult())
 		if payloadErr != nil {
 			return zero, true, payloadErr
@@ -531,7 +589,16 @@ func admitStepDecision[T any](ctx *Context, name, stepKey string, begin *pb.Begi
 		if unknown := begin.GetUnknownOutcome(); unknown != nil && unknown.GetErrorCode() != "" {
 			message += ": " + unknown.GetErrorCode()
 		}
-		return zero, true, newActivationError(ActivationErrorUnknownOutcome, message, begin.GetActivationId(), begin.GetAttempt(), nil)
+		// The step's own error, when it is what the record holds, so code that
+		// reads it takes the branch it took when the step first failed.
+		recorded, how := recordedStepFailure(ctx, name, begin)
+		if recorded != nil {
+			message += ": " + recorded.Error()
+		}
+		return zero, true, &ActivationError{
+			Code: ActivationErrorUnknownOutcome, Message: message, ActivationID: begin.GetActivationId(), Attempt: begin.GetAttempt(),
+			Cause: recorded, recorded: how,
+		}
 	case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE:
 		if begin.GetAttempt() == 0 || len(begin.GetFenceToken()) == 0 {
 			return zero, true, newActivationError(ActivationErrorUnknownOutcome, "EXECUTE receipt is missing fenced authority", begin.GetActivationId(), begin.GetAttempt(), nil)
@@ -560,8 +627,14 @@ func runStepBody[T any](ctx *Context, policy *StepConfig, fn func(context.Contex
 		if policy != nil {
 			attempt := int(attempt) - 1
 			scope.stepAttempt = &attempt
+			scope.body.retried = scope.body.retried || policy.MaxAttempts > 1
+		}
+		if scope.body.scope != activationID {
+			// The steps inside begin under the first try's activation. Show them here.
+			scope.displayParentCID = activationID
 		}
 		result, err = fn(scope, activationID)
+		scope.bodyEnded(err)
 		if err == nil {
 			timer.outcome = "success"
 		}
@@ -571,15 +644,17 @@ func runStepBody[T any](ctx *Context, policy *StepConfig, fn func(context.Contex
 }
 
 // bodyErrorEndsStep reports a body error that ends the step without
-// recording it: a nested activation error, a durable sleep or a pause for
-// user input, which the enclosing activation handles.
+// recording it. A durable sleep or a pause for user input isn't an outcome of
+// the step: the run stops here, and runs the step again when it resumes. With
+// a retry policy, neither is a nested activation error, unless it is a failure
+// that the next try runs again.
 func bodyErrorEndsStep(policy *StepConfig, err error) bool {
-	if policy == nil {
-		return false
+	var suspension *durableSleepSuspensionError
+	if errors.As(err, &suspension) || IsWaitingForUserInput(err) {
+		return true
 	}
 	var activationErr *ActivationError
-	var suspension *durableSleepSuspensionError
-	return errors.As(err, &activationErr) || errors.As(err, &suspension) || IsWaitingForUserInput(err)
+	return policy != nil && errors.As(err, &activationErr) && !activationErr.triesAgain
 }
 
 // stepRetryable reports whether a failed attempt should be retried. An error
@@ -589,10 +664,59 @@ func stepRetryable(policy *StepConfig, attempt uint32, err error) bool {
 	return policy != nil && int(attempt) < policy.MaxAttempts && !permanentError(err)
 }
 
-func stepFailureRequest(err error, retryable bool, startedAt time.Time) *pb.FailActivationRequest {
-	errorData, _ := json.Marshal(map[string]string{"message": err.Error(), "type": fmt.Sprintf("%T", err)})
+const stepFailedCode = "STEP_FAILED"
+
+// stepErrorKinds lists what this package's own errors match in their Is
+// methods, and which of them are instructions to the SDK.
+var stepErrorKinds = steperror.Kinds{
+	Known: []error{
+		ErrDurabilityUnavailable, ErrNondeterministicReplay, ErrStaleActivationAuthority, ErrActivationCancelled,
+		ErrActivationContended, ErrActivationUnknownOutcome, ErrToolCannotPause, ErrConnectLink, ErrConnectedAccountNotFound,
+	},
+	Package: reflect.TypeFor[ActivationError]().PkgPath(),
+	Instruction: func(err error) bool {
+		switch err.(type) {
+		case *durableSleepSuspensionError, *WaitingForUserInputError, *stepRetryReady, *unrecordedToolCallError:
+			return true
+		}
+		return false
+	},
+}
+
+// recordedStepFailure returns the step's own error from an earlier attempt, or
+// nil. It matches in errors.Is and errors.As what the step's error matched, so a
+// retry loop goes the same way when the run is replayed.
+func recordedStepFailure(ctx *Context, name string, begin *pb.BeginActivationResponse) (error, recordedFailure) {
+	recorded := struct {
+		Message *string `json:"message"`
+		Tries   bool    `json:"counts_tries"`
+		steperror.Failure
+	}{}
+	if !readRecordedFailure(begin, stepFailedCode, &recorded) || recorded.Message == nil {
+		return nil, notRecorded
+	}
+	how := recordedByCount
+	if recorded.Tries {
+		how = recordedWithTries
+	}
+	recorded.Failure.Message = *recorded.Message
+	return recorded.Failure.Restored(func() {
+		ctx.Logger().Warn(steperror.Warning, "step", name)
+	}), how
+}
+
+func stepFailureRequest(ctx *Context, err error, retryable bool, startedAt time.Time) *pb.FailActivationRequest {
+	failure := steperror.Save(err, stepErrorKinds)
+	// Runs, traces and other SDKs read these two.
+	failure.Message = err.Error()
+	errorData, _ := json.Marshal(struct {
+		Type string `json:"type"`
+		// Tries says that the next try of the step around it runs this one again.
+		Tries bool `json:"counts_tries,omitempty"`
+		*steperror.Failure
+	}{fmt.Sprintf("%T", err), ctx.triedAgain, failure})
 	return &pb.FailActivationRequest{
-		ErrorCode:                "STEP_FAILED",
+		ErrorCode:                stepFailedCode,
 		ErrorData:                inlineActivationPayload(errorData),
 		Retryable:                retryable,
 		ExternalOutcomeCertainty: pb.ActivationExternalOutcomeCertainty_ACTIVATION_EXTERNAL_OUTCOME_CERTAINTY_UNKNOWN,
@@ -622,7 +746,7 @@ func settleStep[T any](ctx *Context, name, stepKey string, policy *StepConfig, b
 			return zero, userErr
 		}
 		retryable := stepRetryable(policy, begin.GetAttempt(), userErr)
-		request := stepFailureRequest(userErr, retryable, result.startedAt)
+		request := stepFailureRequest(ctx, userErr, retryable, result.startedAt)
 		request.ProjectId = ctx.projectID
 		request.RunId = ctx.RunID()
 		request.ActivationId = begin.GetActivationId()
@@ -718,7 +842,7 @@ func runWrittenStep[T any](ctx *Context, name, stepKey string, policy *StepConfi
 			return zero, result.err
 		}
 		retryable = stepRetryable(policy, attempt, result.err)
-		write.Outcome = &pb.ActivationWrite_Failed{Failed: stepFailureRequest(result.err, retryable, step.startedAt)}
+		write.Outcome = &pb.ActivationWrite_Failed{Failed: stepFailureRequest(ctx, result.err, retryable, step.startedAt)}
 	} else {
 		var marshalErr error
 		payload, marshalErr = json.Marshal(result.out)

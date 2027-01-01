@@ -331,6 +331,7 @@ func TestHITLResumeWithoutStoredWorkflowCorrelationUsesFreshRoot(t *testing.T) {
 		hitlDispatchRequest("short:invoke", "legacy_resume", map[string]string{
 			"pause_reason":  "user_input_required",
 			"pause_index":   "0",
+			"step_events":   `{"q:0":"0"}`,
 			"user_response": "legacy",
 		}),
 	))
@@ -752,8 +753,8 @@ func TestResumeByReferenceReplaysThenPausesWithAnswersOnly(t *testing.T) {
 	if paused.GetEventType() != "workflow.paused" || metadata["pause_index"] != "1" {
 		t.Fatalf("second pause = %#v", paused)
 	}
-	if metadata["step_events"] != `{"0":"yes"}` {
-		t.Fatalf("step_events = %q, want the first answer", metadata["step_events"])
+	if metadata["step_events"] != `{"0":"yes","q:0":"0","q:1":"1"}` {
+		t.Fatalf("step_events = %q, want the first answer and both questions", metadata["step_events"])
 	}
 	if raw, ok := metadata["completed_steps"]; ok {
 		t.Fatalf("pause carried step results the runtime recorded: %s", raw)
