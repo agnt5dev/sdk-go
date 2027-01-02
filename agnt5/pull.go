@@ -460,6 +460,14 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	req := dispatchRequestFromJob(job, w.serviceName)
 	req.Metadata["worker_id"] = w.workerID
 	req.Metadata["worker_session_id"] = grantedSessionID
+	commitsStart := session.commitsRunStarts()
+	// A stop ends a running job at once, but not one whose start may be saved.
+	stopping, started := ctx.Done(), func() {}
+	if commitsStart {
+		var release func()
+		ctx, started, release = outliveStop(ctx)
+		defer release()
+	}
 	jobCtx, cancelJob := context.WithCancelCause(withPullSession(ctx, session))
 	defer cancelJob(nil)
 	// authorityLost says that nothing may be reported about the run any more:
@@ -470,18 +478,44 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 		cancelJob(errAttemptOver)
 	}})
 	if activeLeases != nil {
-		lease := pullLease{runID: job.GetRunId(), leaseID: job.GetLeaseId()}
-		activeLeases.Store(lease, func() {
+		held := pullLease{runID: job.GetRunId(), leaseID: job.GetLeaseId()}
+		activeLeases.Store(held, func() {
 			authorityLost.Store(true)
 			cancelJob(errPullLeaseRevoked)
 		})
-		defer activeLeases.Delete(lease)
+		defer activeLeases.Delete(held)
 	}
-	stopRenewal := w.startLeaseRenewal(jobCtx, client, session, job, claimTimeoutMS, func(pb.LeaseRenewalOutcome) {
+	lease := newStartLease(job, claimTimeoutMS)
+	if !commitsStart {
+		lease.started()
+	}
+	stopRenewal := w.startLeaseRenewal(jobCtx, startLeaseClient{client, lease}, session, job, claimTimeoutMS, func(pb.LeaseRenewalOutcome) {
 		authorityLost.Store(true)
 		cancelJob(errPullLeaseLost)
 	})
 	defer stopRenewal()
+
+	// Made before the wait below, because the run's clock counts from here.
+	invocation := polledInvocation(req, job)
+	if commitsStart {
+		outcome, refusal := w.commitRunStart(jobCtx, client, invocation, runStartWait{
+			session:        session,
+			grantedSession: grantedSessionID,
+			lease:          lease,
+			stopping:       stopping,
+		})
+		switch outcome {
+		case runStartCommitted:
+			invocation.runStartCommitted = true
+			started()
+		case runStartRefused:
+			err := w.completePolledJob(jobCtx, client, session, job, refusedRunStartResponse(req, refusal), nil)
+			return jobReported(ctx, job, authorityLost.Load(), err)
+		case runStartDropped:
+			// Nothing ran, so there is nothing to report.
+			return nil
+		}
+	}
 
 	// Hold lifecycle events so CompleteJob can carry them. Streaming jobs keep
 	// per-event delivery so SSE viewers see boundaries live.
@@ -492,7 +526,7 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 	messages := func() []*pb.ServiceMessage {
 		executionMetrics(jobCtx).event("started")
 		defer executionMetrics(jobCtx).event("handler_finished")
-		return w.dispatchInvocationMessages(jobCtx, req, polledInvocation(req, job))
+		return w.dispatchInvocationMessages(jobCtx, req, invocation)
 	}()
 	held := w.endLifecycleFold(runID)
 	if authorityLost.Load() {

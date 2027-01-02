@@ -456,6 +456,7 @@ func TestWorkerNegotiatesDurableActivationCapability(t *testing.T) {
 		leaseRevocationsV1Capability,
 		savedDataEnvironmentV1Capability,
 		activationWritesV1Capability,
+		runStartedOnReceiptCapability,
 	}) || len(required) != 0 {
 		t.Fatalf("preferred protocols: supported=%v required=%v", supported, required)
 	}
@@ -511,6 +512,7 @@ func TestWorkerNegotiatesDurableActivationCapability(t *testing.T) {
 		leaseRevocationsV1Capability,
 		savedDataEnvironmentV1Capability,
 		activationWritesV1Capability,
+		runStartedOnReceiptCapability,
 	}) ||
 		!reflect.DeepEqual(required, []string{durableActivationV1Capability}) {
 		t.Fatalf("required protocols: supported=%v required=%v", supported, required)

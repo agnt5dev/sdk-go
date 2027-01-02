@@ -25,32 +25,37 @@ import (
 type testEngine struct {
 	pb.UnimplementedEngineServiceServer
 
-	mu                sync.Mutex
-	job               *pb.JobAssignment
-	jobs              []*pb.JobAssignment
-	pollResponses     []*pb.PollJobResponse
-	pollUpdates       <-chan *pb.PollJobResponse
-	jobPolled         bool
-	pollErrs          []error
-	renewErrs         []error
-	renewResults      []*pb.RenewJobLeaseResponse
-	completeErrs      []error
-	suspendErrs       []error
-	capacityErrs      []error
-	polled            chan *pb.PollJobRequest
-	registered        chan *pb.RegisterWorkerSessionRequest
-	completed         chan *pb.CompleteJobRequest
-	suspended         chan *pb.SuspendActivationRequest
-	renewed           chan *pb.RenewJobLeaseRequest
-	appends           chan *pb.AppendRequest
-	batches           chan *pb.AppendBatchRequest
-	streamed          chan *pb.EventStreamMessage
-	streamClosed      chan int64
-	streamAckBlock    <-chan struct{}
-	protocolCaps      []string
-	capacity          chan *pb.ReportWorkerCapacityRequest
-	statePuts         chan *pb.PutEntityStateRequest
-	statePutErrs      []error
+	mu             sync.Mutex
+	job            *pb.JobAssignment
+	jobs           []*pb.JobAssignment
+	pollResponses  []*pb.PollJobResponse
+	pollUpdates    <-chan *pb.PollJobResponse
+	jobPolled      bool
+	pollErrs       []error
+	renewErrs      []error
+	renewResults   []*pb.RenewJobLeaseResponse
+	completeErrs   []error
+	suspendErrs    []error
+	capacityErrs   []error
+	polled         chan *pb.PollJobRequest
+	registered     chan *pb.RegisterWorkerSessionRequest
+	completed      chan *pb.CompleteJobRequest
+	suspended      chan *pb.SuspendActivationRequest
+	renewed        chan *pb.RenewJobLeaseRequest
+	appends        chan *pb.AppendRequest
+	batches        chan *pb.AppendBatchRequest
+	streamed       chan *pb.EventStreamMessage
+	streamClosed   chan int64
+	streamAckBlock <-chan struct{}
+	protocolCaps   []string
+	capacity       chan *pb.ReportWorkerCapacityRequest
+	statePuts      chan *pb.PutEntityStateRequest
+	statePutErrs   []error
+	// appendBatch answers AppendBatch instead of accepting every record.
+	appendBatch func(context.Context, *pb.AppendBatchRequest) error
+	// runEnded accepts appends without writing them, as the runtime does with
+	// a start that comes after its run's outcome.
+	runEnded          bool
 	completeWait      bool
 	registerIDs       []string
 	registerCall      int
@@ -137,7 +142,12 @@ func (s *testEngine) Append(_ context.Context, req *pb.AppendRequest) (*pb.Appen
 	return &pb.AppendResponse{Offset: uint64(len(s.appends)), TimestampNs: sourceTimestampNS(0)}, nil
 }
 
-func (s *testEngine) AppendBatch(_ context.Context, req *pb.AppendBatchRequest) (*pb.AppendBatchResponse, error) {
+func (s *testEngine) AppendBatch(ctx context.Context, req *pb.AppendBatchRequest) (*pb.AppendBatchResponse, error) {
+	if s.appendBatch != nil {
+		if err := s.appendBatch(ctx, req); err != nil {
+			return nil, err
+		}
+	}
 	if s.batches != nil {
 		s.batches <- req
 	}
@@ -145,10 +155,11 @@ func (s *testEngine) AppendBatch(_ context.Context, req *pb.AppendBatchRequest) 
 	for i := range offsets {
 		offsets[i] = uint64(i)
 	}
-	return &pb.AppendBatchResponse{
-		Offsets:      offsets,
-		WrittenCount: int32(len(req.GetRecords())),
-	}, nil
+	written := len(offsets)
+	if s.runEnded {
+		written = 0
+	}
+	return &pb.AppendBatchResponse{Offsets: offsets, WrittenCount: int32(written)}, nil
 }
 
 func (s *testEngine) EventStream(stream grpc.ClientStreamingServer[pb.EventStreamMessage, pb.EventStreamAck]) error {

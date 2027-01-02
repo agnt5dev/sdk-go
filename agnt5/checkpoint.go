@@ -555,6 +555,18 @@ func (w *Worker) effectiveJournalBatchSize() uint32 {
 }
 
 func lifecycleEventData(eventType, name string, componentType ComponentType, timestampNS int64, fields map[string]any) []byte {
+	return marshalLifecycleEvent(lifecycleEventFields(eventType, name, componentType, timestampNS, fields))
+}
+
+func marshalLifecycleEvent(data map[string]any) []byte {
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return []byte(`{}`)
+	}
+	return encoded
+}
+
+func lifecycleEventFields(eventType, name string, componentType ComponentType, timestampNS int64, fields map[string]any) map[string]any {
 	data := map[string]any{
 		"event_type":            eventType,
 		"event_id":              newEventID(),
@@ -569,11 +581,7 @@ func lifecycleEventData(eventType, name string, componentType ComponentType, tim
 			data[key] = value
 		}
 	}
-	encoded, err := json.Marshal(data)
-	if err != nil {
-		return []byte(`{}`)
-	}
-	return encoded
+	return data
 }
 
 func eventDataBytes(data any) []byte {

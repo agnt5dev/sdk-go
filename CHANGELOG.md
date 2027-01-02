@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- A pull worker can commit `run.started` as soon as it receives a run, and run your code only after the runtime has it. It does so for every attempt, resumed workflows included, with one extra durable append per attempt. The start is sent again until the runtime answers. Meanwhile the worker keeps renewing the lease, for up to a minute, and then lets it run out. The worker drops the job without running your code, with one warning that says why, if the lease has moved or ended, if the run was cancelled or already has its outcome, or if the worker isn't permitted to write to it. A start that the runtime refuses for good, for example because the run's input is too large, fails the run with the error code `RUN_START_REFUSED` and the reason, and it isn't tried again. When the worker stops, it drops a job whose start can't be on the journal yet. If the start may be there, the worker waits for the answer and runs the job if the start was saved, for up to 25 seconds after the stop, so the run doesn't lose an attempt in which your code never ran. A job that is already running is cancelled at once, as before. It happens only when the runtime offers `run_started_on_receipt_v1`, which says it takes one `run.started` for each lease, including the lease a paused run is resumed under, and ignores a repeat. With any other runtime nothing changes. `AGNT5_RUN_STARTED_ON_RECEIPT=disabled` turns it off. Push and serverless workers are unchanged.
+
 ### Fixed
 
 - A run no longer fails when its partition has no leader for a while after a step ran. The worker stopped after 20 tries, about 19 seconds, and a new leader takes about 20. It now sends the step's record again until the runtime answers, at most 2.25 seconds apart, and stops at once when it loses the run, the run is cancelled or the worker shuts down.

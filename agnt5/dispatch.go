@@ -39,8 +39,10 @@ func (w *Worker) dispatchInvocationMessages(ctx context.Context, req *pb.Dispatc
 		// acknowledged batch for streaming or legacy runs, and one held pair
 		// for a run whose lifecycle rides in CompleteJob.
 		started := []journalEvent{
-			w.runStartedEvent(invocation, metadata, runCorrelationID, startedAtNS),
 			componentStartedEvent(invocation, metadata, componentCorrelationID, runCorrelationID, startedAtNS),
+		}
+		if !invocation.runStartCommitted {
+			started = append([]journalEvent{w.runStartedEvent(invocation, metadata, runCorrelationID, startedAtNS)}, started...)
 		}
 		if err := w.writeEvents(ctx, started); err != nil {
 			telemetryErr = err
@@ -318,6 +320,10 @@ func mergeInvocationEventMetadata(baseMetadata, eventMetadata map[string]string)
 }
 
 func (w *Worker) runStartedEvent(inv Invocation, metadata map[string]string, correlationID string, timestampNS int64) journalEvent {
+	return w.runStartedEventEncoded(inv, metadata, correlationID, timestampNS, marshalLifecycleEvent)
+}
+
+func (w *Worker) runStartedEventEncoded(inv Invocation, metadata map[string]string, correlationID string, timestampNS int64, encode func(map[string]any) []byte) journalEvent {
 	// Invocation metadata may have come from a caller or a previous attempt.
 	if _, supplied := metadata["dev_source_sha256"]; supplied || w.devSourceSHA256 != "" {
 		metadata = cloneStringMap(metadata)
@@ -334,13 +340,13 @@ func (w *Worker) runStartedEvent(inv Invocation, metadata map[string]string, cor
 		ParentCorrelationID: "",
 		SourceTimestampNS:   timestampNS,
 		Metadata:            metadata,
-		Data: lifecycleEventData(eventType, inv.ComponentName, ComponentTypeRun, timestampNS, map[string]any{
+		Data: encode(lifecycleEventFields(eventType, inv.ComponentName, ComponentTypeRun, timestampNS, map[string]any{
 			"correlation_id":        correlationID,
 			"parent_correlation_id": "",
 			"input_data":            jsonValueFromBytes(inv.Input),
 			"input_type":            "json",
 			"attempt":               inv.Attempt,
-		}),
+		})),
 	}
 }
 
