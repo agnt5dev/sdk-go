@@ -209,7 +209,7 @@ func runStartEndedReason(ctx context.Context) string {
 // makes it safe to send again after an answer that never came. A job that
 // doesn't start is logged here, once. The error is why a start was refused.
 func (w *Worker) commitRunStart(ctx context.Context, client pb.EngineServiceClient, invocation Invocation, wait runStartWait) (runStartOutcome, error) {
-	event := w.runStartedEvent(invocation, w.invocationMetadata(invocation), runCorrelationIDFromRunID(invocation.RunID), time.Now().UnixNano())
+	event := w.runStartedEventEncoded(invocation, w.invocationMetadata(invocation), runCorrelationIDFromRunID(invocation.RunID), time.Now().UnixNano(), runStartedData)
 	record, err := recordFromJournalEvent(event)
 	outcome, reason, lastErr := runStartRefused, "", err
 	if err == nil {
@@ -329,7 +329,8 @@ func sendRunStart(ctx context.Context, client pb.EngineServiceClient, record *pb
 	}
 }
 
-// runStartedData encodes run.started, which carries the run's input. By default
+// runStartedData encodes a start that goes on its own. It carries the run's
+// input. By default
 // encoding/json writes each <, > and & as six bytes, so an input full of HTML
 // could make the start larger than the runtime takes.
 func runStartedData(fields map[string]any) []byte {
@@ -367,6 +368,10 @@ func isRetryableRunStartError(err error) bool {
 	if isExpiredSessionRefusal(err) {
 		return false
 	}
+	// The partition is changing leader, and the lease is still this worker's.
+	if isSealedSegment(err) {
+		return true
+	}
 	switch status.Code(err) {
 	case codes.FailedPrecondition, codes.Unimplemented, codes.InvalidArgument, codes.OutOfRange:
 		return isRetryableActivationRPCError(err)
@@ -387,6 +392,9 @@ func isRetryableRunStartError(err error) bool {
 func runStartRefusedUnwritten(err error) bool {
 	if isExpiredSessionRefusal(err) {
 		return true
+	}
+	if isSealedSegment(err) {
+		return false
 	}
 	switch status.Code(err) {
 	case codes.FailedPrecondition, codes.PermissionDenied, codes.Unauthenticated, codes.ResourceExhausted:

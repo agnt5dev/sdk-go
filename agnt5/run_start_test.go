@@ -254,6 +254,10 @@ func TestRunStartIsResentUnchangedUntilAnswered(t *testing.T) {
 		status.Error(codes.Internal, "overloaded"),
 		status.Error(codes.Canceled, "upstream timed out"),
 		status.Error(codes.FailedPrecondition, "not partition owner"),
+		// What the runtime answers while a partition changes leader.
+		status.Error(codes.FailedPrecondition, "segment sealed"),
+		status.Error(codes.Internal, "storage error: lease authority has an uncommitted journal transition"),
+		status.Error(codes.ResourceExhausted, "write quorum unavailable before local append: 0/1 healthy peer connections"),
 	}
 	h := startRunStartWorker(t, nil, func(_ context.Context, try int) error {
 		if try <= len(answers) {
@@ -537,6 +541,36 @@ func TestRefusedRunStartFailsTheRunWithTheReason(t *testing.T) {
 	}
 }
 
+// The error of one job's report would end the worker session, and the worker's
+// other jobs with it.
+func TestRefusedRunStartWhoseFailureIsNotTakenKeepsTheWorker(t *testing.T) {
+	h := startRunStartWorkerWith(t, nil, func(_ context.Context, try int) error {
+		if try == 1 {
+			return status.Error(codes.InvalidArgument, "the record is too large")
+		}
+		return nil
+	}, func(server *testEngine) {
+		server.completeErrs = []error{status.Error(codes.InvalidArgument, "no")}
+	}, runStartJob("refused", 0, nil), runStartJob("next", 1, nil))
+	if got := h.completion(t); got.GetLeaseId() != "refused" || got.GetErrorCode() != "RUN_START_REFUSED" {
+		t.Fatalf("completion = %v", got)
+	}
+	if got := h.completion(t); got.GetLeaseId() != "next" || !got.GetSuccess() {
+		t.Fatalf("completion = %v", got)
+	}
+	if got := len(h.server.registered); got != 1 {
+		t.Fatalf("the worker registered %d times", got)
+	}
+}
+
+// A runtime without the capability gets the bytes it got before.
+func TestRunStartedOutsideAReceiptIsEncodedAsBefore(t *testing.T) {
+	event := NewWorker("svc").runStartedEvent(Invocation{Input: []byte(`{"body":"<p>&"}`)}, nil, "run", 1)
+	if !bytes.Contains(event.Data, []byte(`\u003cp\u003e\u0026`)) {
+		t.Fatalf("data = %s", event.Data)
+	}
+}
+
 // runStartScript answers the starts of one job.
 type runStartScript struct {
 	pb.EngineServiceClient
@@ -745,6 +779,8 @@ func TestRunStartWhileTheWorkerStops(t *testing.T) {
 	}{
 		{name: "committed", stopped: 1, want: runStartCommitted, tries: 1},
 		{name: "unavailable", refusals: []error{unsaid}, stopped: 1, want: runStartCommitted, tries: 2},
+		// An earlier try within the call may have been written.
+		{name: "sealed segment", refusals: []error{status.Error(codes.FailedPrecondition, "segment sealed")}, stopped: 1, want: runStartCommitted, tries: 2},
 		{name: "no answer", refusals: []error{timedOut}, stopped: 1, want: runStartCommitted, tries: 2},
 		{name: "refused after no answer", refusals: []error{timedOut, slowDown}, stopped: 1, want: runStartCommitted, tries: 3},
 		{name: "overloaded", refusals: []error{slowDown}, stopped: 1, want: runStartDropped, tries: 1},

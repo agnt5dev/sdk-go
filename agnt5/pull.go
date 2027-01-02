@@ -510,10 +510,7 @@ func (w *Worker) executePolledJob(ctx context.Context, client pb.EngineServiceCl
 			started()
 		case runStartRefused:
 			err := w.completePolledJob(jobCtx, client, session, job, refusedRunStartResponse(req, refusal), nil)
-			if authorityLost.Load() {
-				return nil
-			}
-			return err
+			return jobReported(ctx, job, authorityLost.Load(), err)
 		case runStartDropped:
 			// Nothing ran, so there is nothing to report.
 			return nil
