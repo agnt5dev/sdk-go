@@ -129,8 +129,15 @@ func (e *unrecordedToolCallError) Unwrap() error { return e.cause }
 // connection again.
 const clientConnectionClosing = "the client connection is closing"
 
+// quorumUnavailableBeforeWrite is how a partition's leader refuses a write when
+// too few replicas are reachable. It checks this before it writes anything.
+const quorumUnavailableBeforeWrite = "write quorum unavailable before local append"
+
 // isRetryableActivationRPCError reports whether the same request can go again:
-// the runtime was unreachable, moving or hung, and didn't decide the call. A
+// the runtime was unreachable, moving or hung, and didn't decide the call. That
+// includes a runtime that can't tell whether the call was recorded, as when a
+// partition's new leader can't read the record yet: a repeat gets the recorded
+// answer, or is recorded. Every other typed answer is a decision. A
 // coordinator whose call to a hung runtime node times out answers CANCELLED,
 // the code gRPC also gives a caller that cancelled, so check the caller's own
 // context before resending.
@@ -140,8 +147,9 @@ func isRetryableActivationRPCError(err error) bool {
 		return false
 	}
 	for _, detail := range grpcStatus.Details() {
-		if _, ok := detail.(*pb.ActivationErrorDetail); ok {
-			return false
+		if typed, ok := detail.(*pb.ActivationErrorDetail); ok {
+			return grpcStatus.Code() == codes.Unavailable &&
+				typed.GetCode() == pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_UNKNOWN_WRITE_OUTCOME
 		}
 	}
 	switch grpcStatus.Code() {
@@ -160,6 +168,7 @@ func isRetryableActivationRPCError(err error) bool {
 		"not partition owner",
 		"partition not writable",
 		"quorum not reached",
+		quorumUnavailableBeforeWrite,
 		"no connected peers for quorum replication",
 		"not connected for catch-up",
 		"catch-up failed",

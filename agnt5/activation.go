@@ -153,7 +153,7 @@ func activationPlanForStep(ctx *Context, stableKey string, input any) (activatio
 
 func (w *Worker) protocolRegistrationCapabilities() (supported, required []string) {
 	if w.durableActivationMode != DurableActivationDisabled {
-		supported = []string{durableActivationV1Capability, durableSuspensionV1Capability, resumeStateByReferenceV1Capability}
+		supported = []string{durableActivationV1Capability, durableSuspensionV1Capability, resumeStateByReferenceV1Capability, injectedFaultsV1Capability}
 		if w.durableActivationMode == DurableActivationRequired {
 			required = []string{durableActivationV1Capability}
 		}

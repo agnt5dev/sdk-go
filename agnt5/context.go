@@ -83,8 +83,8 @@ type contextShared struct {
 	tries    map[string]*stepTries
 	again    map[string]innerAgain
 	firstTry map[string]string
-	// callsBefore is how many model calls and child agents the tries of a step
-	// that failed made. A resumed run counts on from there, as the try it paused
+	// callsBefore is how many model calls, child agents and tool calls the tries
+	// of a step that failed made. A resumed run counts on from there, as the try it paused
 	// in did.
 	callsBefore map[activationCounter]int
 	// ran has the attempts of each step's activations, by the first of them.
@@ -158,7 +158,7 @@ func newContext(parent context.Context, inv Invocation, checkpointWriter stepChe
 		body:             &stepBody{},
 	}
 	if writer, ok := checkpointWriter.(stepActivationWriter); ok {
-		ctx.activationWriter = &trackingActivationWriter{stepActivationWriter: writer, activity: ctx.shared.activity}
+		ctx.activationWriter = &trackingActivationWriter{stepActivationWriter: writer, activity: ctx.shared.activity, attempt: runAttemptFrom(parent)}
 	}
 	if inv.mayHaveCheckpoints {
 		ctx.shared.earlier.workflowGoroutine = goroutine.ID()

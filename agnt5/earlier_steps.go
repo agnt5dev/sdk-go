@@ -268,16 +268,13 @@ func higherEarlierSteps(ctx *Context, name string, plan activationPlan) (earlier
 // is of.
 func findByStepKey(ctx *Context, stepKey string) (*pb.FindByStepKeyResponse, error) {
 	request := &pb.FindByStepKeyRequest{ProjectId: ctx.projectID, RunId: ctx.RunID(), StepKey: stepKey}
-	for attempt := 0; ; attempt++ {
-		response, err := ctx.checkpointWriter.FindByStepKey(ctx, request)
-		if err == nil {
-			return response, nil
-		}
-		if isRetryableActivationRPCError(err) && attempt+1 < activationRPCAttempts && waitActivationRPCRetry(ctx, attempt) {
-			continue
-		}
+	response, err := callThroughOutage(ctx, func(callCtx context.Context) (*pb.FindByStepKeyResponse, error) {
+		return ctx.checkpointWriter.FindByStepKey(callCtx, request)
+	})
+	if err != nil {
 		return nil, activationRPCError(ctx, "FindByStepKey", err)
 	}
+	return response, nil
 }
 
 // enterEarlierStep counts a running step. The function it returns ends that.

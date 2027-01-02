@@ -78,26 +78,7 @@ type streamWriterOp struct {
 	flush  chan error
 }
 
-const (
-	activationRPCAttempts = 6
-	streamWriterQueueSize = 256
-)
-
-// waitActivationRPCRetry waits before a call goes again. It is false once the
-// caller's context ended, which stops the resends.
-func waitActivationRPCRetry(ctx context.Context, attempt int) bool {
-	if ctx.Err() != nil {
-		return false
-	}
-	timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
+const streamWriterQueueSize = 256
 
 func newEngineEventWriter(client pb.EngineServiceClient) *engineEventWriter {
 	w := &engineEventWriter{
@@ -408,6 +389,8 @@ func (w *engineEventWriter) BeginActivation(ctx context.Context, req *pb.BeginAc
 			timer.outcome = "conflict"
 		case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_CANCELLED:
 			timer.outcome = "cancelled"
+		case pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_INJECTED_FAULT:
+			timer.outcome = "injected_fault"
 		default:
 			timer.outcome = "unknown"
 		}
@@ -416,16 +399,13 @@ func (w *engineEventWriter) BeginActivation(ctx context.Context, req *pb.BeginAc
 	if w == nil || w.client == nil {
 		return nil, newActivationError(ActivationErrorDurabilityUnavailable, "activation client is not configured", "", 0, nil)
 	}
-	for attempt := 0; attempt < activationRPCAttempts; attempt++ {
-		resp, err := w.client.BeginActivation(ctx, req)
-		if err == nil {
-			return resp, nil
-		}
-		if attempt+1 >= activationRPCAttempts || !isRetryableActivationRPCError(err) || !waitActivationRPCRetry(ctx, attempt) {
-			return nil, activationRPCError(ctx, "BeginActivation", err)
-		}
+	resp, err := callThroughOutage(ctx, func(ctx context.Context) (*pb.BeginActivationResponse, error) {
+		return w.client.BeginActivation(ctx, req)
+	})
+	if err != nil {
+		return nil, activationRPCError(ctx, "BeginActivation", err)
 	}
-	panic("activation retry loop must return")
+	return resp, nil
 }
 
 func (w *engineEventWriter) CompleteActivation(ctx context.Context, req *pb.CompleteActivationRequest) (response *pb.CompleteActivationResponse, resultErr error) {
@@ -440,16 +420,13 @@ func (w *engineEventWriter) CompleteActivation(ctx context.Context, req *pb.Comp
 	if w == nil || w.client == nil {
 		return nil, newActivationError(ActivationErrorDurabilityUnavailable, "activation client is not configured", req.GetActivationId(), req.GetAttempt(), nil)
 	}
-	for attempt := 0; attempt < activationRPCAttempts; attempt++ {
-		resp, err := w.client.CompleteActivation(ctx, req)
-		if err == nil {
-			return resp, nil
-		}
-		if attempt+1 >= activationRPCAttempts || !isRetryableActivationRPCError(err) || !waitActivationRPCRetry(ctx, attempt) {
-			return nil, activationRPCError(ctx, "CompleteActivation", err)
-		}
+	resp, err := callThroughOutage(ctx, func(ctx context.Context) (*pb.CompleteActivationResponse, error) {
+		return w.client.CompleteActivation(ctx, req)
+	})
+	if err != nil {
+		return nil, activationRPCError(ctx, "CompleteActivation", err)
 	}
-	panic("activation retry loop must return")
+	return resp, nil
 }
 
 // WriteActivation records one step write through the worker's shared batcher.
@@ -489,16 +466,13 @@ func (w *engineEventWriter) FailActivation(ctx context.Context, req *pb.FailActi
 	if w == nil || w.client == nil {
 		return nil, newActivationError(ActivationErrorDurabilityUnavailable, "activation client is not configured", req.GetActivationId(), req.GetAttempt(), nil)
 	}
-	for attempt := 0; attempt < activationRPCAttempts; attempt++ {
-		resp, err := w.client.FailActivation(ctx, req)
-		if err == nil {
-			return resp, nil
-		}
-		if attempt+1 >= activationRPCAttempts || !isRetryableActivationRPCError(err) || !waitActivationRPCRetry(ctx, attempt) {
-			return nil, activationRPCError(ctx, "FailActivation", err)
-		}
+	resp, err := callThroughOutage(ctx, func(ctx context.Context) (*pb.FailActivationResponse, error) {
+		return w.client.FailActivation(ctx, req)
+	})
+	if err != nil {
+		return nil, activationRPCError(ctx, "FailActivation", err)
 	}
-	panic("activation retry loop must return")
+	return resp, nil
 }
 
 func (w *Worker) writeEvent(ctx context.Context, event journalEvent) error {
@@ -521,31 +495,49 @@ func (w *Worker) writeEvents(ctx context.Context, events []journalEvent) error {
 // writeEventsDirect appends events through the configured writer regardless
 // of any fold; used to flush held events and by writeEvents after folding.
 func (w *Worker) writeEventsDirect(ctx context.Context, events []journalEvent) error {
+	_, err := w.sendEvents(ctx, events, sendEventsOnce)
+	return err
+}
+
+// sendEvents appends events in order, as writeEventsDirect does, and sends a
+// batch again as retry allows. When it fails it returns the events that were
+// not recorded and may still be. A batch that was recorded is not among them,
+// and neither is one the runtime refused or one that may not go again.
+func (w *Worker) sendEvents(ctx context.Context, events []journalEvent, retry eventRetry) ([]journalEvent, error) {
 	if w.eventWriter == nil || len(events) == 0 {
-		return nil
+		return nil, nil
 	}
 	if uint32(len(events)) > w.effectiveJournalQueueSize() {
-		return fmt.Errorf("agnt5: journal event queue overflow: %d events exceeds %d", len(events), w.effectiveJournalQueueSize())
+		return nil, fmt.Errorf("agnt5: journal event queue overflow: %d events exceeds %d", len(events), w.effectiveJournalQueueSize())
 	}
+	write, size := func(ctx context.Context, batch []journalEvent) error {
+		return w.eventWriter.WriteEvent(ctx, batch[0])
+	}, 1
 	if batchWriter, ok := w.eventWriter.(batchEventWriter); ok && batchWriter != nil {
-		batchSize := int(w.effectiveJournalBatchSize())
-		for start := 0; start < len(events); start += batchSize {
-			end := start + batchSize
-			if end > len(events) {
-				end = len(events)
+		write, size = batchWriter.WriteEvents, int(w.effectiveJournalBatchSize())
+	}
+	for len(events) > 0 {
+		batch := events[:min(size, len(events))]
+		for sends := 1; ; sends++ {
+			sendCtx, cancel := ctx, func() {}
+			if retry.timeout > 0 {
+				sendCtx, cancel = context.WithTimeout(ctx, retry.timeout)
 			}
-			if err := batchWriter.WriteEvents(ctx, events[start:end]); err != nil {
-				return err
+			err := write(sendCtx, batch)
+			cancel()
+			if err == nil {
+				break
+			}
+			if !retry.repeatable(ctx, err) {
+				return events[len(batch):], err
+			}
+			if !retry.wait(ctx, sends) {
+				return events, err
 			}
 		}
-		return nil
+		events = events[len(batch):]
 	}
-	for _, event := range events {
-		if err := w.eventWriter.WriteEvent(ctx, event); err != nil {
-			return err
-		}
-	}
-	return nil
+	return nil, nil
 }
 
 func (w *Worker) effectiveJournalQueueSize() uint32 {

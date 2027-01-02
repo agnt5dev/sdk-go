@@ -78,7 +78,7 @@ func (a *activationActivity) settled(activationID string) {
 // answer can name an activation still running in another call, which must keep
 // counting.
 func (a *activationActivity) settledIfAdmitted(begin *pb.BeginActivationResponse) {
-	if begin.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE {
+	if beginAdmits(begin) {
 		a.settled(begin.GetActivationId())
 	}
 }
@@ -160,44 +160,66 @@ func (a *activationActivity) waitForOthers(ctx context.Context, own []string, de
 }
 
 // trackingActivationWriter records which activations are unsettled as they
-// pass through the writer, so every kind of activation counts the same way.
+// pass through the writer, so every kind of activation counts the same way. It
+// also refuses them once the attempt is over: whatever the handler made of the
+// error that ended it, nothing more is run or recorded.
 type trackingActivationWriter struct {
 	stepActivationWriter
 	activity *activationActivity
+	attempt  *runAttempt
 }
 
 func (w *trackingActivationWriter) BeginActivation(ctx context.Context, request *pb.BeginActivationRequest) (*pb.BeginActivationResponse, error) {
+	if err := w.attempt.over(); err != nil {
+		return nil, err
+	}
 	w.activity.beginStarted()
 	response, err := w.stepActivationWriter.BeginActivation(ctx, request)
-	executing := err == nil && response.GetOutcome() == pb.BeginActivationOutcome_BEGIN_ACTIVATION_OUTCOME_EXECUTE
+	executing := err == nil && beginAdmits(response)
 	w.activity.beginFinished(response.GetActivationId(), executing)
 	return response, err
 }
 
 func (w *trackingActivationWriter) CompleteActivation(ctx context.Context, request *pb.CompleteActivationRequest) (*pb.CompleteActivationResponse, error) {
 	defer w.activity.settled(request.GetActivationId())
+	if err := w.attempt.over(); err != nil {
+		return nil, err
+	}
 	return w.stepActivationWriter.CompleteActivation(ctx, request)
 }
 
 func (w *trackingActivationWriter) FailActivation(ctx context.Context, request *pb.FailActivationRequest) (*pb.FailActivationResponse, error) {
 	defer w.activity.settled(request.GetActivationId())
+	if err := w.attempt.over(); err != nil {
+		return nil, err
+	}
 	return w.stepActivationWriter.FailActivation(ctx, request)
 }
 
 func (w *trackingActivationWriter) WriteActivation(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) (*pb.ActivationWriteResult, error) {
-	recorder, ok := w.stepActivationWriter.(stepWriteRecorder)
-	if !ok {
-		return nil, errActivationWritesUnsupported
-	}
-	return recorder.WriteActivation(ctx, target, write)
+	return w.queueActivationWrite(ctx, target, write)()
 }
 
+// queueActivationWrite gives the write, and the events that go ahead of it,
+// stepWriteSettleFor together. When that runs out the attempt is over.
 func (w *trackingActivationWriter) queueActivationWrite(ctx context.Context, target activationWriteTarget, write *pb.ActivationWrite) activationWriteWait {
 	recorder, ok := w.stepActivationWriter.(stepWriteRecorder)
 	if !ok {
 		return activationWriteFailed(errActivationWritesUnsupported)
 	}
-	return recorder.queueActivationWrite(ctx, target, write)
+	if err := w.attempt.over(); err != nil {
+		return activationWriteFailed(err)
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, stepWriteSettleFor, errStepWriteUnsettled)
+	wait := recorder.queueActivationWrite(ctx, target, write)
+	return func() (*pb.ActivationWriteResult, error) {
+		defer cancel()
+		result, err := wait()
+		if err != nil && context.Cause(ctx) == errStepWriteUnsettled {
+			return nil, w.attempt.end(unsettledStepWrite(target, write, err))
+		}
+		return result, err
+	}
 }
 
 func (w *trackingActivationWriter) activationWritesAvailable() bool {

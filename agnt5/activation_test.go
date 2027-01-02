@@ -414,26 +414,33 @@ func TestActivationRPCErrorPreservesRequiredChildRecoveryFailure(t *testing.T) {
 	}
 }
 
-func TestActivationRPCRetryOnlyAcceptsUntypedTransientStatus(t *testing.T) {
+func TestActivationRPCRetryOnlyAcceptsUndecidedStatus(t *testing.T) {
 	if !isRetryableActivationRPCError(status.Error(codes.Unavailable, "activation is not yet visible on this replica")) {
 		t.Fatal("untyped unavailable status must be retried with the exact activation command")
 	}
-
-	typed, err := status.New(codes.Unavailable, "typed correctness failure").WithDetails(
-		&pb.ActivationErrorDetail{
-			Code:    pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_UNKNOWN_WRITE_OUTCOME,
-			Message: "write outcome is unknown",
-		},
-	)
-	if err != nil {
-		t.Fatalf("status details: %v", err)
+	for value, name := range pb.ActivationErrorCode_name {
+		code := pb.ActivationErrorCode(value)
+		want := code == pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_UNKNOWN_WRITE_OUTCOME
+		if got := isRetryableActivationRPCError(typedActivationError(t, codes.Unavailable, code)); got != want {
+			t.Errorf("%s: retried = %v, want %v", name, got, want)
+		}
 	}
-	if isRetryableActivationRPCError(typed.Err()) {
-		t.Fatal("typed activation failures must remain journal-authoritative")
+	if isRetryableActivationRPCError(typedActivationError(t, codes.FailedPrecondition, pb.ActivationErrorCode_ACTIVATION_ERROR_CODE_UNKNOWN_WRITE_OUTCOME)) {
+		t.Error("a refusal must not be retried")
 	}
 	if isRetryableActivationRPCError(status.Error(codes.AlreadyExists, "payload conflict")) {
 		t.Fatal("semantic conflicts must not be retried")
 	}
+}
+
+// typedActivationError is an activation error as the runtime sends it.
+func typedActivationError(t *testing.T, grpcCode codes.Code, code pb.ActivationErrorCode) error {
+	t.Helper()
+	typed, err := status.New(grpcCode, "typed answer").WithDetails(&pb.ActivationErrorDetail{Code: code, Message: "typed answer"})
+	if err != nil {
+		t.Fatalf("status details: %v", err)
+	}
+	return typed.Err()
 }
 
 func TestWorkerNegotiatesDurableActivationCapability(t *testing.T) {
@@ -443,6 +450,7 @@ func TestWorkerNegotiatesDurableActivationCapability(t *testing.T) {
 		durableActivationV1Capability,
 		durableSuspensionV1Capability,
 		resumeStateByReferenceV1Capability,
+		injectedFaultsV1Capability,
 		pullCompletionLifecycleV1Capability,
 		serverSlotScalingV1Capability,
 		leaseRevocationsV1Capability,
@@ -498,6 +506,7 @@ func TestWorkerNegotiatesDurableActivationCapability(t *testing.T) {
 		durableActivationV1Capability,
 		durableSuspensionV1Capability,
 		resumeStateByReferenceV1Capability,
+		injectedFaultsV1Capability,
 		pullCompletionLifecycleV1Capability,
 		serverSlotScalingV1Capability,
 		leaseRevocationsV1Capability,

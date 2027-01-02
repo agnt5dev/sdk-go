@@ -26,6 +26,7 @@ const (
 	EngineService_CompleteActivation_FullMethodName        = "/api.v1.EngineService/CompleteActivation"
 	EngineService_FailActivation_FullMethodName            = "/api.v1.EngineService/FailActivation"
 	EngineService_SuspendActivation_FullMethodName         = "/api.v1.EngineService/SuspendActivation"
+	EngineService_CommitApprovalWait_FullMethodName        = "/api.v1.EngineService/CommitApprovalWait"
 	EngineService_WriteActivations_FullMethodName          = "/api.v1.EngineService/WriteActivations"
 	EngineService_EventStream_FullMethodName               = "/api.v1.EngineService/EventStream"
 	EngineService_PollJobs_FullMethodName                  = "/api.v1.EngineService/PollJobs"
@@ -49,6 +50,16 @@ const (
 	EngineService_GetTimer_FullMethodName                  = "/api.v1.EngineService/GetTimer"
 	EngineService_ListTimers_FullMethodName                = "/api.v1.EngineService/ListTimers"
 	EngineService_ListDueTimers_FullMethodName             = "/api.v1.EngineService/ListDueTimers"
+	EngineService_SetInstanceTimer_FullMethodName          = "/api.v1.EngineService/SetInstanceTimer"
+	EngineService_CancelInstanceTimer_FullMethodName       = "/api.v1.EngineService/CancelInstanceTimer"
+	EngineService_SetInstanceCron_FullMethodName           = "/api.v1.EngineService/SetInstanceCron"
+	EngineService_CancelInstanceCron_FullMethodName        = "/api.v1.EngineService/CancelInstanceCron"
+	EngineService_ListInstanceCrons_FullMethodName         = "/api.v1.EngineService/ListInstanceCrons"
+	EngineService_SendInstanceMessage_FullMethodName       = "/api.v1.EngineService/SendInstanceMessage"
+	EngineService_ChangeInstanceState_FullMethodName       = "/api.v1.EngineService/ChangeInstanceState"
+	EngineService_ReadInstanceState_FullMethodName         = "/api.v1.EngineService/ReadInstanceState"
+	EngineService_KeepInstanceStateReads_FullMethodName    = "/api.v1.EngineService/KeepInstanceStateReads"
+	EngineService_InstanceStateHistory_FullMethodName      = "/api.v1.EngineService/InstanceStateHistory"
 	EngineService_GetJob_FullMethodName                    = "/api.v1.EngineService/GetJob"
 	EngineService_ListJobsByRun_FullMethodName             = "/api.v1.EngineService/ListJobsByRun"
 	EngineService_ListJobsByBatch_FullMethodName           = "/api.v1.EngineService/ListJobsByBatch"
@@ -91,6 +102,12 @@ type EngineServiceClient interface {
 	// SuspendActivation atomically parks one fenced activation, pauses its run,
 	// and schedules the durable timer that may resume it.
 	SuspendActivation(ctx context.Context, in *SuspendActivationRequest, opts ...grpc.CallOption) (*SuspendActivationResponse, error)
+	// CommitApprovalWait makes a run wait for the approval requests its
+	// attempt got from BeginActivation. In one journal batch it writes the
+	// requests, the wait's announcement, a retryable failure for every other
+	// open attempt and the run's pause, which releases the run's lease. A
+	// repeated commit of the same requests replays the first.
+	CommitApprovalWait(ctx context.Context, in *CommitApprovalWaitRequest, opts ...grpc.CallOption) (*CommitApprovalWaitResponse, error)
 	// WriteActivations records ordinary durable steps for many runs in one
 	// call, for sessions that negotiated activation_writes_v1. A write names a
 	// step the worker already ran, or is still running, without a prior
@@ -141,6 +158,55 @@ type EngineServiceClient interface {
 	GetTimer(ctx context.Context, in *GetTimerRequest, opts ...grpc.CallOption) (*GetTimerResponse, error)
 	ListTimers(ctx context.Context, in *ListTimersRequest, opts ...grpc.CallOption) (*ListTimersResponse, error)
 	ListDueTimers(ctx context.Context, in *ListDueTimersRequest, opts ...grpc.CallOption) (*ListDueTimersResponse, error)
+	// Set a timer on the calling run's own agent instance, under the run's
+	// lease. The runtime fixes the due time from its own clock. A retry of the
+	// same step answers the timer it first set, whatever its state now. Answers
+	// UNIMPLEMENTED while the runtime has instance timer keys off. A set the
+	// timer limits refuse answers INVALID_ARGUMENT with an InstanceTimerRefusal
+	// in the status details, and sets nothing; a retry of the step answers the
+	// same.
+	SetInstanceTimer(ctx context.Context, in *SetInstanceTimerRequest, opts ...grpc.CallOption) (*InstanceTimer, error)
+	// Cancel a timer of the calling run's own instance by its key, whichever
+	// run set it, and answer once the cancel is decided. A retry of the same
+	// step answers the first outcome. Answers UNIMPLEMENTED while the runtime
+	// has instance timer keys off.
+	CancelInstanceTimer(ctx context.Context, in *CancelInstanceTimerRequest, opts ...grpc.CallOption) (*CancelInstanceTimerResponse, error)
+	// Set a cron on the calling run's own agent instance, under the run's
+	// lease, or replace the cron with its key from the first occurrence after
+	// the set. The runtime computes occurrences from its own clock. A retry of
+	// the same step answers the first outcome. Answers UNIMPLEMENTED while the
+	// runtime has instance crons off.
+	SetInstanceCron(ctx context.Context, in *SetInstanceCronRequest, opts ...grpc.CallOption) (*SetInstanceCronResponse, error)
+	// Cancel a cron of the calling run's own instance by its key: no later
+	// occurrence fires, and its events still waiting are withdrawn. A retry of
+	// the same step answers the first outcome. Answers UNIMPLEMENTED while the
+	// runtime has instance crons off.
+	CancelInstanceCron(ctx context.Context, in *CancelInstanceCronRequest, opts ...grpc.CallOption) (*CancelInstanceCronResponse, error)
+	// List the crons of the calling run's own instance. Answers UNIMPLEMENTED
+	// while the runtime has instance crons off.
+	ListInstanceCrons(ctx context.Context, in *ListInstanceCronsRequest, opts ...grpc.CallOption) (*ListInstanceCronsResponse, error)
+	// Send a message from the calling run's own agent instance, under the
+	// run's lease. Answers once the message is recorded, never waiting for a
+	// delivery. A refusal is an answer, not an error, and records nothing. A
+	// retry of the same step answers the message it first recorded. Answers
+	// UNIMPLEMENTED while the runtime has instance sends off.
+	SendInstanceMessage(ctx context.Context, in *SendInstanceMessageRequest, opts ...grpc.CallOption) (*SendInstanceMessageResponse, error)
+	// Change one value of an agent instance's state: from a run of the
+	// instance under its lease, or from the gateway for an API edit. Answers
+	// once the change is decided. A conflict or refusal is a result with a
+	// reason, not an error. A retry of the same step, or of the same edit id,
+	// answers the first result. Answers UNIMPLEMENTED for a run that isn't
+	// stamped durable while the runtime's state mode is `run`.
+	ChangeInstanceState(ctx context.Context, in *ChangeInstanceStateRequest, opts ...grpc.CallOption) (*ChangeInstanceStateResponse, error)
+	// Read an instance's state: its durable values and, for a run, the run's
+	// ephemeral ones. Waits until this node has applied the caller's own
+	// changes; a read the run has kept answers the kept result.
+	ReadInstanceState(ctx context.Context, in *ReadInstanceStateRequest, opts ...grpc.CallOption) (*ReadInstanceStateResponse, error)
+	// Keep a run's reads that no change has carried yet, so a later attempt of
+	// the run reads what this one did, on any node.
+	KeepInstanceStateReads(ctx context.Context, in *KeepInstanceStateReadsRequest, opts ...grpc.CallOption) (*KeepInstanceStateReadsResponse, error)
+	// An instance's change log, newest first.
+	InstanceStateHistory(ctx context.Context, in *InstanceStateHistoryRequest, opts ...grpc.CallOption) (*InstanceStateHistoryResponse, error)
 	GetJob(ctx context.Context, in *GetJobRequest, opts ...grpc.CallOption) (*GetJobResponse, error)
 	ListJobsByRun(ctx context.Context, in *ListJobsByRunRequest, opts ...grpc.CallOption) (*ListJobsByRunResponse, error)
 	ListJobsByBatch(ctx context.Context, in *ListJobsByBatchRequest, opts ...grpc.CallOption) (*ListJobsByBatchResponse, error)
@@ -234,6 +300,16 @@ func (c *engineServiceClient) SuspendActivation(ctx context.Context, in *Suspend
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SuspendActivationResponse)
 	err := c.cc.Invoke(ctx, EngineService_SuspendActivation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) CommitApprovalWait(ctx context.Context, in *CommitApprovalWaitRequest, opts ...grpc.CallOption) (*CommitApprovalWaitResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CommitApprovalWaitResponse)
+	err := c.cc.Invoke(ctx, EngineService_CommitApprovalWait_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -482,6 +558,106 @@ func (c *engineServiceClient) ListDueTimers(ctx context.Context, in *ListDueTime
 	return out, nil
 }
 
+func (c *engineServiceClient) SetInstanceTimer(ctx context.Context, in *SetInstanceTimerRequest, opts ...grpc.CallOption) (*InstanceTimer, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InstanceTimer)
+	err := c.cc.Invoke(ctx, EngineService_SetInstanceTimer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) CancelInstanceTimer(ctx context.Context, in *CancelInstanceTimerRequest, opts ...grpc.CallOption) (*CancelInstanceTimerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelInstanceTimerResponse)
+	err := c.cc.Invoke(ctx, EngineService_CancelInstanceTimer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) SetInstanceCron(ctx context.Context, in *SetInstanceCronRequest, opts ...grpc.CallOption) (*SetInstanceCronResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetInstanceCronResponse)
+	err := c.cc.Invoke(ctx, EngineService_SetInstanceCron_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) CancelInstanceCron(ctx context.Context, in *CancelInstanceCronRequest, opts ...grpc.CallOption) (*CancelInstanceCronResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelInstanceCronResponse)
+	err := c.cc.Invoke(ctx, EngineService_CancelInstanceCron_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) ListInstanceCrons(ctx context.Context, in *ListInstanceCronsRequest, opts ...grpc.CallOption) (*ListInstanceCronsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListInstanceCronsResponse)
+	err := c.cc.Invoke(ctx, EngineService_ListInstanceCrons_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) SendInstanceMessage(ctx context.Context, in *SendInstanceMessageRequest, opts ...grpc.CallOption) (*SendInstanceMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendInstanceMessageResponse)
+	err := c.cc.Invoke(ctx, EngineService_SendInstanceMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) ChangeInstanceState(ctx context.Context, in *ChangeInstanceStateRequest, opts ...grpc.CallOption) (*ChangeInstanceStateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ChangeInstanceStateResponse)
+	err := c.cc.Invoke(ctx, EngineService_ChangeInstanceState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) ReadInstanceState(ctx context.Context, in *ReadInstanceStateRequest, opts ...grpc.CallOption) (*ReadInstanceStateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadInstanceStateResponse)
+	err := c.cc.Invoke(ctx, EngineService_ReadInstanceState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) KeepInstanceStateReads(ctx context.Context, in *KeepInstanceStateReadsRequest, opts ...grpc.CallOption) (*KeepInstanceStateReadsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(KeepInstanceStateReadsResponse)
+	err := c.cc.Invoke(ctx, EngineService_KeepInstanceStateReads_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineServiceClient) InstanceStateHistory(ctx context.Context, in *InstanceStateHistoryRequest, opts ...grpc.CallOption) (*InstanceStateHistoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InstanceStateHistoryResponse)
+	err := c.cc.Invoke(ctx, EngineService_InstanceStateHistory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *engineServiceClient) GetJob(ctx context.Context, in *GetJobRequest, opts ...grpc.CallOption) (*GetJobResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetJobResponse)
@@ -630,6 +806,12 @@ type EngineServiceServer interface {
 	// SuspendActivation atomically parks one fenced activation, pauses its run,
 	// and schedules the durable timer that may resume it.
 	SuspendActivation(context.Context, *SuspendActivationRequest) (*SuspendActivationResponse, error)
+	// CommitApprovalWait makes a run wait for the approval requests its
+	// attempt got from BeginActivation. In one journal batch it writes the
+	// requests, the wait's announcement, a retryable failure for every other
+	// open attempt and the run's pause, which releases the run's lease. A
+	// repeated commit of the same requests replays the first.
+	CommitApprovalWait(context.Context, *CommitApprovalWaitRequest) (*CommitApprovalWaitResponse, error)
 	// WriteActivations records ordinary durable steps for many runs in one
 	// call, for sessions that negotiated activation_writes_v1. A write names a
 	// step the worker already ran, or is still running, without a prior
@@ -680,6 +862,55 @@ type EngineServiceServer interface {
 	GetTimer(context.Context, *GetTimerRequest) (*GetTimerResponse, error)
 	ListTimers(context.Context, *ListTimersRequest) (*ListTimersResponse, error)
 	ListDueTimers(context.Context, *ListDueTimersRequest) (*ListDueTimersResponse, error)
+	// Set a timer on the calling run's own agent instance, under the run's
+	// lease. The runtime fixes the due time from its own clock. A retry of the
+	// same step answers the timer it first set, whatever its state now. Answers
+	// UNIMPLEMENTED while the runtime has instance timer keys off. A set the
+	// timer limits refuse answers INVALID_ARGUMENT with an InstanceTimerRefusal
+	// in the status details, and sets nothing; a retry of the step answers the
+	// same.
+	SetInstanceTimer(context.Context, *SetInstanceTimerRequest) (*InstanceTimer, error)
+	// Cancel a timer of the calling run's own instance by its key, whichever
+	// run set it, and answer once the cancel is decided. A retry of the same
+	// step answers the first outcome. Answers UNIMPLEMENTED while the runtime
+	// has instance timer keys off.
+	CancelInstanceTimer(context.Context, *CancelInstanceTimerRequest) (*CancelInstanceTimerResponse, error)
+	// Set a cron on the calling run's own agent instance, under the run's
+	// lease, or replace the cron with its key from the first occurrence after
+	// the set. The runtime computes occurrences from its own clock. A retry of
+	// the same step answers the first outcome. Answers UNIMPLEMENTED while the
+	// runtime has instance crons off.
+	SetInstanceCron(context.Context, *SetInstanceCronRequest) (*SetInstanceCronResponse, error)
+	// Cancel a cron of the calling run's own instance by its key: no later
+	// occurrence fires, and its events still waiting are withdrawn. A retry of
+	// the same step answers the first outcome. Answers UNIMPLEMENTED while the
+	// runtime has instance crons off.
+	CancelInstanceCron(context.Context, *CancelInstanceCronRequest) (*CancelInstanceCronResponse, error)
+	// List the crons of the calling run's own instance. Answers UNIMPLEMENTED
+	// while the runtime has instance crons off.
+	ListInstanceCrons(context.Context, *ListInstanceCronsRequest) (*ListInstanceCronsResponse, error)
+	// Send a message from the calling run's own agent instance, under the
+	// run's lease. Answers once the message is recorded, never waiting for a
+	// delivery. A refusal is an answer, not an error, and records nothing. A
+	// retry of the same step answers the message it first recorded. Answers
+	// UNIMPLEMENTED while the runtime has instance sends off.
+	SendInstanceMessage(context.Context, *SendInstanceMessageRequest) (*SendInstanceMessageResponse, error)
+	// Change one value of an agent instance's state: from a run of the
+	// instance under its lease, or from the gateway for an API edit. Answers
+	// once the change is decided. A conflict or refusal is a result with a
+	// reason, not an error. A retry of the same step, or of the same edit id,
+	// answers the first result. Answers UNIMPLEMENTED for a run that isn't
+	// stamped durable while the runtime's state mode is `run`.
+	ChangeInstanceState(context.Context, *ChangeInstanceStateRequest) (*ChangeInstanceStateResponse, error)
+	// Read an instance's state: its durable values and, for a run, the run's
+	// ephemeral ones. Waits until this node has applied the caller's own
+	// changes; a read the run has kept answers the kept result.
+	ReadInstanceState(context.Context, *ReadInstanceStateRequest) (*ReadInstanceStateResponse, error)
+	// Keep a run's reads that no change has carried yet, so a later attempt of
+	// the run reads what this one did, on any node.
+	KeepInstanceStateReads(context.Context, *KeepInstanceStateReadsRequest) (*KeepInstanceStateReadsResponse, error)
+	// An instance's change log, newest first.
+	InstanceStateHistory(context.Context, *InstanceStateHistoryRequest) (*InstanceStateHistoryResponse, error)
 	GetJob(context.Context, *GetJobRequest) (*GetJobResponse, error)
 	ListJobsByRun(context.Context, *ListJobsByRunRequest) (*ListJobsByRunResponse, error)
 	ListJobsByBatch(context.Context, *ListJobsByBatchRequest) (*ListJobsByBatchResponse, error)
@@ -729,6 +960,9 @@ func (UnimplementedEngineServiceServer) FailActivation(context.Context, *FailAct
 }
 func (UnimplementedEngineServiceServer) SuspendActivation(context.Context, *SuspendActivationRequest) (*SuspendActivationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SuspendActivation not implemented")
+}
+func (UnimplementedEngineServiceServer) CommitApprovalWait(context.Context, *CommitApprovalWaitRequest) (*CommitApprovalWaitResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CommitApprovalWait not implemented")
 }
 func (UnimplementedEngineServiceServer) WriteActivations(context.Context, *WriteActivationsRequest) (*WriteActivationsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WriteActivations not implemented")
@@ -798,6 +1032,36 @@ func (UnimplementedEngineServiceServer) ListTimers(context.Context, *ListTimersR
 }
 func (UnimplementedEngineServiceServer) ListDueTimers(context.Context, *ListDueTimersRequest) (*ListDueTimersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListDueTimers not implemented")
+}
+func (UnimplementedEngineServiceServer) SetInstanceTimer(context.Context, *SetInstanceTimerRequest) (*InstanceTimer, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetInstanceTimer not implemented")
+}
+func (UnimplementedEngineServiceServer) CancelInstanceTimer(context.Context, *CancelInstanceTimerRequest) (*CancelInstanceTimerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelInstanceTimer not implemented")
+}
+func (UnimplementedEngineServiceServer) SetInstanceCron(context.Context, *SetInstanceCronRequest) (*SetInstanceCronResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetInstanceCron not implemented")
+}
+func (UnimplementedEngineServiceServer) CancelInstanceCron(context.Context, *CancelInstanceCronRequest) (*CancelInstanceCronResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelInstanceCron not implemented")
+}
+func (UnimplementedEngineServiceServer) ListInstanceCrons(context.Context, *ListInstanceCronsRequest) (*ListInstanceCronsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListInstanceCrons not implemented")
+}
+func (UnimplementedEngineServiceServer) SendInstanceMessage(context.Context, *SendInstanceMessageRequest) (*SendInstanceMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendInstanceMessage not implemented")
+}
+func (UnimplementedEngineServiceServer) ChangeInstanceState(context.Context, *ChangeInstanceStateRequest) (*ChangeInstanceStateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ChangeInstanceState not implemented")
+}
+func (UnimplementedEngineServiceServer) ReadInstanceState(context.Context, *ReadInstanceStateRequest) (*ReadInstanceStateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadInstanceState not implemented")
+}
+func (UnimplementedEngineServiceServer) KeepInstanceStateReads(context.Context, *KeepInstanceStateReadsRequest) (*KeepInstanceStateReadsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method KeepInstanceStateReads not implemented")
+}
+func (UnimplementedEngineServiceServer) InstanceStateHistory(context.Context, *InstanceStateHistoryRequest) (*InstanceStateHistoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method InstanceStateHistory not implemented")
 }
 func (UnimplementedEngineServiceServer) GetJob(context.Context, *GetJobRequest) (*GetJobResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetJob not implemented")
@@ -978,6 +1242,24 @@ func _EngineService_SuspendActivation_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(EngineServiceServer).SuspendActivation(ctx, req.(*SuspendActivationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_CommitApprovalWait_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CommitApprovalWaitRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).CommitApprovalWait(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_CommitApprovalWait_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).CommitApprovalWait(ctx, req.(*CommitApprovalWaitRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1378,6 +1660,186 @@ func _EngineService_ListDueTimers_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _EngineService_SetInstanceTimer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetInstanceTimerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).SetInstanceTimer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_SetInstanceTimer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).SetInstanceTimer(ctx, req.(*SetInstanceTimerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_CancelInstanceTimer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelInstanceTimerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).CancelInstanceTimer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_CancelInstanceTimer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).CancelInstanceTimer(ctx, req.(*CancelInstanceTimerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_SetInstanceCron_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetInstanceCronRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).SetInstanceCron(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_SetInstanceCron_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).SetInstanceCron(ctx, req.(*SetInstanceCronRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_CancelInstanceCron_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelInstanceCronRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).CancelInstanceCron(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_CancelInstanceCron_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).CancelInstanceCron(ctx, req.(*CancelInstanceCronRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_ListInstanceCrons_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListInstanceCronsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).ListInstanceCrons(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_ListInstanceCrons_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).ListInstanceCrons(ctx, req.(*ListInstanceCronsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_SendInstanceMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendInstanceMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).SendInstanceMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_SendInstanceMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).SendInstanceMessage(ctx, req.(*SendInstanceMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_ChangeInstanceState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ChangeInstanceStateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).ChangeInstanceState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_ChangeInstanceState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).ChangeInstanceState(ctx, req.(*ChangeInstanceStateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_ReadInstanceState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadInstanceStateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).ReadInstanceState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_ReadInstanceState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).ReadInstanceState(ctx, req.(*ReadInstanceStateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_KeepInstanceStateReads_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(KeepInstanceStateReadsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).KeepInstanceStateReads(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_KeepInstanceStateReads_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).KeepInstanceStateReads(ctx, req.(*KeepInstanceStateReadsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EngineService_InstanceStateHistory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InstanceStateHistoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServiceServer).InstanceStateHistory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EngineService_InstanceStateHistory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServiceServer).InstanceStateHistory(ctx, req.(*InstanceStateHistoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _EngineService_GetJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetJobRequest)
 	if err := dec(in); err != nil {
@@ -1630,6 +2092,10 @@ var EngineService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _EngineService_SuspendActivation_Handler,
 		},
 		{
+			MethodName: "CommitApprovalWait",
+			Handler:    _EngineService_CommitApprovalWait_Handler,
+		},
+		{
 			MethodName: "WriteActivations",
 			Handler:    _EngineService_WriteActivations_Handler,
 		},
@@ -1712,6 +2178,46 @@ var EngineService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListDueTimers",
 			Handler:    _EngineService_ListDueTimers_Handler,
+		},
+		{
+			MethodName: "SetInstanceTimer",
+			Handler:    _EngineService_SetInstanceTimer_Handler,
+		},
+		{
+			MethodName: "CancelInstanceTimer",
+			Handler:    _EngineService_CancelInstanceTimer_Handler,
+		},
+		{
+			MethodName: "SetInstanceCron",
+			Handler:    _EngineService_SetInstanceCron_Handler,
+		},
+		{
+			MethodName: "CancelInstanceCron",
+			Handler:    _EngineService_CancelInstanceCron_Handler,
+		},
+		{
+			MethodName: "ListInstanceCrons",
+			Handler:    _EngineService_ListInstanceCrons_Handler,
+		},
+		{
+			MethodName: "SendInstanceMessage",
+			Handler:    _EngineService_SendInstanceMessage_Handler,
+		},
+		{
+			MethodName: "ChangeInstanceState",
+			Handler:    _EngineService_ChangeInstanceState_Handler,
+		},
+		{
+			MethodName: "ReadInstanceState",
+			Handler:    _EngineService_ReadInstanceState_Handler,
+		},
+		{
+			MethodName: "KeepInstanceStateReads",
+			Handler:    _EngineService_KeepInstanceStateReads_Handler,
+		},
+		{
+			MethodName: "InstanceStateHistory",
+			Handler:    _EngineService_InstanceStateHistory_Handler,
 		},
 		{
 			MethodName: "GetJob",
